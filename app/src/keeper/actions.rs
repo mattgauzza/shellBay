@@ -89,6 +89,7 @@ impl Keeper {
         let id = s.id.clone();
         self.tell(&json!({ "t": "session", "session": s }));
         self.sessions.push(s);
+        self.save();
         self.start(&id, size(m), resume);
         self.shown(&id)
     }
