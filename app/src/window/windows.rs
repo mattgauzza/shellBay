@@ -3,7 +3,7 @@
 use super::Shell;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, mem::zeroed, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}}, time::Duration};
+use std::{collections::{HashMap, hash_map::Entry}, fs, mem::zeroed, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}}, time::Duration};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, ipc::{Channel, InvokeResponseBody}, webview::NewWindowResponse};
 use tokio::{sync::Notify, time::timeout};
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
@@ -34,7 +34,7 @@ impl Out {
 #[derive(Clone)]
 struct Place { label: String, /** "session=<ID>" or "project=<folder>". None for the main window. */ own: Option<String>, hwnd: isize, /** It filled the screen when it was last closed. */ max: bool, out: Arc<Out> }
 #[derive(Default)]
-struct Inner { open: Vec<Place>, /** Which window shows each session, so output goes only there. */ owner: HashMap<String, String>, saved: HashMap<String, Saved>, made: usize }
+struct Inner { open: Vec<Place>, /** Which window shows each session, so output goes only there. */ owner: HashMap<String, String>, saved: HashMap<String, Saved>, made: usize, /** Windows being made, and whether one was closed meanwhile. */ making: HashMap<String, bool> }
 pub struct Windows { app: AppHandle, file: PathBuf, data: PathBuf, pub quiet: bool, inner: Mutex<Inner> }
 
 pub fn project_key(root: &str) -> String { root.to_lowercase() }
@@ -51,7 +51,19 @@ impl Windows {
 
     /// Opens a window, or brings it forward. Returns its label. Must not be called on the main thread.
     pub fn open(&self, own: Option<String>, at: Option<(i32, i32)>) -> Option<String> {
-        if let Some(p) = self.place(|p| p.own == own) { self.front(&p.label); return Some(p.label) }
+        let name = own.clone().unwrap_or_else(|| "main".into());
+        loop {
+            if let Some(p) = self.place(|p| p.own == own) { self.front(&p.label); return Some(p.label) }
+            // asked for twice at once: the second waits for the first
+            if let Entry::Vacant(e) = self.inner.lock().unwrap().making.entry(name.clone()) { e.insert(false); break }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let label = self.make(own.clone(), at);
+        let unwanted = self.inner.lock().unwrap().making.remove(&name) == Some(true);
+        if let (true, Some(own)) = (unwanted, own) { self.close(&own) }
+        label
+    }
+    fn make(&self, own: Option<String>, at: Option<(i32, i32)>) -> Option<String> {
         let n = { let mut i = self.inner.lock().unwrap(); i.made += 1; i.made };
         let name = own.clone().unwrap_or_else(|| "main".into());
         let (label, page) = (if own.is_some() { format!("w{n}") } else { format!("main{n}") }, own.as_ref().map_or_else(|| "index.html".into(), |o| format!("index.html#{}", o.replace('\\', "/"))));
@@ -128,7 +140,10 @@ impl Windows {
         for id in sessions { shell.keeper.send(&json!({ "t": "detach", "id": id })) }
         if own.is_some() { self.say_apart() }
     }
-    pub fn close(&self, own: &str) { if let Some(w) = self.place(|p| p.own.as_deref() == Some(own)).and_then(|p| self.app.get_webview_window(&p.label)) { let _ = w.close(); } }
+    pub fn close(&self, own: &str) {
+        if let Some(unwanted) = self.inner.lock().unwrap().making.get_mut(own) { *unwanted = true; return }
+        if let Some(w) = self.place(|p| p.own.as_deref() == Some(own)).and_then(|p| self.app.get_webview_window(&p.label)) { let _ = w.close(); }
+    }
 
     /// A person moves one of the separate windows. The drag watcher follows it until the mouse is let go.
     fn moved(&self, shell: &Shell, label: &str) {
