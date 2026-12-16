@@ -1,0 +1,34 @@
+{
+  "name": "shellbay",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs command-line agents in one window and keeps them",
+  "license": "MIT",
+  "author": "GauzzaLLC",
+  "scripts": {
+    "ui": "vite build",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build && cargo build --release --manifest-path app/Cargo.toml",
+    "installer": "vite build && tauri build",
+    "test": "cargo test --manifest-path app/Cargo.toml && cargo build --manifest-path app/Cargo.toml && node --no-warnings --test --test-timeout=180000 \"test/*.test.ts\"",
+    "test:app": "node --test --test-concurrency=1 --test-timeout=120000 \"test/app/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/addon-webgl": "^0.19.0",
+    "@xterm/xterm": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

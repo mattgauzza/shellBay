@@ -1,0 +1,42 @@
+export type Agent = 'claude' | 'codex' | 'copilot' | 'shell' | 'command'
+export type Status = 'needs-you' | 'working' | 'running' | 'quiet' | 'done' | 'idle' | 'ended'
+
+export type Session = {
+  id: string
+  agent: Agent
+  /** As the user typed it, for example "claude --model haiku". Empty for a plain shell. */
+  command: string
+  cwd: string
+  project: string
+  projectRoot: string
+  title: string
+  titleBy: 'user' | 'agent' | 'default'
+  status: Status
+  /** The question or error behind the status, when known. */
+  note: string
+  chatId: string | null
+  createdAt: number
+  endedAt: number | null
+  exitCode: number | null
+  order: number
+  /** In the main list. Closed sessions are kept, but listed apart. */
+  open: boolean
+  closedAt: number | null
+  /** It was running when the keeper stopped. */
+  interrupted: boolean
+  /** The agent's chat has at least one message, so it can be continued. */
+  started: boolean
+  /** A localhost address the session printed. */
+  url: string | null
+  /** The latest thing the person asked the agent for. */
+  asked?: string
+  /** When it last printed anything, for a session that has gone quiet. */
+  quietSince?: number | null
+  /** True when permission prompts cannot be detected. */
+  weak: boolean
+}
+
+export type Size = { cols: number; rows: number }
+
+/** What one session's agent needs in order to report to shellBay. */
+export type HookFiles = { claudeSettings?: string; copilotPlugin?: string; env?: Record<string, string> }

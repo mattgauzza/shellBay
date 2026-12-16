@@ -1,0 +1,224 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import type { Info } from '../shared/bridge.ts'
+import type { Session } from '../shared/types.ts'
+import { chatCalled } from '../shared/drag.ts'
+import { Asked } from './Asked.tsx'
+import { FilesPanel } from './FilesPanel.tsx'
+import { NewSession } from './NewSession.tsx'
+import { History } from './History.tsx'
+import { Palette, type Command } from './Palette.tsx'
+import { Prompts, type Open } from './Prompts.tsx'
+import { hostOf, Sidebar } from './Sidebar.tsx'
+import { closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { Tabs } from './Tabs.tsx'
+import { useActions, type Toast } from './useActions.ts'
+import { useKeys } from './useKeys.ts'
+import { useRecent } from './useRecent.ts'
+import { copyText, pasteText, shown, Terminal } from './Terminal.tsx'
+
+const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
+const width0 = (n: number) => clamp(n, 200, 520), font0 = (n: number) => clamp(n, 9, 26)
+/** The shortcuts that make sense in a window with one session. */
+const ALONE = ['copy', 'paste', 'new-line', 'bigger', 'smaller', 'close']
+const UNDO_MS = 10_000
+
+const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
+
+export function App({ info }: { info: Info }) {
+  const filesKey = info.popped ? 'files alone' : 'files'
+  const { sessions: everything, popped, projects, link, linkText, saving, history, epoch } = useStore(), alone = info.popped, project = info.project
+  // a project with its own window is listed there and not here
+  const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
+  const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [inHistory, setInHistory] = useState(false), [historyTab, setHistoryTab] = useState(false)
+  const showHistory = () => { setHistoryTab(true); setInHistory(true) }, closeHistory = () => { setHistoryTab(false); setInHistory(false) }
+  const setPicked = (id: string) => { setPickedOnly(id); setInHistory(false) }
+  const [open, setOpen] = useState<Open>(null), [renaming, setRenaming] = useState<string | null>(null), [toast, setToast] = useState<Toast | null>(null)
+  const [files, setFiles] = useState(() => (alone ? localStorage.getItem(filesKey) === '1' : localStorage.getItem(filesKey) !== '0'))
+  useEffect(() => { localStorage.setItem(filesKey, files ? '1' : '0') }, [files])
+  const [narrow, setNarrow] = useState(() => localStorage.getItem('narrow') === '1')
+  const [width, setWidth] = useState(() => width0(Number(localStorage.getItem('width')) || 290)), [fontSize, setFontSize] = useState(() => font0(Number(localStorage.getItem('font')) || 14))
+  const list = useMemo(() => grouped(sessions).flatMap((g) => g.sessions), [sessions])
+  const now = (alone ? sessions.find((s) => s.id === alone) : list.find((s) => s.id === picked) ?? list[0]) ?? null
+  const tabs = useMemo(() => (!now ? [] : alone ? [now] : list.filter((s) => projectKey(s) === projectKey(now))), [list, now])
+  /** The session last looked at in each project. */
+  const lastIn = useRef(new Map<string, string>())
+  if (now) lastIn.current.set(projectKey(now), now.id)
+  // "Quiet 12 min" has to move on by itself
+  const [, tick] = useState(0), quiet = everything.some((s) => s.status === 'quiet')
+  useEffect(() => { if (!quiet) return; const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t) }, [quiet])
+  const lastFolder = useRef(info.folder), host = now?.url ? hostOf(now.url) : null
+  const [installed, setInstalled] = useState<Record<string, boolean>>({}), { recent, outside, refresh } = useRecent(everything, project, !!alone)
+  useEffect(() => { if (!alone) void bay.installed().then(setInstalled, () => {}) }, [])
+
+  useEffect(() => { if (!alone && now) localStorage.setItem(pickedKey(info), now.id) }, [now?.id])
+  useEffect(() => { document.title = now ? `${now.title} - shellBay` : 'shellBay' }, [now?.title])
+  useEffect(() => { localStorage.setItem('narrow', narrow ? '1' : '0') }, [narrow])
+  useEffect(() => { localStorage.setItem('width', String(width)) }, [width])
+  useEffect(() => { localStorage.setItem('font', String(fontSize)) }, [fontSize])
+  useEffect(() => whenShown(setPicked), [])
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), toast.undo ? UNDO_MS : 6000)
+    return () => clearTimeout(t)
+  }, [toast])
+  // looking at a finished session marks it as seen
+  useEffect(() => {
+    const look = () => { if (now?.status === 'done' && document.hasFocus()) void bay.ask('seen', { id: now.id }).catch(() => {}) }
+    look()
+    window.addEventListener('focus', look)
+    return () => window.removeEventListener('focus', look)
+  }, [now?.id, now?.status])
+
+  const tryTo = (p: Promise<unknown>) => void p.catch((e) => setToast({ text: e.message }))
+  const pick = (id: string) => {
+    setPicked(id)
+    if (popped.includes(id)) bay.popOut(id)
+    else if (id === now?.id) shown?.term.focus()
+  }
+  const near = (s: Session) => {
+    if (s.id !== now?.id) return null
+    const beside = (l: Session[]) => { const i = l.findIndex((x) => x.id === s.id); return l[i + 1] ?? l[i - 1] }
+    return beside(tabs) ?? beside(list) ?? null
+  }
+  const { openPast, openAll, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
+  const goesOn = (s: Session | null | undefined): s is Session => !!s && s.endedAt !== null && isAgent(s) && s.started && !!s.chatId
+  /** Shows a session that was clicked. A chat that ended is continued. A command is not: running it again could do harm. */
+  const choose = (id: string) => { const s = list.find((x) => x.id === id); pick(id); if (goesOn(s) && !popped.includes(id) && busyWith !== id) void reopen(s) }
+  // what was on screen when shellBay was ended goes on by itself
+  const greeted = useRef(false)
+  useEffect(() => {
+    if (!epoch || greeted.current) return
+    greeted.current = true
+    if (goesOn(now) && now.interrupted) void reopen(now, {}, true)
+  }, [epoch])
+  const zone = narrow ? 220 : width, [dragged, setDragged] = useState<{ own: boolean; inside: boolean } | null>(null)
+  const drag = async (e: Dragged) => {
+    setDragged(e.t === 'drag' && e.x !== null ? { own: !!e.own, inside: e.x < zone } : null)
+    if (e.t !== 'drop' || e.x >= zone) return
+    if (e.own) return bay.putBack(e.own)
+    const c = chatCalled(e.title, [...outside, ...(recent ?? [])]) ?? chatCalled(e.title, await refresh())
+    if (c) void resume(c)
+    else setOpen({ t: 'which', title: e.title })
+  }
+  const onDrag = useRef(drag)
+  onDrag.current = drag
+  useEffect(() => whenDragged((e) => void onDrag.current(e)), [])
+  /** Does what a shortcut or menu entry names. False means the key is not used here and goes to the program. */
+  const run = (name: string, on: Session | null = now): boolean => {
+    if (alone && !ALONE.includes(name)) return false
+    const i = list.findIndex((s) => s.id === now?.id)
+    const step = (d: number) => { const s = list[(i + d + list.length) % list.length]; if (s) pick(s.id) }
+    if (name.startsWith('jump-')) {
+      const s = list[Number(name.slice(5)) - 1]
+      if (s) choose(s.id)
+      return true
+    }
+    switch (name) {
+      case 'search': setOpen({ t: 'search' }); break
+      case 'history': if (inHistory) setInHistory(false); else showHistory(); break
+      case 'next': step(1); break
+      case 'previous': step(-1); break
+      case 'next-needy': {
+        const s = [...list.slice(i + 1), ...list.slice(0, i + 1)].find((x) => x.status === 'needs-you')
+        if (s) pick(s.id)
+        else setToast({ text: 'Nothing needs you' })
+        break
+      }
+      case 'reopen-last': {
+        const s = closedOnes(sessions)[0]
+        if (s) void reopen(s)
+        else setToast({ text: 'Nothing was closed' })
+        break
+      }
+      case 'new': setOpen({ t: 'new', folder: now?.cwd ?? lastFolder.current }); break
+      case 'close': if (inHistory && !on) closeHistory(); else if (on) close(on); break
+      case 'rename': if (on) { setNarrow(false); setRenaming(on.id) } break
+      case 'toggle-sidebar': setNarrow((n) => !n); break
+      case 'to-terminal': if (on) choose(on.id); break
+      case 'copy': copyText(); break
+      case 'paste': pasteText(); break
+      case 'new-line': if (!now || !isAgent(now)) return false; bay.write(now.id, '\x1b\r'); break
+      case 'bigger': setFontSize((n) => font0(n + 1)); break
+      case 'smaller': setFontSize((n) => font0(n - 1)); break
+      default: return false
+    }
+    return true
+  }
+
+  useKeys({ run, list, now: inHistory ? null : now, info })
+
+  const commands: Command[] = [
+    { name: 'New session', keys: 'Ctrl+Shift+N', run: () => run('new') },
+    { name: 'History', keys: 'Ctrl+Shift+H', run: showHistory },
+    { name: 'Next that needs you', keys: 'Ctrl+Shift+A', run: () => run('next-needy') },
+    ...(now ? [
+      { name: 'Rename this session', keys: 'F2 in the list', run: () => run('rename') },
+      { name: 'Move this session to its own window', run: () => bay.popOut(now.id) },
+      ...(project ? [] : [{ name: `Move ${now.project} to its own window`, run: () => bay.popProject(now.projectRoot) }]),
+      { name: 'Close this session', keys: 'Ctrl+Shift+W', run: () => run('close') }
+    ] : []),
+    { name: 'Reopen the last closed session', keys: 'Ctrl+Shift+T', run: () => run('reopen-last') },
+    { name: narrow ? 'Show the list' : 'Collapse the list', keys: 'Ctrl+B', run: () => run('toggle-sidebar') },
+    { name: files ? 'Hide files' : 'Show files', run: () => setFiles(!files) },
+    { name: 'Change shortcuts', run: () => bay.openKeys() }
+  ]
+  const dragEdge = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = e.currentTarget, move = (m: PointerEvent) => setWidth(width0(m.clientX))
+    el.setPointerCapture(e.pointerId)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('lostpointercapture', () => el.removeEventListener('pointermove', move), { once: true })
+  }
+
+  const away = !!now && !alone && popped.includes(now.id), ended = !!now && now.endedAt !== null
+  return (
+    <div className="app" style={{ gridTemplateColumns: alone ? '1fr' : `${narrow ? 56 : width}px minmax(0, 1fr)` }}>
+      {!alone && (
+        <Sidebar sessions={sessions} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={inHistory ? null : now?.id ?? null} inHistory={inHistory} onHistory={showHistory} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={(root) => {
+            const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
+            if (s) choose(s.id)
+          }} onNew={(f) => setOpen({ t: 'new', folder: f ?? now?.cwd ?? lastFolder.current })} onSearch={() => run('search')}
+          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} recent={recent} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
+      )}
+      {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
+      <main>
+        <header className="bar">
+          {now || historyTab ? <Tabs sessions={tabs} now={inHistory ? '' : now?.id ?? ''} history={historyTab ? { on: inHistory, show: showHistory, close: closeHistory } : null} alone={!!alone} onPick={choose} onClose={close} onNew={() => run('new')} onMove={(id, before) => {
+            // after the last tab means before whatever follows this project in the list
+            tryTo(bay.ask('move', { id, before: before ?? list[list.findIndex((s) => s.id === tabs.at(-1)!.id) + 1]?.id ?? null }))
+          }} /> : <h1>shellBay</h1>}
+        </header>
+        {now && !inHistory && (
+          <div className="address">
+            <span title={now.cwd}>{now.cwd}</span>
+            {host && !ended && <button className="open" onClick={() => bay.openLink(now.url!)}>Open {host}</button>}
+            {!away && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : 'Show files'}><svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
+          </div>
+        )}
+        {!inHistory && now?.asked && isAgent(now) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
+        {link === 'lost' && epoch > 0 && <div className="banner" role="alert">Connecting to your sessions again</div>}
+        {link === 'version' && <div className="banner" role="alert">Your sessions are held by another version of shellBay. {linkText} <button onClick={() => bay.restartKeeper()}>End them and continue</button></div>}
+        {!history && <div className="banner" role="alert">Past sessions cannot be read or saved right now. Your open sessions are not affected.</div>}
+        {!saving && <div className="banner" role="alert">The session list cannot be saved. Check that the disk is not full.</div>}
+        {now && ended && !away && !inHistory && busyWith !== now.id && (
+          <div className="banner">
+            {now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This ended with code ${now.exitCode}.` : 'This session has ended.'}
+            <button onClick={() => void reopen(now)}>{isAgent(now) && now.started ? 'Continue the chat' : 'Run again'}</button>
+          </div>
+        )}
+        {historyTab && <History hidden={!inHistory} project={project} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
+        {inHistory ? null
+          : away ? <div className="empty"><p>This session is in its own window.</p><button onClick={() => bay.popOut(now.id)}>Show it</button></div>
+          : now ? <div className="work"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />{files && <FilesPanel session={now} onClose={() => setFiles(false)} onError={(text) => setToast({ text })} />}</div>
+          : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
+          : epoch ? <div className="empty"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><button className="main" onClick={() => run('new')}>New session</button></div>
+          : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
+      </main>
+      {open?.t === 'search' && <Palette sessions={sessions} recent={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} commands={commands} onPick={choose} onReopen={(s) => void reopen(s)} onOpen={openPast} onClose={() => setOpen(null)} />}
+      {open?.t === 'new' && <NewSession folder={open.folder} kind={open.kind} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
+      {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
+      <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onReopen={(s) => void reopen(s, { confirm: true })}
+        onShell={() => setOpen({ t: 'new', folder: now?.cwd ?? lastFolder.current, kind: 'PowerShell' })} />
+      {toast && <div className="toast" role="status">{toast.text}{toast.undo && <button onClick={toast.undo}>Undo</button>}</div>}
+    </div>
+  )
+}

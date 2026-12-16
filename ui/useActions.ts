@@ -1,0 +1,94 @@
+import { useState, type RefObject } from 'react'
+import type { Hit, RecentChat } from '../shared/bridge.ts'
+import type { Session } from '../shared/types.ts'
+import type { Open } from './Prompts.tsx'
+import { current, projectKey } from './store.ts'
+
+export type Toast = { text: string; undo?: () => void }
+type Props = {
+  project: string | null; sessions: Session[]; lastFolder: RefObject<string>
+  /** The session to show when this one is closed. Null when another one is on screen. */
+  near(s: Session): Session | null
+  setPicked(id: string): void; setOpen(o: Open): void; setToast(t: Toast | null): void; setRenaming(id: string | null): void; tryTo(p: Promise<unknown>): void
+}
+
+const WHY: Record<string, string> = { 'no-folder': 'its folder is gone', 'skips-permissions': 'it skips permission checks, so open it by itself', 'open-elsewhere': 'it is open in another terminal', 'busy-elsewhere': 'it is working in another terminal' }
+
+/** Opening, closing and renaming sessions, with the questions and messages that go with them. */
+export function useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo }: Props) {
+  /** The chat or session that was clicked and is being opened. */
+  const [busyWith, setBusyWith] = useState<string | null>(null)
+  /** With "quiet" nobody clicked, so anything that would need an answer is left for later. */
+  const reopen = async (s: Session, more: object = {}, quiet = false): Promise<void> => {
+    setBusyWith(s.id)
+    try {
+      await bay.ask('reopen', { id: s.id, ...more })
+      setPicked(s.id)
+    } catch (e: any) {
+      if (quiet) return
+      if (e.code === 'skips-permissions') return setOpen({ t: 'permissions', session: s })
+      if (e.code === 'open-elsewhere') return setOpen({ t: 'take', title: s.title, go: () => void reopen(s, { ...more, take: true }) })
+      setToast({ text: e.code === 'no-folder' ? `${s.cwd} is gone. Choose where it is now.` : e.message })
+      if (e.code !== 'no-folder') return
+      const cwd = await bay.pickFolder('')
+      if (cwd) return reopen(s, { ...more, cwd })
+    } finally { setBusyWith(null) }
+  }
+  const resume = async (c: RecentChat, take = false): Promise<void> => {
+    setBusyWith(c.chatId)
+    try {
+      const s: Session = await bay.ask('create', { command: c.agent, cwd: c.cwd, chatId: c.chatId, title: c.title, asked: c.asked, take })
+      setPicked(s.id)
+    } catch (e: any) {
+      if (e.code === 'open-elsewhere') setOpen({ t: 'take', title: c.title, go: () => void resume(c, true) })
+      else setToast({ text: e.message })
+    } finally { setBusyWith(null) }
+  }
+  const undo = (s: Session) => { setToast(null); tryTo(bay.ask('undo', { id: s.id }).then(() => setPicked(s.id))) }
+  const close = (s: Session, sure = false) => {
+    if (!sure && (s.status === 'working' || s.status === 'needs-you')) return setOpen({ t: 'close', session: s })
+    const after = near(s)
+    if (after) setPicked(after.id)
+    tryTo(bay.ask('close', { id: s.id }).then(() => setToast({ text: `Closed ${s.title}`, undo: () => undo(s) })))
+  }
+  const create = async (command: string, cwd: string) => {
+    const s: Session = await bay.ask('create', { command, cwd })
+    lastFolder.current = cwd
+    if (project && projectKey(s) !== project) setToast({ text: `${s.title} is in the main window, because it is another project` })
+    setPicked(s.id)
+    setOpen(null)
+  }
+  const rename = (id: string, title: string | null) => {
+    setRenaming(null)
+    if (title?.trim() && title !== sessions.find((s) => s.id === id)?.title) tryTo(bay.ask('rename', { id, title }))
+  }
+  /** Opens something from the history: shows it if it is here, and continues or runs it again if not. */
+  const here = (c: Hit) => current().sessions.find((x) => x.id === c.chatId || x.chatId === c.chatId)
+  const openPast = (c: Hit) => {
+    const s = here(c)
+    if (s?.open && !sessions.includes(s)) return bay.popProject(s.projectRoot) // its project has a window of its own
+    if (s) return s.open ? setPicked(s.id) : void reopen(s)
+    if (c.agent === 'command' || c.agent === 'shell') return tryTo(create(c.asked, c.cwd))
+    void resume({ agent: c.agent, chatId: c.chatId, cwd: c.cwd, title: c.title, at: c.at, asked: c.asked, project: c.project, projectRoot: c.root })
+  }
+  /** Opens several at once. One that cannot be opened does not stop the others. */
+  const openAll = async (items: Hit[]) => {
+    const failed: string[] = []
+    let first: string | null = null, opened = 0
+    for (const c of items) {
+      const s = here(c)
+      if (s?.open && s.endedAt === null) continue
+      setBusyWith(c.chatId)
+      try {
+        const command = c.agent === 'command' || c.agent === 'shell'
+        const r: Session = s ? await bay.ask('reopen', { id: s.id }) : await bay.ask('create', command ? { command: c.asked, cwd: c.cwd } : { command: c.agent, cwd: c.cwd, chatId: c.chatId, title: c.title, asked: c.asked })
+        first ??= r.id
+        opened++
+      } catch (e: any) { failed.push(`${c.title} (${WHY[e.code] ?? e.message})`) }
+    }
+    setBusyWith(null)
+    if (first) setPicked(first)
+    setToast({ text: failed.length ? `Reopened ${opened}. Not opened: ${failed.join(', ')}` : opened ? `Reopened ${opened}` : 'They are all open already' })
+  }
+  return { openPast, openAll, busyWith, reopen, resume, undo, close, create, rename }
+}

@@ -1,0 +1,35 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
+
+const shots = process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots')
+const STAY = (s) => `node -e "process.stdout.write('${s}');setInterval(()=>{},1000)"`
+
+test('the header has a tab for each session in the chosen project', async () => {
+  const home = newHome(), app = await launch(home)
+  try {
+    const p = await app.page(), dirs = ['shop', 'blog'].map((n) => path.join(home, n))
+    dirs.forEach((d) => fs.mkdirSync(d))
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const start = async (name, cwd) => { const id = await p.eval(`return (await bay.ask('create',{command:${JSON.stringify(STAY(name))},cwd:${JSON.stringify(cwd)}})).id`); await p.eval(`await bay.ask('rename',{id:'${id}',title:'${name}'})`); return id }
+    const [a, b] = [await start('Cart', dirs[0]), await start('Server', dirs[0])], c = await start('Posts', dirs[1])
+    const tabs = () => p.eval(`return [...document.querySelectorAll('[role=tab]')].map(t=>t.innerText.trim()+(t.ariaSelected==='true'?'*':''))`)
+    await p.eval(`document.querySelector('[data-session="${a}"]').click()`)
+    await until('both tabs of shop', async () => (await tabs()).join() === 'Cart*,Server')
+    await p.eval(`document.querySelectorAll('[role=tab]')[1].click()`)
+    await until('the second tab', async () => (await tabs()).join() === 'Cart,Server*')
+    await until('its terminal', () => p.eval(`return /Server/.test(window.shellbayTerminal?.buffer.active.getLine(0)?.translateToString())`))
+    await sleep(300); await p.shot(path.join(shots, 'tabs.png'))
+    const project = (name) => p.eval(`[...document.querySelectorAll('aside .project')].find(b=>b.innerText==='${name}').click()`)
+    await project('blog'); await until('the tabs of blog', async () => (await tabs()).join() === 'Posts*')
+    await project('shop'); await until('shop, where it was left', async () => (await tabs()).join() === 'Cart,Server*')
+    assert.match(await p.eval(`return document.querySelector('.address').innerText`), /shop/)
+    await p.eval(`document.querySelector('[role=tablist] [aria-label="Close Server"]').click()`)
+    await until('one tab', async () => (await tabs()).join() === 'Cart*')
+    await p.eval(`document.querySelector('[role=tablist] ~ [aria-label="New session in shop"]').click()`)
+    await until('the new session box', () => p.eval(`return document.querySelector('#folder')?.value.endsWith('shop')`))
+    p.close()
+  } finally { app.killTree(); await endKeeper(home) }
+})

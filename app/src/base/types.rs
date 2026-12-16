@@ -1,0 +1,58 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Agent { Claude, Codex, Copilot, Shell, #[default] Command }
+impl Agent {
+    /// It keeps a chat that can be continued.
+    pub fn chats(self) -> bool { !matches!(self, Agent::Shell | Agent::Command) }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status { NeedsYou, Working, Running, Quiet, Done, Idle, #[default] Ended }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleBy { User, Agent, #[default] Default }
+
+/// Times are in milliseconds since 1970, as the window expects.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Session {
+    pub id: String,
+    pub agent: Agent,
+    /// As the user typed it, for example "claude --model haiku". Empty for a plain shell.
+    pub command: String,
+    pub cwd: String,
+    pub project: String,
+    pub project_root: String,
+    pub title: String,
+    pub title_by: TitleBy,
+    pub status: Status,
+    /// The question or error behind the status, when known.
+    pub note: String,
+    pub chat_id: Option<String>,
+    pub created_at: i64,
+    pub ended_at: Option<i64>,
+    pub exit_code: Option<i64>,
+    pub order: i64,
+    /// In the main list. Closed sessions are kept, but listed apart.
+    pub open: bool,
+    pub closed_at: Option<i64>,
+    /// It was running when the keeper stopped.
+    pub interrupted: bool,
+    /// The agent's chat has at least one message, so it can be continued.
+    pub started: bool,
+    /// A localhost address the session printed.
+    pub url: Option<String>,
+    /// The latest thing the person asked the agent for.
+    pub asked: String,
+    /// When it last printed anything, for a session that has gone quiet.
+    pub quiet_since: Option<i64>,
+    /// True when permission prompts cannot be detected.
+    pub weak: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Size { pub cols: u16, pub rows: u16 }

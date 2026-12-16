@@ -1,0 +1,95 @@
+import type { Session } from './types.ts'
+
+export type RecentChat = { agent: 'claude' | 'codex' | 'copilot'; chatId: string; cwd: string; title: string; at: number; /** The latest request in it. */ asked?: string; /** It is running in a terminal outside shellBay. */ elsewhere?: 'open' | 'working'; /** What Claude calls that running session. */ name?: string; project: string; projectRoot: string }
+/** What Claude chats are doing in terminals outside shellBay, by chat ID. */
+export type Elsewhere = Record<string, 'open' | 'working'>
+export type Hit = {
+  agent: Session['agent']
+  /** The agent's chat, or the session's own ID for a command. */
+  chatId: string
+  title: string; cwd: string; project: string; root: string
+  /** The latest request, or the whole command. */
+  asked: string
+  began: number; at: number; turns: number
+  /** Where the searched words are. */
+  line?: string; who?: 'you' | 'agent' | 'ran' | 'file' | 'title'
+}
+export type HistoryFilter = { agent: 'claude' | 'codex' | 'copilot' | 'command' | null; auto: boolean; /** One project's folder, in lowercase. */ root?: string | null }
+/** What was open at one time. */
+export type Moment = { id: number; at: number; items: Hit[] }
+export type Collection = { id: number; name: string; items: Hit[] }
+/** What a window may ask the history. */
+export const HISTORY = ['days', 'search', 'refresh', 'moments', 'collections', 'save-collection', 'rename-collection', 'add-to-collection', 'drop-from-collection', 'drop-collection'] as const
+export type FileRow = { file: string; name: string; folder: string; /** Lines, when git knows them. */ added: number | null; removed: number | null }
+export type FilesView = {
+  root: string
+  /** Null outside a git repository. */
+  branch: string | null
+  changed: number
+  added: number
+  removed: number
+  /** Pictures, documents and pages the agent pointed to, the latest first. */
+  shown: FileRow[]
+  edited: FileRow[]
+  read: FileRow[]
+  /** Changed, but not by this chat as far as its log says. */
+  others: FileRow[]
+  more: number
+  /** False when the agent does not record what it reads. */
+  readsKnown: boolean
+}
+export type Info = { home: string; folder: string; build: number; keys: Record<string, string>; popped: string | null; project: string | null }
+export type Event =
+  | { t: 'sessions'; sessions: Session[]; popped: string[]; projects: string[] }
+  | { t: 'session'; session: Session }
+  | { t: 'gone'; id: string }
+  | { t: 'popped'; popped: string[]; projects: string[] }
+  | { t: 'snapshot'; id: string; data: string; cols: number; rows: number }
+  | { t: 'data'; id: string; data: string }
+  | { t: 'link'; state: 'ready' | 'lost' | 'version'; text?: string }
+  | { t: 'saving'; ok: boolean }
+  /** The history process cannot run. Sessions are not affected. */
+  | { t: 'history'; ok: boolean }
+  /** How far it is with reading the agents' chats. Zero of zero when it is done. */
+  | { t: 'reading'; done: number; total: number }
+  | { t: 'changed' }
+  | { t: 'show'; id: string }
+  /** A terminal, or one of shellBay's own windows, is over this window. x is measured from its left edge. */
+  | { t: 'drag'; x: number | null; title?: string; own?: string }
+  | { t: 'drop'; x: number; title: string; own?: string }
+
+/** What a window may ask the keeper to do. Quitting is only in the tray menu. */
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'forget', 'attach', 'detach'] as const
+export type Ask = (typeof ASKS)[number]
+
+export type Bay = {
+  info(): Promise<Info>
+  installed(): Promise<Record<string, boolean>>
+  recent(): Promise<RecentChat[]>
+  elsewhere(): Promise<Elsewhere>
+  ready(): void
+  onEvent(f: (e: Event) => void): void
+  ask(t: Ask, o?: object): Promise<any>
+  history(t: (typeof HISTORY)[number], o?: object): Promise<any>
+  write(id: string, data: string): void
+  resize(id: string, cols: number, rows: number): void
+  pickFolder(at: string): Promise<string | null>
+  filesExist(id: string, names: string[]): Promise<boolean[]>
+  openFile(id: string, name: string): void
+  /** Opens a picture or document with what Windows uses for it, or asks which program to use. */
+  view(id: string, file: string, ask?: boolean): Promise<string | null>
+  files(id: string): Promise<FilesView | null>
+  /** Opens the changed files as comparisons in VS Code. The text says what went wrong, if anything. */
+  review(id: string): Promise<string | null>
+  openLink(url: string): void
+  openKeys(): void
+  installPage(agent: string): void
+  restartKeeper(): void
+  copy(text: string): void
+  paste(): Promise<string>
+  popOut(id: string, at?: { x: number; y: number }): void
+  /** Gives a project its own window, or brings that window forward. */
+  popProject(root: string, at?: { x: number; y: number }): void
+  /** Closes one of shellBay's own windows, so what it shows is listed in the main window again. */
+  putBack(own: string): void
+}

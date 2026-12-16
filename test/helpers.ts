@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { ensureKeeper } from './client/ensure.ts'
+import type { Session } from '../shared/types.ts'
+
+// No test may read this computer's real chats. Tests of the history turn it on for their own folders.
+process.env.SHELLBAY_HISTORY ??= '0'
+
+export const newHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-test-'))
+export const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+export async function until<T>(what: string, ok: () => T | Promise<T>, ms = 20_000): Promise<NonNullable<T>> {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const v = await ok(); if (v) return v as NonNullable<T> }
+  assert.fail(`timed out waiting for ${what}`)
+}
+
+/** A stand-in for the app: connects to a real keeper and follows what it says. */
+export async function client(home: string, watch: (m: any) => void = () => {}) {
+  const peer = await ensureKeeper(home), sessions = new Map<string, Session>(), text = new Map<string, string>()
+  const waiting = new Map<number, { done(v: any): void; fail(e: Error): void }>()
+  let n = 0, listed = false
+  peer.onMessage((m) => {
+    watch(m)
+    if (m.re) { const w = waiting.get(m.re); waiting.delete(m.re); if (m.error) w?.fail(Object.assign(new Error(m.error), { code: m.code })); else w?.done(m.result) }
+    if (m.t === 'sessions') { listed = true; sessions.clear(); for (const s of m.sessions) sessions.set(s.id, s) }
+    if (m.t === 'session') sessions.set(m.session.id, m.session)
+    if (m.t === 'gone') sessions.delete(m.id)
+    if (m.t === 'snapshot') text.set(m.id, m.data)
+    if (m.t === 'data') text.set(m.id, (text.get(m.id) ?? '') + m.data)
+  })
+  await until('the session list', () => listed)
+  const ask = (t: string, o: object = {}) => new Promise<any>((done, fail) => { waiting.set(++n, { done, fail }); peer.send({ t, re: n, ...o }) })
+  return {
+    peer, sessions, text, ask,
+    async start(command: string, cwd = os.tmpdir()) { const s: Session = await ask('create', { command, cwd }); await ask('attach', { id: s.id, cols: 100, rows: 30 }); return s.id },
+    has: (id: string, t: string | RegExp) => (typeof t === 'string' ? (text.get(id) ?? '').includes(t) : t.test(text.get(id) ?? '')),
+    quit: async () => { peer.send({ t: 'quit' }); await new Promise<void>((r) => peer.onClose(r)) }
+  }
+}

@@ -1,0 +1,64 @@
+import { useEffect, useRef, useState, type DragEvent } from 'react'
+import type { Session } from '../shared/types.ts'
+import { agentName, statusText } from './store.ts'
+
+type Props = {
+  /** The sessions of one project, in the order of the list. */
+  sessions: Session[]
+  now: string
+  /** A window with one session: its tab cannot be moved or closed, and nothing can be added. */
+  alone: boolean
+  onPick(id: string): void
+  onClose(s: Session): void
+  onMove(id: string, before: string | null): void
+  onNew(): void
+  /** The History tab. Null when it was not opened. */
+  history: { on: boolean; show(): void; close(): void } | null
+}
+
+/** Where something was let go, when that was outside this window. */
+export function letGoOutside(e: DragEvent) {
+  const w = window, outside = e.screenX < w.screenX || e.screenY < w.screenY || e.screenX > w.screenX + w.outerWidth || e.screenY > w.screenY + w.outerHeight
+  return outside && e.dataTransfer.dropEffect === 'none' ? { x: e.screenX, y: e.screenY } : null
+}
+
+export function Tabs(p: Props) {
+  const strip = useRef<HTMLDivElement>(null), [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
+  useEffect(() => { strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [p.now, p.sessions.length, p.history?.on])
+
+  const over = (e: DragEvent, id: string) => {
+    if (!dragged) return
+    e.preventDefault()
+    const r = e.currentTarget.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2
+    if (drop?.id !== id || drop.after !== after) setDrop({ id, after })
+  }
+  const dropped = () => {
+    if (!dragged || !drop || drop.id === dragged) return
+    const rest = p.sessions.filter((s) => s.id !== dragged), i = rest.findIndex((s) => s.id === drop.id)
+    // the list holds other projects too, so "last in this project" is all that is needed here
+    p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
+  }
+  const name = p.sessions[0]?.project
+  return (
+    <>
+      <div className="tabs" role="tablist" aria-label={name ? `Sessions in ${name}` : 'Tabs'} ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
+        {p.sessions.map((s) => (
+          <div key={s.id} role="presentation" className={`tab ${s.id === p.now ? 'on' : ''} ${dragged === s.id ? 'dragged' : ''} ${drop?.id === s.id && dragged !== s.id ? (drop.after ? 'after' : 'before') : ''}`}
+            draggable={!p.alone} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); setDragged(s.id) }}
+            onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popOut(s.id, at); setDragged(null); setDrop(null) }}
+            onAuxClick={(e) => { if (e.button === 1 && !p.alone) p.onClose(s) }}>
+            <button role="tab" aria-selected={s.id === p.now} title={`${s.title}\n${agentName(s)}, ${statusText(s).toLowerCase()}`} onClick={() => p.onPick(s.id)}><i className={`dot ${s.status}`} />{s.title}</button>
+            {!p.alone && <button className="icon" tabIndex={-1} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)" onClick={() => p.onClose(s)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>}
+          </div>
+        ))}
+        {p.history && (
+          <div role="presentation" className={`tab ${p.history.on ? 'on' : ''}`} onAuxClick={(e) => { if (e.button === 1) p.history!.close() }}>
+            <button role="tab" aria-selected={p.history.on} onClick={p.history.show}><svg viewBox="0 0 16 16" aria-hidden><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></svg>History</button>
+            <button className="icon" tabIndex={-1} aria-label="Close History" title="Close" onClick={p.history.close}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>
+          </div>
+        )}
+      </div>
+      {!p.alone && <button className="icon add" aria-label={name ? `New session in ${name}` : 'New session'} title={`New session${name ? ` in ${name}` : ''} (Ctrl+Shift+N)`} onClick={p.onNew}>+</button>}
+    </>
+  )
+}

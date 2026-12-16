@@ -1,0 +1,98 @@
+import { useSyncExternalStore } from 'react'
+import type { Bay, Event } from '../shared/bridge.ts'
+import type { Session, Status } from '../shared/types.ts'
+
+declare global {
+  const bay: Bay
+}
+
+export type State = {
+  sessions: Session[]
+  popped: string[]
+  /** Projects that have their own window. */
+  projects: string[]
+  link: 'ready' | 'lost' | 'version'
+  linkText: string
+  saving: boolean
+  /** False when past sessions cannot be read or saved. */
+  history: boolean
+  /** Goes up each time the keeper is connected again, so terminals ask for their screen again. */
+  epoch: number
+}
+let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, history: true, epoch: 0 }
+const changed = new Set<() => void>(), output = new Map<string, (e: Event) => void>()
+let onShow: (id: string) => void = () => {}
+export type Dragged = Extract<Event, { t: 'drag' | 'drop' }>
+let onDrag: (e: Dragged) => void = () => {}
+export const whenDragged = (f: (e: Dragged) => void) => { onDrag = f }
+const past = new Set<(e: Event) => void>()
+export const whenHistory = (f: (e: Event) => void) => { past.add(f); return () => void past.delete(f) }
+const set = (s: Partial<State>) => {
+  state = { ...state, ...s }
+  for (const f of changed) f()
+}
+
+bay.onEvent((e) => {
+  switch (e.t) {
+    case 'snapshot':
+    case 'data': output.get(e.id)?.(e); break
+    case 'sessions': set({ sessions: e.sessions, popped: e.popped, projects: e.projects, link: 'ready', epoch: state.epoch + 1 }); break
+    case 'session': {
+      const at = state.sessions.findIndex((s) => s.id === e.session.id)
+      set({ sessions: at < 0 ? [...state.sessions, e.session] : state.sessions.with(at, e.session) })
+      break
+    }
+    case 'gone': set({ sessions: state.sessions.filter((s) => s.id !== e.id) }); break
+    case 'popped': set({ popped: e.popped, projects: e.projects }); break
+    case 'link': set({ link: e.state, linkText: e.text ?? '' }); break
+    case 'saving': set({ saving: e.ok }); break
+    case 'history': set({ history: e.ok }); break
+    case 'reading':
+    case 'changed': for (const f of past) f(e); break
+    case 'show': onShow(e.id); break
+    case 'drag':
+    case 'drop': onDrag(e)
+  }
+})
+bay.ready()
+
+const subscribe = (f: () => void) => {
+  changed.add(f)
+  return () => void changed.delete(f)
+}
+export const current = () => state
+export const useStore = () => useSyncExternalStore(subscribe, current)
+export const whenShown = (f: (id: string) => void) => { onShow = f }
+/** One terminal listens to one session's output. */
+export function listen(id: string, f: (e: Event) => void) {
+  output.set(id, f)
+  return () => { if (output.get(id) === f) output.delete(id) }
+}
+
+export const projectKey = (s: Session) => s.projectRoot.toLowerCase()
+export type Group = { root: string; name: string; sessions: Session[] }
+export function grouped(sessions: Session[]): Group[] {
+  const groups = new Map<string, Group>()
+  for (const s of sessions.filter((x) => x.open).sort((a, b) => a.order - b.order)) {
+    const key = projectKey(s), g = groups.get(key) ?? { root: s.projectRoot, name: s.project, sessions: [] }
+    g.sessions.push(s)
+    groups.set(key, g)
+  }
+  return [...groups.values()]
+}
+export const closedOnes = (sessions: Session[]) => sessions.filter((s) => !s.open).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
+
+const WORDS: Record<Status, string> = { 'needs-you': 'Needs you', working: 'Working', running: 'Running', quiet: 'Quiet', done: 'Done', idle: 'Idle', ended: 'Ended' }
+export function statusText(s: Session): string {
+  if (s.status === 'quiet') {
+    const m = s.quietSince ? Math.floor((Date.now() - s.quietSince) / 60_000) : 0
+    return s.weak ? 'Quiet, may need you' : m < 1 ? 'Quiet' : m < 60 ? `Quiet ${m} min` : `Quiet ${Math.floor(m / 60)} h`
+  }
+  if (s.status === 'ended') return s.interrupted ? 'Interrupted' : s.exitCode ? `Ended with code ${s.exitCode}` : 'Ended'
+  return WORDS[s.status]
+}
+const NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', shell: 'PowerShell', command: 'Command' }
+export const agentName = (s: { agent: Session['agent'] }) => NAMES[s.agent]
+/** The agent's name, or the command itself. */
+export const whatRuns = (s: Session) => (s.agent === 'command' && s.command !== s.title ? s.command : agentName(s))
+export const isAgent = (s: Session) => s.agent !== 'shell' && s.agent !== 'command'

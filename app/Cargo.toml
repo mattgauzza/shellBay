@@ -1,0 +1,33 @@
+[package]
+name = "shellbay"
+version = "0.2.0"
+edition = "2024"
+description = "Runs command-line agents in one window and keeps them"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[dependencies]
+alacritty_terminal = "0.26.0"
+arboard = "3.7.0"
+fancy-regex = "0.21.0"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+regex = "1.13.2"
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+tauri = { version = "2", features = ["tray-icon", "image-ico"] }
+tauri-winrt-notification = "0.8.1"
+tiny_http = "0.12.0"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_IO"] }
+winreg = "0.56.0"
+
+[build-dependencies]
+tauri-build = "2"

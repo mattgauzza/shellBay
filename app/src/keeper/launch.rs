@@ -1,0 +1,153 @@
+use crate::{base::{text::is_chat_id, types::Agent}, re};
+use fancy_regex::Regex;
+use std::{collections::BTreeMap, env, path::PathBuf, sync::OnceLock};
+
+pub type Env = BTreeMap<String, String>;
+
+/// What one session's agent needs in order to report to shellBay.
+#[derive(Default)]
+pub struct Hooks { pub claude_settings: Option<String>, pub copilot_plugin: Option<String> }
+pub struct Plan { pub file: PathBuf, pub args: Vec<String>, pub env: Vec<(&'static str, String)>, pub chat: Option<String> }
+
+// Codex reports through its window title and terminal alerts, which needs no trust question.
+// TOML single quotes, so nothing here depends on how a shell treats double quotes.
+const CODEX: [&str; 4] = [
+    "tui.notification_condition='always'", "tui.notification_method='osc9'",
+    "tui.notifications=['approval-requested','agent-turn-complete']", "tui.terminal_title=['status','session-id','thread-title']",
+];
+
+pub fn agent_of(command: &str) -> Agent {
+    let found = re!(r#"^\s*(?:&\s*)?(?:"([^"]+)"|'([^']+)'|(\S+))"#).captures(command).ok().flatten();
+    let Some(first) = found.and_then(|m| (1..4).find_map(|i| m.get(i)).map(|g| g.as_str().to_owned())) else { return Agent::Shell };
+    let name = first.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
+    match [".cmd", ".exe", ".ps1"].iter().find_map(|e| name.strip_suffix(e)).unwrap_or(&name) { "claude" => Agent::Claude, "codex" => Agent::Codex, "copilot" => Agent::Copilot, _ => Agent::Command }
+}
+
+/// Options and subcommands with which the user names a chat.
+fn own_chat(agent: Agent) -> &'static Regex {
+    if agent == Agent::Codex { re!(r"\s+(?:resume|fork)(?=\s|$)(?:\s+(?:--last|[^\s-]\S*))?") }
+    else { re!(r"\s+(?:(?:--continue|--fork-session|-c)(?=\s|$)|(?:--resume|--session-id|-r)(?=[\s=]|$)(?:[ =]+[^\s-]\S*)?)") }
+}
+
+/// True when the command turns off the agent's own permission checks.
+pub fn skips_permissions(command: &str) -> bool {
+    agent_of(command) != Agent::Command && re!(r"(?i)--dangerously-|bypassPermissions|--yolo\b|--allow-all(-tools)?\b|danger-full-access|approval_policy\W{1,3}never|\s(-a|--ask-for-approval)[\s=]+never\b").is_match(command).unwrap_or(true)
+}
+
+pub fn powershell() -> PathBuf {
+    static FOUND: OnceLock<PathBuf> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        let path = env::var_os("PATH").unwrap_or_default();
+        // the Microsoft Store version of PowerShell 7 is a link that exists() says is missing
+        ["pwsh.exe", "powershell.exe"].iter().find_map(|n| env::split_paths(&path).map(|d| d.join(n)).find(|f| f.is_absolute() && f.symlink_metadata().is_ok())).unwrap_or_else(|| "powershell.exe".into())
+    }).clone()
+}
+
+pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks: Hooks) -> Result<Plan, String> {
+    if chat.is_some_and(|c| !is_chat_id(c)) { return Err("That is not a valid chat ID".into()) }
+    if resume && chat.is_none() { return Err("There is no chat ID to continue".into()) }
+    let (file, strings) = (powershell(), |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    if agent == Agent::Shell { return Ok(Plan { file, args: strings(&["-NoLogo", "-NoExit"]), env: vec![], chat: None }) }
+    // Continuing by ID replaces whatever chat the command named. A new session keeps it, and reports its ID once it runs.
+    let named = own_chat(agent);
+    let names = !resume && named.is_match(command).unwrap_or(false);
+    let command = if resume && agent.chats() { named.replace_all(command, "").into_owned() } else { command.to_owned() };
+    let mut id = chat.map(str::to_owned);
+    let (mut extra, mut env): (Vec<String>, Vec<(&'static str, String)>) = (vec![], vec![]);
+    let fresh = |id: &mut Option<String>| id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone();
+    match agent {
+        Agent::Claude => {
+            if !names { extra.extend([if resume { "--resume" } else { "--session-id" }.into(), fresh(&mut id)]) }
+            if let Some(f) = hooks.claude_settings { extra.extend(["--settings".into(), f]) }
+            env.push(("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN", "1".into())); // its full-screen mode keeps nothing to scroll back to
+        }
+        Agent::Copilot => {
+            if resume { extra.push(format!("--resume={}", fresh(&mut id))) } else if !names { extra.extend(["--session-id".into(), fresh(&mut id)]) }
+            if let Some(d) = hooks.copilot_plugin { extra.extend(["--plugin-dir".into(), d]) }
+        }
+        Agent::Codex => {
+            extra.extend(CODEX.iter().flat_map(|v| ["-c".to_string(), v.to_string()]));
+            extra.push("--no-alt-screen".into()); // without its full-screen mode, earlier output can be scrolled back to
+            if resume { extra.extend(["resume".into(), fresh(&mut id)]) }
+        }
+        _ => {}
+    }
+    // Only the user's own command is script text. shellBay's values travel separately and are never read as script.
+    let script = if extra.is_empty() { format!("{command}\nexit $LASTEXITCODE") } else {
+        env.push(("SHELLBAY_ARGS", serde_json::to_string(&extra).map_err(|e| e.to_string())?));
+        format!("[string[]]$shellbay = ConvertFrom-Json $env:SHELLBAY_ARGS; Remove-Item Env:SHELLBAY_ARGS\n{command} @shellbay\nexit $LASTEXITCODE")
+    };
+    Ok(Plan { file, args: strings(&["-NoLogo", "-Command", &script]), env, chat: id })
+}
+
+/// The environment a newly opened terminal would get, even if shellBay has been running for weeks.
+pub fn fresh_env() -> Env {
+    use winreg::{RegKey, enums::*, types::FromRegValue};
+    let saved = |root, key: &str| -> Vec<(String, String)> {
+        RegKey::predef(root).open_subkey(key).map(|k| k.enum_values().flatten().filter(|(_, v)| matches!(v.vtype, REG_SZ | REG_EXPAND_SZ)).filter_map(|(n, v)| Some((n, String::from_reg_value(&v).ok()?))).collect()).unwrap_or_default()
+    };
+    let mine = env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+    layer(mine.filter(|(k, _)| !nested(k)).collect(), &saved(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"), &saved(HKEY_CURRENT_USER, "Environment"))
+}
+
+/// Marks left by a surrounding agent or by Electron. The user's own *_HOME settings are kept.
+fn nested(name: &str) -> bool {
+    re!(r"(?i)^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|CODEX_(?!HOME$).*|COPILOT_(?!HOME$).*|ELECTRON_.*|SHELLBAY_.*|WEBVIEW2_.*|NO_COLOR|FORCE_COLOR|TERM)$").is_match(name).unwrap_or(false)
+}
+
+/// Puts the values saved in Windows over a running process's older ones. Names ignore case, as Windows does.
+fn layer(base: Vec<(String, String)>, machine: &[(String, String)], user: &[(String, String)]) -> Env {
+    let mut out: BTreeMap<String, (String, String)> = BTreeMap::new();
+    fn set(out: &mut BTreeMap<String, (String, String)>, k: &str, v: String) { out.entry(k.to_uppercase()).and_modify(|e| e.1 = v.clone()).or_insert((k.into(), v)); }
+    for (k, v) in base { set(&mut out, &k, v) }
+    let mut paths: Vec<String> = vec![];
+    for saved in [machine, user] {
+        for (k, v) in saved {
+            let v = re!("%([^%]+)%").replace_all(v, |m: &fancy_regex::Captures<'_, str>| out.get(&m[1].to_uppercase()).map_or_else(|| m[0].to_owned(), |e| e.1.clone())).into_owned();
+            match k.to_uppercase().as_str() {
+                "PATH" => paths.extend(v.split(';').map(str::to_owned)),
+                "USERNAME" | "PSMODULEPATH" | "ELECTRON_RUN_AS_NODE" => {} // the machine-wide ones describe the system account
+                n if n.starts_with("SHELLBAY_") => {}
+                _ => set(&mut out, k, v),
+            }
+        }
+    }
+    if let Some((_, old)) = out.remove("PATH") { paths.extend(old.split(';').map(str::to_owned)) }
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|p| !p.is_empty() && seen.insert(p.to_lowercase()));
+    out.into_values().chain([("PATH".into(), paths.join(";"))]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const ID: &str = "00000001-0000-4000-8000-000000000000";
+    fn sent(p: &Plan) -> Vec<String> { p.env.iter().find(|e| e.0 == "SHELLBAY_ARGS").map(|e| serde_json::from_str(&e.1).unwrap()).unwrap_or_default() }
+
+    #[test]
+    fn agents_are_known_however_they_are_typed() {
+        for (c, a) in [("claude --model haiku", Agent::Claude), (r#"& "C:\x y\claude.cmd" -p"#, Agent::Claude), ("codex.exe", Agent::Codex), ("npm start", Agent::Command), ("  ", Agent::Shell), ("claude-x", Agent::Command)] { assert_eq!(agent_of(c), a, "{c}") }
+    }
+    #[test]
+    fn a_chat_is_continued_by_its_id() {
+        let p = plan(Agent::Claude, "claude --resume old --model haiku", Some(ID), true, Hooks::default()).unwrap();
+        assert_eq!(sent(&p), ["--resume", ID]);
+        assert!(p.args[2].contains("\nclaude --model haiku @shellbay\n"), "{}", p.args[2]);
+        let own = plan(Agent::Claude, "claude -c", None, false, Hooks::default()).unwrap();
+        assert!(own.chat.is_none() && own.args[2].starts_with("claude -c\n"));
+        assert!(plan(Agent::Claude, "claude", Some("x; rm"), true, Hooks::default()).is_err());
+        assert_eq!(plan(Agent::Codex, "codex resume --last", Some(ID), true, Hooks::default()).map(|p| sent(&p)[9..].to_vec()).unwrap(), ["resume", ID]);
+    }
+    #[test]
+    fn skipping_permissions_is_noticed() {
+        for c in ["claude --dangerously-skip-permissions", "codex --yolo", "codex -a never", "copilot --allow-all-tools", "claude --permission-mode bypassPermissions"] { assert!(skips_permissions(c), "{c}") }
+        for c in ["claude", "npm run x --yolo", "codex -a on-request"] { assert!(!skips_permissions(c), "{c}") }
+    }
+    #[test]
+    fn saved_settings_win_over_old_ones() {
+        let s = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let e = layer(s(&[("Path", r"C:\old;C:\a"), ("ROOT", "C:")]), &s(&[("PATH", r"%root%\a"), ("USERNAME", "SYSTEM"), ("X", "1")]), &s(&[("path", r"C:\b"), ("x", "2")]));
+        assert_eq!((e["PATH"].as_str(), e["X"].as_str(), e.contains_key("USERNAME")), (r"C:\a;C:\b;C:\old", "2", false));
+        assert!(nested("claude_code_x") && nested("CODEX_SANDBOX") && !nested("CODEX_HOME"));
+    }
+}
