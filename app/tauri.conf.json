@@ -1,6 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "shellBay",
+  "productName": "shellBay Rust",
+  "mainBinaryName": "shellbay-rust",
   "version": "0.2.0",
   "identifier": "app.shellbay.desktop.rust",
   "build": {
@@ -31,7 +32,8 @@
     },
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "installer.nsh"
       }
     }
   }

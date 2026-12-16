@@ -8,7 +8,7 @@ pub const NO_WINDOW: u32 = 0x0800_0000;
 /// It is apart from the Electron version's folder, so both can run.
 pub fn home() -> PathBuf {
     let set = env::var_os("SHELLBAY_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = set.unwrap_or_else(|| env::var_os("LOCALAPPDATA").map_or_else(user_folder, PathBuf::from).join("shellBay Rust"));
+    let dir = set.unwrap_or_else(|| env::var_os("LOCALAPPDATA").map_or_else(user_folder, PathBuf::from).join("shellBay Rust").join("data"));
     std::path::absolute(&dir).unwrap_or(dir)
 }
 pub fn user_folder() -> PathBuf { env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from) }

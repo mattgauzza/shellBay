@@ -189,7 +189,7 @@ impl Keeper {
 
     fn answer(&mut self, peer: u64, m: Value) {
         // something that needs the terminal waits until there is one
-        if let (Some("attach" | "forget"), Some(s)) = (m["t"].as_str(), m["id"].as_str().and_then(|id| self.starting.get_mut(id))) { return s.waiting.push((peer, m)) }
+        if let (Some("attach" | "forget" | "write"), Some(s)) = (m["t"].as_str(), m["id"].as_str().and_then(|id| self.starting.get_mut(id))) { return s.waiting.push((peer, m)) }
         let re = m["re"].clone();
         let reply = match self.act(peer, &m) { Ok(result) => json!({ "re": re, "result": result }), Err(Refused(text, code)) => json!({ "re": re, "error": text, "code": code }) };
         if !re.is_null() && let Some((p, _)) = self.peers.get(&peer) { p.send(&reply) }

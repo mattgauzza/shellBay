@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { EXE } from './client/ensure.ts'
 import { alive, client, newHome, sleep, until } from './helpers.ts'
@@ -106,4 +107,14 @@ test('a chat open in another terminal is only taken over when asked, and a reuse
     third.kill()
     await again.quit()
   } finally { delete process.env.CLAUDE_CONFIG_DIR }
+})
+
+test('what is typed before the program has started reaches it', async () => {
+  const c = await client(newHome())
+  try {
+    const { id } = await c.ask('create', { command: '$x = Read-Host; "got <$x>"', cwd: os.tmpdir() })
+    c.peer.send({ t: 'write', id, data: 'early\r' })
+    await c.ask('attach', { id, cols: 100, rows: 30 })
+    await until('it to arrive', () => c.has(id, 'got <early>'))
+  } finally { await c.quit() }
 })
