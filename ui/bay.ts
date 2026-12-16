@@ -60,4 +60,4 @@ const bay: Bay = {
   putBack: (own) => tell('putBack', own),
   window: (what) => tell('window', what)
 }
-Object.assign(globalThis, { bay })
+Object.assign(globalThis, { bay, shellbayHear: (e: Event) => hear(e) }) // the second is for the app tests

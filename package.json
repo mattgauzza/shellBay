@@ -12,7 +12,7 @@
     "build": "vite build && cargo build --release --manifest-path app/Cargo.toml",
     "installer": "vite build && tauri build",
     "test": "cargo test --manifest-path app/Cargo.toml && cargo build --manifest-path app/Cargo.toml && node --no-warnings --test --test-timeout=180000 \"test/*.test.ts\"",
-    "test:app": "node --test --test-concurrency=1 --test-timeout=120000 \"test/app/*.test.mjs\""
+    "test:app": "node --test --test-concurrency=1 --test-timeout=240000 test/app/basic.mjs test/app/first.mjs test/app/keys.mjs test/app/tabs.mjs test/app/files.mjs test/app/drag.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.3.1",

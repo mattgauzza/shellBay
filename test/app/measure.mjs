@@ -3,14 +3,14 @@ import { execFileSync } from 'node:child_process'
 import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
 
 const exe = process.argv[2], home = newHome(), began = performance.now()
-const app = exe ? await launch(home, exe, []) : await launch(home)
+const app = await launch(home, exe)
 const at = (list, q) => list.toSorted((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * q))]
 const ps = (script) => execFileSync('pwsh', ['-NoProfile', '-Command', script], { encoding: 'utf8' }).trim()
 
 /** shellBay's own processes: the app with its children, and the keeper alone. Private working set, as Task Manager shows. */
 function own() {
   const keeper = JSON.parse(execFileSync(process.execPath, ['-e', `console.log(require('fs').readFileSync(${JSON.stringify(home + '/keeper.json')},'utf8'))`], { encoding: 'utf8' })).pid
-  const rows = JSON.parse(ps(`$app=${app.pid}; $ids=@($app,${keeper}) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$app" | % ProcessId); Get-CimInstance Win32_PerfRawData_PerfProc_Process | ? { $ids -contains $_.IDProcess } | Select-Object IDProcess,WorkingSetPrivate,PercentProcessorTime | ConvertTo-Json`))
+  const rows = JSON.parse(ps(`$app=${app.pid}; $all=Get-CimInstance Win32_Process; $ids=@($app); do { $n=$ids.Count; $ids=@($ids + @($all | ? { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId } | % ProcessId)) } while ($ids.Count -gt $n); $ids+=${keeper}; Get-CimInstance Win32_PerfRawData_PerfProc_Process | ? { $ids -contains $_.IDProcess } | Select-Object IDProcess,WorkingSetPrivate,PercentProcessorTime | ConvertTo-Json`))
   return { keeper: rows.find((r) => r.IDProcess === keeper).WorkingSetPrivate / 2 ** 20, all: rows.reduce((n, r) => n + Number(r.WorkingSetPrivate), 0) / 2 ** 20, cpu: rows.reduce((n, r) => n + Number(r.PercentProcessorTime), 0) / 1e4 }
 }
 
