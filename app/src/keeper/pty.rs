@@ -66,8 +66,9 @@ impl Pty {
             let made = (lib.create)(COORD { X: size.cols as i16, Y: size.rows as i16 }, in_read, out_write, 0, &mut console);
             if made < 0 { return Err(io::Error::from_raw_os_error(made)) }
             drop(theirs_out);
+            let child = launch(console, file, args, cwd, env);
             let console = Arc::new(Closer(Mutex::new(Some(console as usize))));
-            let child = match launch(console.0.lock().unwrap().unwrap() as Console, file, args, cwd, env) { Ok(c) => c, Err(e) => { console.close(); return Err(e) } };
+            let child = match child { Ok(c) => c, Err(e) => { console.close(); return Err(e) } };
             let pid = GetProcessId(child.as_raw_handle());
             let (input, typed) = mpsc::channel::<Vec<u8>>();
             std::thread::spawn(move || while let Ok(b) = typed.recv() { if ours_in.write_all(&b).is_err() { break } });
@@ -101,7 +102,7 @@ impl Pty {
         let c = self.console.0.lock().unwrap();
         if let (Some(c), Ok(l)) = (*c, library()) { unsafe { (l.resize)(c as Console, COORD { X: size.cols as i16, Y: size.rows as i16 }); } }
     }
-    /// Ends the program and everything it started. "over" is called when that is done.
+    /// Ends the program and what it started, except programs with a window of their own. "over" is called when that is done.
     pub fn kill(&self) {
         let (pid, gate, console) = (self.pid, self.gate.clone(), self.console.clone());
         std::thread::spawn(move || {

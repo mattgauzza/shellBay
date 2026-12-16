@@ -184,6 +184,11 @@ impl Shell {
         true
     }
     fn end(&self) {
+        if !self.keeper.connected() && self.keeper_pid().is_some_and(|p| win::started(p).is_some()) {
+            let yes = "Close shellBay";
+            let said = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title("shellBay").set_description("shellBay is not connected to your sessions right now, so it cannot end them. They will keep running.").set_buttons(rfd::MessageButtons::OkCancelCustom(yes.into(), "Cancel".into())).show();
+            if !matches!(said, rfd::MessageDialogResult::Ok) && said != rfd::MessageDialogResult::Custom(yes.into()) { return }
+        }
         self.quitting.store(true, Relaxed);
         self.keeper.send(&json!({ "t": "quit" }));
         work::block_on(async { let _ = timeout(Duration::from_secs(8), self.keeper.closed()).await; });

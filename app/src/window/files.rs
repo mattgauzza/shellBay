@@ -25,14 +25,33 @@ struct Pointed { file: PathBuf, sure: bool, at: u64 }
 #[derive(Default)]
 struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64, used: Used }
 struct Change { file: PathBuf, added: Option<u64>, removed: Option<u64>, fresh: bool }
-struct Repo { root: PathBuf, branch: String, changes: Vec<Change> }
+struct Repo { root: PathBuf, branch: String, changes: Vec<Change>, filters: Settings }
+type Settings = Vec<(String, String)>;
 
 fn key(f: &Path) -> String { f.to_string_lossy().to_lowercase() }
 
 /// A repository can name programs for git to run. Looking at a folder must not run them.
-fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git").arg("-C").arg(cwd).args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "core.hooksPath=NUL"]).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).creation_flags(NO_WINDOW).output().ok()?;
-    out.status.success().then_some(out.stdout)
+fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> { git_with(cwd, args, &[]) }
+fn git_with(cwd: &Path, args: &[&str], settings: &[(String, String)]) -> Option<Vec<u8>> {
+    let mut c = Command::new("git");
+    c.arg("-C").arg(cwd).args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "core.hooksPath=NUL"]).args(args).env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1").stdin(Stdio::null()).creation_flags(NO_WINDOW);
+    // not as "-c", which a name with "=" in it would get around
+    c.env("GIT_CONFIG_COUNT", settings.len().to_string());
+    for (i, (k, v)) in settings.iter().enumerate() { c.env(format!("GIT_CONFIG_KEY_{i}"), k).env(format!("GIT_CONFIG_VALUE_{i}"), v); }
+    let out = c.output().ok()?;
+    // looking for settings that are not there is not a failure
+    (out.status.success() || args[0] == "config" && out.status.code() == Some(1)).then_some(out.stdout)
+}
+/// Puts the person's own settings back over the programs a folder names for reading its files. None when they are not known.
+fn filters(root: &Path) -> Option<Settings> {
+    let all = lossy(Some(git(root, &["config", "--show-scope", "-z", "--get-regexp", r"^filter\."])?));
+    let (mut own, mut theirs): (HashMap<String, String>, Vec<String>) = (HashMap::new(), vec![]);
+    let mut parts = all.split('\0');
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        let (k, v) = entry.split_once('\n').unwrap_or((entry, "true"));
+        if matches!(scope, "system" | "global") { own.insert(k.into(), v.into()); } else { theirs.push(k.into()) }
+    }
+    Some(theirs.into_iter().map(|k| { let v = own.get(&k).cloned().unwrap_or_else(|| if k.ends_with(".required") { "false".into() } else { String::new() }); (k, v) }).collect())
 }
 fn lossy(b: Option<Vec<u8>>) -> String { String::from_utf8_lossy(&b.unwrap_or_default()).into_owned() }
 
@@ -189,10 +208,11 @@ fn inside(root: &Path, folder: &Path) -> Option<String> {
 fn repo(cwd: &Path) -> Option<Repo> {
     let top = String::from_utf8(git(cwd, &["rev-parse", "--show-toplevel"])?).ok()?;
     let root = std::path::absolute(top.trim()).ok()?;
+    let filters = filters(&root)?;
     let (branch, stats, fresh) = std::thread::scope(|s| {
         let b = s.spawn(|| git(&root, &["branch", "--show-current"]));
         let f = s.spawn(|| git(&root, &["ls-files", "--others", "--exclude-standard", "-z"]));
-        (b.join().ok().flatten(), git(&root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", "HEAD"]), f.join().ok().flatten())
+        (b.join().ok().flatten(), git_with(&root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=dirty", "--numstat", "-z", "HEAD"], &filters), f.join().ok().flatten())
     });
     let mut changes = vec![];
     for line in lossy(stats).split('\0') {
@@ -206,7 +226,7 @@ fn repo(cwd: &Path) -> Option<Repo> {
         changes.push(Change { file, added: lines, removed: lines.map(|_| 0), fresh: true });
     }
     let branch = lossy(branch).trim().to_owned();
-    Some(Repo { root, branch: if branch.is_empty() { "no branch".into() } else { branch }, changes })
+    Some(Repo { root, branch: if branch.is_empty() { "no branch".into() } else { branch }, changes, filters })
 }
 
 #[derive(Serialize)]
@@ -228,7 +248,7 @@ pub fn review(cwd: &str) -> Result<Vec<Compared>, String> {
             let body = lossy(fs::read(&c.file).ok());
             format!("@@ -0,0 +1,{} @@\n{}", body.lines().count(), body.lines().map(|l| format!("+{l}\n")).collect::<String>())
         } else {
-            let whole = lossy(git(&r.root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "HEAD", "--", &format!(":(literal){path}")]));
+            let whole = lossy(git_with(&r.root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=dirty", "--no-color", "HEAD", "--", &format!(":(literal){path}")], &r.filters));
             whole.find("\n@@ ").map_or_else(String::new, |i| whole[i + 1..].to_owned())
         };
         let cut = text.len() > LONGEST;
@@ -241,6 +261,28 @@ pub fn review(cwd: &str) -> Result<Vec<Compared>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A folder's own settings can name a program that git runs on each changed file.
+    #[test]
+    fn looking_at_changes_runs_nothing_the_folder_names() {
+        let dir = std::env::temp_dir().join(format!("shellbay-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let run = |a: &[&str]| assert!(Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).output().unwrap().status.success(), "{a:?}");
+        run(&["init", "-q"]);
+        fs::write(dir.join(".gitattributes"), "a.txt filter=x\nb.txt filter=y=z\n").unwrap();
+        for f in ["a.txt", "b.txt"] { fs::write(dir.join(f), "one\n").unwrap() }
+        run(&["add", "-A"]);
+        run(&["commit", "-qm", "x"]);
+        for n in ["x", "y=z"] {
+            run(&["config", &format!("filter.{n}.clean"), "echo ran >> ran.mark; cat"]);
+            run(&["config", &format!("filter.{n}.required"), "true"]);
+        }
+        for f in ["a.txt", "b.txt"] { fs::write(dir.join(f), "one\ntwo\n").unwrap() }
+        let r = review(&dir.display().to_string()).unwrap();
+        let ran = dir.join("ran.mark").exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!ran, "it ran");
+        assert_eq!(r.iter().filter(|c| c.text.contains("+two")).count(), 2);
+    }
     #[test]
     fn a_session_shows_what_it_uses_and_points_to() {
         let dir = std::env::temp_dir().join(format!("shellbay-test-files-{}", std::process::id()));

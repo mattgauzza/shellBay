@@ -7,7 +7,7 @@ A Windows app that runs command-line agents (Claude, Codex, Copilot) and any oth
 **Sessions**
 
 - They are grouped by project, with what each is doing: needs you, working, running, quiet, done. The top of the window has a tab for each session in the chosen project.
-- Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does.
+- Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.
 - A session or a whole project can be moved to its own window: drag it out of the list. Closing that window, or dragging it back onto the list, puts it back.
 - The line above the terminal shows what you last asked for. "Read" shows the chat as a page.

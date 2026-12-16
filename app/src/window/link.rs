@@ -20,6 +20,7 @@ impl Link {
         }
     }
     pub fn send(&self, m: &Value) { if let Some(p) = &*self.peer.borrow() { p.send(m) } }
+    pub fn connected(&self) -> bool { self.peer.borrow().is_some() }
     pub async fn closed(&self) { let _ = self.peer.subscribe().wait_for(Option::is_none).await; }
 
     /// Right after the app opens, a click can come before the other side is there, so this waits for it.

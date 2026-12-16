@@ -42,7 +42,9 @@ fn copy(from: &Path, to: &Path) -> Done<()> {
         for e in fs::read_dir(from)? { let e = e?; copy(&e.path(), &to.join(e.file_name()))? }
         return Ok(());
     }
-    if fs::copy(from, to)? == fs::metadata(from)?.len() { Ok(()) } else { Err(format!("{} was not copied whole", from.display()).into()) }
+    let n = fs::copy(from, to)?;
+    fs::OpenOptions::new().write(true).open(to)?.sync_all()?; // the old one is removed later, so this one must really be on the disk
+    if n == fs::metadata(from)?.len() { Ok(()) } else { Err(format!("{} was not copied whole", from.display()).into()) }
 }
 
 /// Copies the history to a new folder. Nothing may write to it meanwhile. The old one is removed at the next start, once the new one has opened.

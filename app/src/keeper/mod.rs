@@ -37,6 +37,8 @@ enum Msg {
     Output { id: String, run: u64, text: String },
     Over { id: String, run: u64, code: i64 },
     Asked(String, String),
+    /// The folder a request needs has been looked at.
+    Looked { peer: u64, m: Value, found: actions::Looked },
     Tunnel { id: String, run: u64, said: tunnels::Said },
     Saved(bool),
     /// The history cannot run, and why.
@@ -66,6 +68,8 @@ struct Keeper {
     /// shellBay's own helpers. They hear what windows hear, but do not keep the keeper alive.
     helpers: HashMap<u64, Peer>, no_history: Option<String>,
     sessions: Vec<Session>, live: HashMap<String, Live>, starting: HashMap<String, Starting>,
+    /// Sessions whose folder is being looked at, with what was asked meanwhile, and what was found for the request being answered.
+    looking: HashMap<String, Vec<(u64, Value)>>, looked: Option<actions::Looked>,
     /// The last screen of sessions that ended but are still in the list, so an error stays readable.
     last: HashMap<String, (String, Size)>,
     held: Vec<(u64, String)>, runs: u64, save_failed: bool, quitting: bool,
@@ -106,10 +110,10 @@ pub fn run() {
             let _ = me.send(Msg::Saved(done.is_ok()));
         })
     };
-    let sessions = saved::read(&home);
-    saved::tidy(&home, &sessions);
+    let (sessions, whole) = saved::read(&home);
+    if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -180,6 +184,12 @@ impl Keeper {
             Msg::Started { id, run, made } => self.started(&id, run, made),
             Msg::Output { id, run, text } => self.output(&id, run, text),
             Msg::Over { id, run, code } => self.over(&id, run, code),
+            Msg::Looked { peer, m, found } => {
+                self.looked = Some(found);
+                self.reply(peer, &m);
+                self.looked = None;
+                for (peer, m) in m["id"].as_str().and_then(|id| self.looking.remove(id)).unwrap_or_default() { self.answer(peer, m) }
+            }
             Msg::Asked(id, text) => self.change(&id, true, |s| s.asked = text),
             Msg::Tunnel { id, run, said } => self.tunnels.heard(&id, run, said),
             Msg::NoHistory(why) => { self.tell(&json!({ "t": "history", "ok": false, "text": why })); self.no_history = Some(why) }
@@ -188,10 +198,14 @@ impl Keeper {
     }
 
     fn answer(&mut self, peer: u64, m: Value) {
+        if let Some(w) = m["id"].as_str().and_then(|id| self.looking.get_mut(id)) { return w.push((peer, m)) }
         // something that needs the terminal waits until there is one
         if let (Some("attach" | "forget" | "write"), Some(s)) = (m["t"].as_str(), m["id"].as_str().and_then(|id| self.starting.get_mut(id))) { return s.waiting.push((peer, m)) }
+        if !self.look_first(peer, &m) { self.reply(peer, &m) }
+    }
+    fn reply(&mut self, peer: u64, m: &Value) {
         let re = m["re"].clone();
-        let reply = match self.act(peer, &m) { Ok(result) => json!({ "re": re, "result": result }), Err(Refused(text, code)) => json!({ "re": re, "error": text, "code": code }) };
+        let reply = match self.act(peer, m) { Ok(result) => json!({ "re": re, "result": result }), Err(Refused(text, code)) => json!({ "re": re, "error": text, "code": code }) };
         if !re.is_null() && let Some((p, _)) = self.peers.get(&peer) { p.send(&reply) }
     }
 

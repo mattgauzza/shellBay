@@ -90,9 +90,10 @@ fn attempt(t: &Tunnel, job: &Job, say: impl Fn(Said)) {
 impl Tunnels {
     pub fn read(home: &Path, me: Sender<Msg>) -> Self {
         let file = home.join("tunnels.json");
-        let saved: Vec<Tunnel> = fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let saved: Option<Vec<Tunnel>> = fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok());
+        if saved.is_none() && file.exists() { let _ = fs::rename(&file, home.join(format!("tunnels.damaged-{}.json", crate::base::now()))); }
         let mut all = Self { file, all: vec![], me, job: Arc::new(Job::new()), runs: 0, changed: false };
-        for t in saved.into_iter().filter_map(|t| checked(t).ok()) { let auto = t.auto; all.add(t); if auto { all.begin(all.all.len() - 1) } }
+        for t in saved.into_iter().flatten().filter_map(|t| checked(t).ok()) { let auto = t.auto; all.add(t); if auto { all.begin(all.all.len() - 1) } }
         all
     }
     fn add(&mut self, t: Tunnel) { self.all.push(One { t, state: State::Off, note: String::new(), child: None, run: 0, tries: 0, next: None, up: None }) }

@@ -15,7 +15,7 @@ mod tests;
 
 use crate::base::{home::{self, homes}, now, text::is_chat_id, types::{Agent, Session, Status}, wire::{self, Heard, Peer}};
 use copies::{Copies, size_of};
-use db::{Done, open_db};
+use db::{Done, Fault, damaged, open_db, set_aside};
 use importer::Options;
 use moments::Ref;
 use rusqlite::Connection;
@@ -36,6 +36,8 @@ fn log(home: &Path, text: &str) {
     if fs::metadata(&file).is_ok_and(|m| m.len() > 1_000_000) { let _ = fs::rename(&file, home.join("history.log.old")); }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(file) { let _ = writeln!(f, "{} {text}", now()); }
 }
+/// Left behind when the database turns out to be damaged, so that the next start puts it aside.
+const DAMAGED: &str = "history-damaged.txt";
 /// Says why on the way out. The keeper passes it on to the windows.
 fn give_up(home: &Path, why: &str) -> ! { log(home, &format!("stopped: {why}")); eprintln!("{why}"); exit(1) }
 
@@ -55,6 +57,14 @@ struct Shared {
     jobs: AtomicUsize, over: AtomicBool,
 }
 impl Shared {
+    /// Notes a failure. A damaged database ends this process, and the next one starts from the backup.
+    fn failed(&self, what: &str, e: &Fault) {
+        log(&self.home, &format!("{what}: {e}"));
+        if !damaged(e) { return }
+        let _ = fs::write(self.home.join(DAMAGED), e.to_string());
+        std::thread::sleep(Duration::from_millis(200)); // whoever asked hears of it first
+        give_up(&self.home, &e.to_string())
+    }
     fn hurry(&self) -> bool { self.jobs.load(Relaxed) > 0 || self.over.load(Relaxed) }
     fn tell(&self, m: &Value) { for p in self.windows.lock().unwrap().values() { p.send(m) } }
     fn changed(&self) { self.tell(&json!({ "t": "changed" })) }
@@ -79,7 +89,7 @@ impl Reader {
             }
             if Instant::now() >= next {
                 next = Instant::now() + EVERY;
-                if let Err(e) = self.refresh() { give_up(&self.at.home, &e.to_string()) }
+                if let Err(e) = self.refresh() { self.at.failed("could not read", &e); give_up(&self.at.home, &e.to_string()) }
                 if self.at.hurry() { next = Instant::now() } // it was cut short
             }
             if Instant::now() >= live { self.read_live(); live = Instant::now() + LIVE }
@@ -96,7 +106,7 @@ impl Reader {
         if self.at.hurry() { return Ok(()) }
         let failed = self.copies.all(&self.db, &|| self.at.hurry())?;
         if failed > 0 { log(&self.at.home, &format!("{failed} chats could not be copied")) }
-        if let Err(e) = backup::backup(&self.db, &self.at.dir.join("backups"), now()) { log(&self.at.home, &format!("no backup: {e}")) }
+        if let Err(e) = backup::backup(&self.db, &self.at.dir.join("backups"), now()) { self.at.failed("no backup", &e) }
         let last = settings::get(&self.db, settings::CLEANED, 0)?;
         if (now() - last).abs() > cleanup::DAY || self.at.waiting.lock().unwrap().is_some() { self.clean()? }
         Ok(())
@@ -115,14 +125,14 @@ impl Reader {
             match importer::again(&self.db, s.agent, chat, &Options { stop: &|| self.at.hurry(), pause: Duration::ZERO, progress: &|_, _| {} }) {
                 Ok(Some(asked)) => self.keeper.send(&json!({ "t": "asked", "id": s.id, "text": asked })),
                 Ok(None) => {}
-                Err(e) => log(&self.at.home, &format!("could not read a chat: {e}")),
+                Err(e) => self.at.failed("could not read a chat", &e),
             }
         }
     }
 }
 
 /// The thread that answers windows and follows the keeper.
-struct Desk { db: Connection, copies: Copies, at: Arc<Shared>, reader: Sender<Do>, look_at: Option<Instant>, was: HashMap<String, Status> }
+struct Desk { db: Connection, copies: Copies, at: Arc<Shared>, reader: Sender<Do>, look_at: Option<Instant>, was: HashMap<String, Status>, /** Everything is in another folder now, and this process is about to end. */ moved: bool }
 fn text<'a>(m: &'a Value, name: &str) -> &'a str { m[name].as_str().unwrap_or("") }
 fn number(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_f64().map(|n| n as i64)) }
 fn refs(v: &Value) -> Vec<Ref> { v.as_array().into_iter().flatten().take(MOST as usize).map(|x| (text(x, "agent").to_owned(), text(x, "chatId").to_owned())).collect() }
@@ -159,7 +169,7 @@ impl Desk {
         }
     }
     fn follow(&mut self, s: Session) {
-        if let Err(e) = moments::note(&self.db, &s) { log(&self.at.home, &format!("could not note a session: {e}")) }
+        if let Err(e) = moments::note(&self.db, &s) { self.at.failed("could not note a session", &e) }
         // several often open or close together, and that is one moment
         self.look_at.get_or_insert_with(|| Instant::now() + LOOK);
         // a turn that ended, or a session that closed, has something new to read
@@ -171,12 +181,14 @@ impl Desk {
     fn look(&mut self) {
         self.look_at = None;
         let done = moments::take_moment(&self.db, self.at.open.lock().unwrap().values(), now());
-        match done { Ok(true) => self.at.changed(), Ok(false) => {} Err(e) => log(&self.at.home, &format!("no moment: {e}")) }
+        match done { Ok(true) => self.at.changed(), Ok(false) => {} Err(e) => self.at.failed("no moment", &e) }
     }
 
     fn answer(&mut self, p: &Peer, m: Value) {
         let re = m["re"].clone();
-        let reply = move |p: &Peer, done: Done<Value>| p.send(&match done { Ok(v) => json!({ "re": re, "result": v }), Err(e) => json!({ "re": re, "error": e.to_string() }) });
+        let at = self.at.clone();
+        let reply = move |p: &Peer, done: Done<Value>| match done { Ok(v) => p.send(&json!({ "re": re, "result": v })), Err(e) => { p.send(&json!({ "re": re, "error": e.to_string() })); if damaged(&e) { at.failed("could not answer", &e) } } };
+        if self.moved { return reply(p, Err("The history has just moved. Try again in a moment.".into())) }
         let Some(job) = self.job(&m) else { return reply(p, self.act(&m)) };
         // these wait for the thread that reads, which stops for them
         let (p, at) = (p.clone(), self.at.clone());
@@ -236,7 +248,7 @@ impl Desk {
                 let (count, began): (i64, i64) = db.query_row("SELECT count(*), coalesce(min(nullif(began, 0)), 0) FROM chat WHERE turns > 0", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 Ok(json!({ "folder": self.at.dir, "database": file("history.db") + file("history.db-wal"), "copies": size_of(&self.copies.dir), "backup": backup::last(&self.at.dir.join("backups")), "keepDays": settings::keep_days(db)?, "waiting": *self.at.waiting.lock().unwrap(), "off": settings::off(db)?, "projects": search::projects(db)?, "chats": count, "began": began }))
             }
-            "move" => self.relocate(Path::new(text(m, "folder"))),
+            "move" => { let dir = self.relocate(Path::new(text(m, "folder")))?; self.moved = true; Ok(dir) }
             t => Err(format!("The history does not know \"{}\"", t.chars().take(40).collect::<String>()).into()),
         }
     }
@@ -267,6 +279,7 @@ pub fn run() {
 fn start(home: &Path) -> Done<()> {
     let dir = folder::find(home)?;
     let file = dir.join("history.db");
+    if home.join(DAMAGED).exists() { set_aside(&file)?; fs::remove_file(home.join(DAMAGED))?; log(home, "a damaged history was put aside") }
     let (first, new) = open_db(&file)?;
     if new && backup::restore(&first, &dir.join("backups")) { log(home, "the history was filled from a backup") }
     let second = open_db(&file)?.0;
@@ -291,7 +304,7 @@ fn start(home: &Path) -> Done<()> {
     let (done, is_done) = mpsc::channel();
     let r = Reader { db: first, copies: copies(), at: at.clone(), keeper };
     std::thread::spawn(move || { r.run(&to_do); let _ = done.send(()); });
-    Desk { db: second, copies: copies(), at: at.clone(), reader, look_at: None, was: HashMap::new() }.run(&inbox);
+    Desk { db: second, copies: copies(), at: at.clone(), reader, look_at: None, was: HashMap::new(), moved: false }.run(&inbox);
     // the keeper is gone. The piece being read is finished first.
     at.over.store(true, Relaxed);
     let _ = is_done.recv_timeout(Duration::from_secs(3));

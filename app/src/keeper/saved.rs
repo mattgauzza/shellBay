@@ -5,14 +5,16 @@ use std::{fs, path::{Path, PathBuf}};
 
 const CLOSED_MAX: usize = 500;
 
-/// The saved list of sessions. Written on every change, with the copy before it kept.
-pub fn read(home: &Path) -> Vec<Session> {
+/// The saved list of sessions, and whether it is the latest. Written on every change, with the copy before it kept.
+pub fn read(home: &Path) -> (Vec<Session>, bool) {
     let (file, before) = (home.join("sessions.json"), home.join("sessions.previous.json"));
     let list = |f: &PathBuf| -> Option<Vec<Session>> {
-        let m: Value = serde_json::from_str(&fs::read_to_string(f).ok()?).ok()?;
+        let m: Value = serde_json::from_str(&patient(f)?).ok()?;
         Some(m["sessions"].as_array()?.iter().filter_map(|s| serde_json::from_value::<Session>(s.clone()).ok()).filter(|s| !s.id.is_empty()).collect())
     };
-    let mut all = list(&file).unwrap_or_else(|| {
+    let latest = list(&file);
+    let whole = latest.is_some();
+    let mut all = latest.unwrap_or_else(|| {
         if file.exists() { let _ = fs::rename(&file, home.join(format!("sessions.damaged-{}.json", now()))); }
         list(&before).unwrap_or_default()
     });
@@ -21,7 +23,12 @@ pub fn read(home: &Path) -> Vec<Session> {
         s.ended_at.get_or_insert_with(now);
         s.status = Status::Ended;
     }
-    all
+    (all, whole)
+}
+/// A virus scanner can hold a file for a moment, which does not mean it is damaged.
+fn patient(f: &Path) -> Option<String> {
+    for _ in 0..10 { match fs::read_to_string(f) { Err(e) if f.is_file() && e.kind() != std::io::ErrorKind::InvalidData => std::thread::sleep(std::time::Duration::from_millis(100)), r => return r.ok() } }
+    None
 }
 pub fn write(home: &Path, all: &[Session]) -> std::io::Result<()> {
     let (file, mut closed) = (home.join("sessions.json"), all.iter().filter(|s| !s.open).collect::<Vec<_>>());
@@ -39,7 +46,7 @@ fn screens(home: &Path) -> PathBuf { home.join("screens") }
 fn place(home: &Path, id: &str) -> PathBuf { screens(home).join(format!("{id}.zst")) }
 pub fn keep_screen(home: &Path, id: &str, s: &Screen) -> std::io::Result<()> {
     fs::create_dir_all(screens(home))?;
-    fs::write(place(home, id), zstd::encode_all(serde_json::to_vec(s)?.as_slice(), 3)?)
+    write_whole(&place(home, id), zstd::encode_all(serde_json::to_vec(s)?.as_slice(), 3)?)
 }
 pub fn screen(home: &Path, id: &str) -> Option<Screen> {
     uuid::Uuid::parse_str(id).ok()?; // it becomes a file name

@@ -47,11 +47,11 @@ pub fn secret(home: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Writes through a second file, so a crash never leaves half of it.
-pub fn write_whole(file: &Path, text: &str) -> io::Result<()> {
+pub fn write_whole(file: &Path, text: impl AsRef<[u8]>) -> io::Result<()> {
     use io::Write;
     let next = file.with_extension("new");
     let mut f = fs::File::create(&next)?;
-    f.write_all(text.as_bytes())?;
+    f.write_all(text.as_ref())?;
     f.sync_all()?;
     drop(f);
     fs::rename(next, file)

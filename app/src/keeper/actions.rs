@@ -1,6 +1,6 @@
 //! What windows may ask the keeper to do.
-use super::{Answer, Keeper, Refused, elsewhere::claudes, launch::{agent_of, host_ok, skips_permissions}, refuse, saved, status::{self, Signal}, tunnels::Tunnel};
-use crate::{base::{asked::request, now, project::project_of, text::{clean_line, is_chat_id}, types::*, win}, re};
+use super::{Answer, Keeper, Msg, Refused, elsewhere::{claudes, let_go}, launch::{agent_of, host_ok, skips_permissions}, refuse, saved, status::{self, Signal}, tunnels::Tunnel};
+use crate::{base::{asked::request, now, project::project_of, text::{clean_line, is_chat_id}, types::*}, re};
 use serde_json::{Value, json};
 use std::{path::Path, time::{Duration, Instant}};
 
@@ -12,6 +12,10 @@ fn size(m: &Value) -> Size {
     Size { cols: side(&m["cols"], 120), rows: side(&m["rows"], 30) }
 }
 fn done(r: Result<(), String>) -> Answer { r.map(|_| Value::Null).map_err(|e| Refused(e, "refused")) }
+/// A folder that was looked at, with the project it belongs to.
+pub struct Place { cwd: String, project: String, root: String }
+pub type Looked = Result<Place, Refused>;
+fn place(cwd: &str) -> Looked { let cwd = folder(cwd)?; let (project, root) = project_of(Path::new(&cwd)); Ok(Place { cwd, project, root }) }
 fn folder(cwd: &str) -> Result<String, Refused> {
     let p = Path::new(cwd);
     if !p.is_absolute() || !p.is_dir() { return Err(Refused("That folder does not exist".into(), "no-folder")) }
@@ -20,6 +24,37 @@ fn folder(cwd: &str) -> Result<String, Refused> {
 }
 
 impl Keeper {
+    /// The folder a request needs, and the chat another terminal has to let go of.
+    fn needs(&self, m: &Value) -> Option<(String, Option<String>)> {
+        let (s, command) = match text(m, "t") {
+            "create" if !m["server"].is_string() => {
+                let agent = agent_of(text(m, "command"));
+                (m["chatId"].as_str().and_then(|c| self.sessions.iter().find(|x| agent.chats() && x.agent == agent && x.chat_id.as_deref() == Some(c))), text(m, "command"))
+            }
+            "reopen" | "undo" => { let s = self.session(text(m, "id"))?; (Some(s), s.command.as_str()) }
+            _ => return None,
+        };
+        if s.is_some_and(|s| s.remote.is_some() || self.runs(&s.id)) { return None }
+        let own = text(m, "t") != "create" || s.is_none();
+        let cwd = Some(text(m, "cwd")).filter(|c| own && !c.is_empty()).map(str::to_owned).or_else(|| s.map(|s| s.cwd.clone())).unwrap_or_default();
+        let chat = match s { Some(s) => s.chat_id.clone().filter(|_| s.started), None => m["chatId"].as_str().map(str::to_owned) };
+        let sure = m["take"] == true && agent_of(command) == Agent::Claude && (s.is_none() || m["confirm"] == true || !skips_permissions(command));
+        Some((cwd, chat.filter(|c| sure && !self.sessions.iter().any(|x| x.chat_id.as_ref() == Some(c) && self.runs(&x.id)))))
+    }
+    /// Looks at the folder on a thread of its own, because one on a network can take long to answer. Meanwhile, what is asked about that session waits.
+    pub(super) fn look_first(&mut self, peer: u64, m: &Value) -> bool {
+        let Some((cwd, chat)) = self.needs(m) else { return false };
+        let (me, m, id) = (self.me.clone(), m.clone(), text(m, "id").to_owned());
+        if !id.is_empty() { self.looking.insert(id, vec![]); }
+        std::thread::spawn(move || {
+            let found = place(&cwd);
+            if let (Ok(_), Some(c)) = (&found, chat) { let_go(&c) }
+            let _ = me.send(Msg::Looked { peer, m, found });
+        });
+        true
+    }
+    fn place(&mut self, cwd: &str) -> Looked { self.looked.take().unwrap_or_else(|| place(cwd)) }
+
     pub(super) fn act(&mut self, peer: u64, m: &Value) -> Answer {
         let (what, id) = (text(m, "t"), text(m, "id").to_owned());
         match what {
@@ -84,8 +119,14 @@ impl Keeper {
 
     fn create(&mut self, m: &Value) -> Answer {
         if m["server"].is_string() { return self.create_remote(m) }
-        let (cwd, command) = (folder(text(m, "cwd"))?, text(m, "command").trim().to_owned());
-        let (agent, (project, project_root)) = (agent_of(&command), project_of(Path::new(&cwd)));
+        let command = text(m, "command").trim().to_owned();
+        let agent = agent_of(&command);
+        if let Some(there) = m["chatId"].as_str().and_then(|c| self.sessions.iter().find(|x| agent.chats() && x.agent == agent && x.chat_id.as_deref() == Some(c))).cloned() {
+            let mut m = m.clone();
+            m["cwd"] = Value::Null;
+            return self.reopen(&there, &m);
+        }
+        let Place { cwd, project, root: project_root } = self.place(text(m, "cwd"))?;
         let title = match agent { Agent::Shell => "PowerShell".into(), Agent::Command => clean_line(&command, 80), Agent::Claude => "Claude".into(), Agent::Codex => "Codex".into(), Agent::Copilot => "Copilot".into() };
         let order = self.sessions.iter().map(|x| x.order).max().unwrap_or(0).max(0) + 1;
         let mut s = Session { id: uuid::Uuid::new_v4().to_string(), agent, command, cwd, project, project_root, title, status: Status::Idle, created_at: now(), order, open: true, ..Session::default() };
@@ -93,11 +134,6 @@ impl Keeper {
         if resume {
             let chat = text(m, "chatId");
             if !is_chat_id(chat) || !agent.chats() { return refuse("That is not a chat that can be continued") }
-            if let Some(there) = self.sessions.iter().find(|x| x.agent == agent && x.chat_id.as_deref() == Some(chat)).cloned() {
-                let mut m = m.clone();
-                m["cwd"] = Value::Null;
-                return self.reopen(&there, &m);
-            }
             self.claim("", agent, chat, m["take"] == true)?;
             let title = clean_line(text(m, "title"), 80);
             if !title.is_empty() { s.title = title }
@@ -143,9 +179,8 @@ impl Keeper {
     fn reopen(&mut self, s: &Session, m: &Value) -> Answer {
         let id = &s.id;
         if self.runs(id) { return if s.open { self.shown(id) } else { self.undo(s, m) } }
-        if s.remote.is_some() { self.change(id, false, |s| if let Some(r) = &mut s.remote { r.lost = false }) } else if text(m, "cwd").is_empty() { folder(&s.cwd)?; } else {
-            let cwd = folder(text(m, "cwd"))?;
-            let (project, root) = project_of(Path::new(&cwd));
+        if s.remote.is_some() { self.change(id, false, |s| if let Some(r) = &mut s.remote { r.lost = false }) } else if text(m, "cwd").is_empty() { self.place(&s.cwd)?; } else {
+            let Place { cwd, project, root } = self.place(text(m, "cwd"))?;
             self.change(id, false, |s| { s.cwd = cwd; s.project = project; s.project_root = root });
         }
         let resume = s.started && if s.remote.is_some() { agent_of(&s.command).chats() } else { s.agent.chats() && s.chat_id.is_some() };
@@ -155,13 +190,13 @@ impl Keeper {
         self.shown(id)
     }
 
-    /// Makes sure nothing else has this chat open. With "take", another Claude is ended first, unless it is busy. Its terminal window stays open.
+    /// Makes sure nothing else has this chat open. With "take", another Claude was ended already, unless it is busy. Its terminal window stays open.
     fn claim(&self, id: &str, agent: Agent, chat: &str, take: bool) -> Result<(), Refused> {
         if self.sessions.iter().any(|x| x.id != id && x.chat_id.as_deref() == Some(chat) && self.runs(&x.id)) { return refuse("This chat is already open in shellBay") }
         let Some(other) = (agent == Agent::Claude).then(claudes).and_then(|l| l.into_iter().find(|c| c.chat == chat)) else { return Ok(()) };
         if other.busy { return Err(Refused("This chat is working in another terminal. Wait for it to finish, then try again.".into(), "busy-elsewhere")) }
         if !take { return Err(Refused("This chat is open in another terminal".into(), "open-elsewhere")) }
-        if win::end(other.pid, other.began) { Ok(()) } else { refuse("The other terminal did not let go of this chat") }
+        refuse("The other terminal did not let go of this chat")
     }
 
     fn attach(&mut self, peer: u64, id: &str, m: &Value) {

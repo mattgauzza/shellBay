@@ -3,6 +3,9 @@ use serde_json::Value;
 
 pub struct Other { pub pid: u32, pub began: u64, pub chat: String, pub busy: bool }
 
+/// Ends the Claude that has this chat open, unless it is busy, and waits for it to be gone.
+pub fn let_go(chat: &str) { for c in claudes() { if c.chat == chat && !c.busy { win::end(c.pid, c.began); } } }
+
 /// The Claudes running on this PC, from the list Claude keeps of its sessions.
 pub fn claudes() -> Vec<Other> {
     std::fs::read_dir(homes().claude.join("sessions")).into_iter().flatten().flatten().filter_map(|f| {

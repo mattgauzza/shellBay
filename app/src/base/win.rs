@@ -1,5 +1,5 @@
 //! Questions for Windows about processes.
-use std::{collections::HashMap, ffi::c_void, mem::zeroed, ptr::null_mut};
+use std::{collections::{HashMap, HashSet}, ffi::c_void, mem::zeroed, ptr::null_mut};
 use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE}, System::{Diagnostics::{Debug::ReadProcessMemory, ToolHelp::*}, ProcessStatus::*, Threading::*}};
 
 struct Process(HANDLE);
@@ -60,7 +60,9 @@ impl Processes {
         out
     }
     /// A process and everything it started that is still connected to it, with when each began.
-    fn tree(&self, pid: u32) -> Vec<(u32, u64)> {
+    fn tree(&self, pid: u32) -> Vec<(u32, u64)> { self.tree_without(pid, &HashSet::new()) }
+    /// The same, leaving out some processes and everything under them.
+    fn tree_without(&self, pid: u32, but: &HashSet<u32>) -> Vec<(u32, u64)> {
         let Some(began) = started(pid) else { return vec![] };
         let mut under: HashMap<u32, Vec<u32>> = HashMap::new();
         for (p, (parent, _)) in &self.0 { under.entry(*parent).or_default().push(*p) }
@@ -68,13 +70,31 @@ impl Processes {
         while at < tree.len() {
             let (parent, born) = tree[at];
             // a process number can be reused, so something older than its "parent" is not its child
-            for &c in under.get(&parent).into_iter().flatten() { if let Some(b) = started(c) && b >= born && !tree.iter().any(|t| t.0 == c) { tree.push((c, b)) } }
+            for &c in under.get(&parent).into_iter().flatten() { if !but.contains(&c) && let Some(b) = started(c) && b >= born && !tree.iter().any(|t| t.0 == c) { tree.push((c, b)) } }
             at += 1;
         }
         tree
     }
 }
-pub fn end_tree(pid: u32) { for (p, b) in Processes::now().tree(pid) { end(p, b); } }
+/// Ends a process and what it started. A program with a window of its own stays: it can hold work that is not saved, and can be closed there.
+pub fn end_tree(pid: u32) { for (p, b) in Processes::now().tree_without(pid, &with_windows()) { end(p, b); } }
+
+/// The processes that show a window.
+fn with_windows() -> HashSet<u32> {
+    use windows_sys::Win32::{Foundation::{HWND, LPARAM}, UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible}};
+    unsafe extern "system" fn each(w: HWND, all: LPARAM) -> i32 {
+        unsafe {
+            let (mut pid, mut class) = (0, [0u16; 64]);
+            let n = GetClassNameW(w, class.as_mut_ptr(), 64).max(0) as usize;
+            // what runs in a session has one of these, which nobody sees
+            if IsWindowVisible(w) != 0 && String::from_utf16_lossy(&class[..n]) != "PseudoConsoleWindow" { GetWindowThreadProcessId(w, &mut pid); (*(all as *mut HashSet<u32>)).insert(pid); }
+        }
+        1
+    }
+    let mut all = HashSet::new();
+    unsafe { EnumWindows(Some(each), &raw mut all as LPARAM); }
+    all
+}
 
 /// What a process and everything it started use. Processor time is in milliseconds, all cores together.
 #[derive(serde::Serialize)]

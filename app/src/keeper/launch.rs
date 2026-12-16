@@ -29,6 +29,70 @@ fn own_chat(agent: Agent) -> &'static Regex {
     else { re!(r"\s+(?:(?:--continue|--fork-session|-c)(?=\s|$)|(?:--resume|--session-id|-r)(?=[\s=]|$)(?:[ =]+[^\s-]\S*)?)") }
 }
 
+/// The words of a command as they were typed, and whether something else follows it. "escape" is the shell's own.
+fn words(command: &str, escape: char) -> (Vec<&str>, bool) {
+    let (mut out, mut from, mut quote, mut deep, mut skip) = (vec![], None::<usize>, None::<char>, 0, false);
+    for (i, c) in command.char_indices() {
+        if std::mem::take(&mut skip) { continue }
+        if let Some(q) = quote { if c == q { quote = None } else if c == escape && q == '"' { skip = true } continue }
+        if deep == 0 && c.is_whitespace() && c != '\n' { if let Some(f) = from.take() { out.push(&command[f..i]) } continue }
+        if c == '&' && out.is_empty() && from.is_none() { out.push("&"); continue }
+        if deep == 0 && matches!(c, ';' | '|' | '&' | '<' | '>' | '\n') { if let Some(f) = from { out.push(&command[f..i]) } return (out, true) }
+        from.get_or_insert(i);
+        match c { '"' | '\'' => quote = Some(c), '(' | '{' => deep += 1, ')' | '}' => deep -= 1, c if c == escape => skip = true, _ => {} }
+    }
+    if let Some(f) = from { out.push(&command[f..]) }
+    (out, quote.is_some() || deep != 0)
+}
+
+// Options followed by one value, by any number of them, those that belong to the first request or name a chat, and those that make it run once without a window.
+type Options = [&'static str; 4];
+const CLAUDE_OPTIONS: Options = [
+    " --agent --agents --append-system-prompt --append-system-prompt-file --system-prompt --system-prompt-file --system-prompt-snapshot --autocompact --debug -d --debug-file --effort --environment --fallback-model --input-format --json-schema --max-budget-usd --max-turns --model --name -n --output-format --permission-mode --permission-prompts --permission-prompt-tool --plugin-dir --plugin-url --prompt-suggestions --remote-control --remote-control-session-name-prefix --setting-sources --settings --worktree -w ",
+    " --add-dir --allowedTools --allowed-tools --disallowedTools --disallowed-tools --betas --file --mcp-config --tools ",
+    " --continue -c --fork-session --resume -r --session-id --from-pr --teleport --cloud ", " --print -p --background --bg ",
+];
+const CODEX_OPTIONS: Options = [
+    " --config -c --enable --disable --remote --remote-auth-token-env --env --model -m --local-provider --profile -p --sandbox -s --cd -C --add-dir --ask-for-approval -a ", "", " --last --image -i ", "",
+];
+const COPILOT_OPTIONS: Options = [
+    " --add-dir --add-github-mcp-tool --add-github-mcp-toolset --additional-mcp-config --agent --auto-tier --bash-env -C --context --disable-mcp-server --dynamic-retrieval --enable-mcp-server --extension-preload --extension-sdk-path --log-dir --log-level --max-ai-credits --max-autopilot-continues --mcp-github-auth --mode --model --mouse --name -n --output-format --plugin-dir --reasoning-effort --share --stream --usage-output-file ",
+    " --allow-tool --allow-url --available-tools --deny-tool --deny-url --excluded-tools --secret-env-vars ",
+    " --interactive -i --continue --resume -r --session-id --connect --attachment ", " --prompt -p ",
+];
+
+/// The command for continuing a chat: its options, without the first request, which would be sent again, or the chat it named.
+/// What cannot be told apart is left out, so at worst an option is missing.
+fn without_request(agent: Agent, command: &str, escape: char) -> String {
+    let options = match agent { Agent::Claude => CLAUDE_OPTIONS, Agent::Codex => CODEX_OPTIONS, Agent::Copilot => COPILOT_OPTIONS, _ => return command.into() };
+    let (all, more) = words(command, escape);
+    let start = if all.first() == Some(&"&") { 2 } else { 1 }.min(all.len());
+    let program = all[..start].join(" ");
+    if more { return program }
+    let (mut keep, mut takes, mut first) = (vec![program.as_str()], 0, true);
+    for &w in &all[start..] {
+        if w == "--" { break }
+        if w.starts_with('-') {
+            let (name, whole) = w.split_once('=').map_or((w, false), |(n, _)| (n, true));
+            let is = |i: usize| options[i].contains(&format!(" {name} "));
+            if is(3) { return program }
+            if is(2) { takes = 0; continue }
+            // 1: one value. 2: any number. 3: not known, so only something that does not look like a request
+            takes = if whole { 0 } else if is(0) { 1 } else if is(1) { 2 } else { 3 };
+            keep.push(w);
+        } else if takes == 1 || takes == 2 || takes == 3 && !known_alone(w) && !w.contains(|c: char| c.is_whitespace() || "\"'(`".contains(c)) {
+            keep.push(w);
+            if takes != 2 { takes = 0 }
+        } else {
+            if agent == Agent::Codex && first && ["exec", "e", "review"].contains(&w) { return program }
+            (takes, first) = (0, false);
+        }
+    }
+    keep.join(" ")
+}
+/// Codex's own commands are never an option's value.
+fn known_alone(w: &str) -> bool { ["exec", "e", "review", "resume", "fork"].contains(&w) }
+
 /// True when the command turns off the agent's own permission checks.
 pub fn skips_permissions(command: &str) -> bool {
     agent_of(command) != Agent::Command && re!(r"(?i)--dangerously-|bypassPermissions|--yolo\b|--allow-all(-tools)?\b|danger-full-access|approval_policy\W{1,3}never|\s(-a|--ask-for-approval)[\s=]+never\b").is_match(command).unwrap_or(true)
@@ -51,7 +115,7 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
     // Continuing by ID replaces whatever chat the command named. A new session keeps it, and reports its ID once it runs.
     let named = own_chat(agent);
     let names = !resume && named.is_match(command).unwrap_or(false);
-    let command = if resume && agent.chats() { named.replace_all(command, "").into_owned() } else { command.to_owned() };
+    let command = if resume && agent.chats() { without_request(agent, command, '`') } else { command.to_owned() };
     let mut id = chat.map(str::to_owned);
     let (mut extra, mut env): (Vec<String>, Vec<(&'static str, String)>) = (vec![], vec![]);
     let fresh = |id: &mut Option<String>| id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone();
@@ -97,12 +161,12 @@ pub fn remote(r: &Remote, command: &str, resume: bool, forward: &[String]) -> Re
     let agent = agent_of(command);
     let named = own_chat(agent);
     let mut chat = r.chat.clone().filter(|c| resume && is_chat_id(c));
-    let mut run = if chat.is_some() { named.replace_all(command, "").into_owned() } else { command.to_owned() };
+    let mut run = if chat.is_some() { without_request(agent, command, '\\') } else { command.to_owned() };
     match (agent, &chat) {
         (Agent::Claude | Agent::Copilot, Some(c)) => run += &format!(" --resume={c}"),
         (Agent::Claude | Agent::Copilot, None) if !named.is_match(command).unwrap_or(false) => { let c = uuid::Uuid::new_v4().to_string(); run += &format!(" --session-id={c}"); chat = Some(c) }
         // its ID is only known on the server, so it shows its own list
-        (Agent::Codex, _) if resume => run = format!("{} resume", named.replace_all(command, "")),
+        (Agent::Codex, _) if resume => run = format!("{} resume", without_request(agent, command, '\\')),
         _ => {}
     }
     let go = match r.folder.trim() { "" | "~" => String::new(), f => format!("cd {} && ", f.strip_prefix("~/").map_or_else(|| quoted(f), |rest| format!("~/{}", quoted(rest)))) };
@@ -172,6 +236,24 @@ mod tests {
         assert!(own.chat.is_none() && own.args[2].starts_with("claude -c\n"));
         assert!(plan(Agent::Claude, "claude", Some("x; rm"), true, Hooks::default()).is_err());
         assert_eq!(plan(Agent::Codex, "codex resume --last", Some(ID), true, Hooks::default()).map(|p| sent(&p)[9..].to_vec()).unwrap(), ["resume", ID]);
+    }
+    #[test]
+    fn continuing_keeps_the_options_and_not_the_request() {
+        for (agent, command, left) in [
+            (Agent::Claude, r#"claude "delete the old logs""#, "claude"),
+            (Agent::Claude, "claude --verbose 'fix it; now' --model haiku", "claude --verbose --model haiku"),
+            (Agent::Claude, r#"& "C:\x y\claude.cmd" --add-dir a "b c" --model=opus go"#, r#"& "C:\x y\claude.cmd" --add-dir a "b c" --model=opus"#),
+            (Agent::Claude, r#"claude --append-system-prompt "be brief" "say `"hi`" now" -c"#, r#"claude --append-system-prompt "be brief""#),
+            (Agent::Claude, "claude -p 'sum it up' --output-format json", "claude"),
+            (Agent::Claude, "claude --new-thing 'do the work'", "claude --new-thing"),
+            (Agent::Claude, "claude (Get-Content ask.txt -Raw) --ide", "claude --ide"),
+            (Agent::Claude, "claude 'go'; echo done", "claude"),
+            (Agent::Claude, "claude -- 'go'", "claude"),
+            (Agent::Codex, "codex -m gpt-5 -c a='b c' 'write the tests'", "codex -m gpt-5 -c a='b c'"),
+            (Agent::Codex, "codex exec --json 'write the tests'", "codex"),
+            (Agent::Copilot, "copilot -i 'write the tests' --banner", "copilot --banner"),
+        ] { assert_eq!(without_request(agent, command, '`'), left, "{command}") }
+        assert_eq!(without_request(Agent::Claude, r"claude it\'s\ late --ide", '\\'), "claude --ide");
     }
     #[test]
     fn a_server_gets_one_quoted_command() {

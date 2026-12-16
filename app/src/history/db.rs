@@ -38,6 +38,9 @@ const STEPS: &[&str] = &[FIRST];
 /// The failure's kind, when it came from the database.
 pub fn kind(e: &Fault) -> Option<ErrorCode> { e.downcast_ref::<rusqlite::Error>().and_then(rusqlite::Error::sqlite_error_code) }
 
+/// True when the file itself is bad. Being busy or out of space must not cost the history.
+pub fn damaged(e: &Fault) -> bool { matches!(kind(e), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) }
+
 fn try_open(file: &Path) -> Done<(Connection, bool)> {
     let db = Connection::open(file)?;
     db.set_prepared_statement_cache_capacity(64);
@@ -49,19 +52,21 @@ fn try_open(file: &Path) -> Done<(Connection, bool)> {
     Ok((db, version == 0))
 }
 
+/// Puts a damaged history under another name, with what belongs to it.
+pub fn set_aside(file: &Path) -> Done<()> {
+    let name = format!("{}.damaged-{}.db", file.file_stem().unwrap_or_default().to_string_lossy(), crate::base::now());
+    for end in ["", "-wal", "-shm"] {
+        let from = file.with_file_name(format!("{}{end}", file.file_name().unwrap_or_default().to_string_lossy()));
+        if from.exists() { fs::rename(&from, file.with_file_name(format!("{name}{end}")))? }
+    }
+    Ok(())
+}
+
 /// Opens the history, and says whether it is a new one. A damaged one is set aside, never deleted, and a new one is started.
 pub fn open_db(file: &Path) -> Done<(Connection, bool)> {
     if let Some(d) = file.parent() { fs::create_dir_all(d)? }
     match try_open(file) {
-        // only when the file itself is bad: being busy or out of space must not cost the history
-        Err(e) if matches!(kind(&e), Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) => {
-            let name = format!("{}.damaged-{}.db", file.file_stem().unwrap_or_default().to_string_lossy(), crate::base::now());
-            for end in ["", "-wal", "-shm"] {
-                let from = file.with_file_name(format!("{}{end}", file.file_name().unwrap_or_default().to_string_lossy()));
-                if end.is_empty() || from.exists() { fs::rename(&from, file.with_file_name(format!("{name}{end}")))? }
-            }
-            try_open(file)
-        }
+        Err(e) if damaged(&e) => { set_aside(file)?; try_open(file) }
         other => other,
     }
 }

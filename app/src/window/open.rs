@@ -30,7 +30,7 @@ const SHOWN: &str = " png jpg jpeg gif webp bmp svg tif tiff heic avif pdf docx 
 /// Agents mention these all the time. They count when the agent linked to it, or wrote it.
 const MAYBE: &str = " html htm md txt csv tsv ";
 /// Programs of some kind. Windows' own list of dangerous kinds leaves most of them out.
-const RUNS: &str = " py pyw pyz js jse mjs cjs ts ps1 psm1 sh bash rb pl php jar ahk lua go rs ";
+const RUNS: &str = " py pyw pyz js jse mjs cjs ts ps1 psm1 sh bash rb pl php jar ahk lua go rs jnlp application appref-ms diagcab diagcfg diagpkg ";
 fn kind(file: &Path) -> String { format!(" {} ", file.extension().unwrap_or_default().to_string_lossy().to_lowercase()) }
 pub fn shown(file: &Path) -> bool { SHOWN.contains(&kind(file)) }
 /// True for pictures, documents, sound and video on this PC. Never for anything that runs when opened.
