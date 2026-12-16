@@ -13,8 +13,9 @@ mod update;
 mod usage;
 mod windows;
 mod with_windows;
+pub mod explorer;
 
-use crate::base::{home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
+use crate::base::{project::project_of, home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
 use link::Link;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
@@ -63,7 +64,9 @@ pub fn run() {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("no threads");
     work::set(runtime.handle().clone());
     let asked: Arc<OnceLock<AppHandle>> = Arc::default();
-    if !only_one(&runtime, &home, asked.clone()) { return }
+    let mut args = std::env::args().skip(1);
+    let folder = args.next().filter(|a| a == "--open").and_then(|_| explorer::folder_of(&args.next()?));
+    if !only_one(&runtime, &home, asked.clone(), folder.as_deref()) { return }
     let at = home.clone();
     let app = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
@@ -78,7 +81,7 @@ pub fn run() {
         work::spawn(s.clone().keep_history());
         work::spawn(s.clone().renew_keeper());
         work::spawn(update::watch(s.clone()));
-        std::thread::spawn({ let s = s.clone(); move || { s.windows.open(None, None); } });
+        std::thread::spawn({ let s = s.clone(); move || match folder { Some(f) => s.open_folder(&f), None => { s.windows.open(None, None); } } });
         std::thread::spawn({ let s = s.clone(); move || loop { if !s.quitting.load(Relaxed) { s.left.look(s.keeper_pid()) } std::thread::sleep(LOOK) } });
         std::thread::spawn(move || drag::watch(s));
         Ok(())
@@ -88,12 +91,20 @@ pub fn run() {
 }
 
 /// One copy for each home. A second one asks the first to come forward, and ends.
-fn only_one(runtime: &tokio::runtime::Runtime, home: &Path, app: Arc<OnceLock<AppHandle>>) -> bool {
+fn only_one(runtime: &tokio::runtime::Runtime, home: &Path, app: Arc<OnceLock<AppHandle>>, folder: Option<&Path>) -> bool {
     runtime.block_on(async {
-        let hear = move |h| if let (Heard::Said(_, m), Some(app)) = (h, app.get()) && m["t"] == "open" { let s = shell(app); std::thread::spawn(move || s.open(None)); };
+        let hear = move |h| if let Heard::Said(_, m) = h && m["t"] == "open" {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                // the first copy can still be starting
+                let s = shell((0..100).find_map(|_| app.get().or_else(|| { std::thread::sleep(Duration::from_millis(100)); None }))?);
+                match m["folder"].as_str().and_then(explorer::folder_of) { Some(f) => s.open_folder(&f), None => s.open(None) }
+                Some(())
+            });
+        };
         if wire::serve(home, "app", hear).is_ok() { return true }
         unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX); }
-        if let Ok(p) = wire::connect(home, "app", |_| {}).await { p.send(&json!({ "t": "open" })); sleep(Duration::from_millis(300)).await }
+        if let Ok(p) = wire::connect(home, "app", |_| {}).await { p.send(&json!({ "t": "open", "folder": folder })); sleep(Duration::from_millis(300)).await }
         false
     })
 }
@@ -189,6 +200,13 @@ impl Shell {
         if let Some(l) = own { return self.windows.front(&l) }
         let listing = s.as_ref().map(|s| format!("project={}", project_key(&s.project_root))).filter(|o| self.windows.has(o).is_some());
         if let (Some(l), Some(s)) = (self.windows.open(listing, None), s) { self.windows.tell(&l, &json!({ "t": "show", "id": s.id })) }
+    }
+
+    /// Shows a project in its own window if it has one. The page knows what to do when nothing runs there yet.
+    fn open_folder(&self, folder: &Path) {
+        let root = project_of(folder).1;
+        let own = Some(format!("project={}", project_key(&root))).filter(|o| self.windows.has(o).is_some());
+        if let Some(l) = self.windows.open(own, None) { self.windows.tell(&l, &json!({ "t": "folder", "folder": folder, "root": root })) }
     }
 
     fn quit(&self) {
@@ -317,6 +335,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "serverLook" => slow(move || servers::look(&id)).await,
         "cut" => slow(move || s.left.cut()).await,
         "dropCut" => slow(move || s.left.forget()).await,
+        "inExplorer" => slow(move || { if let Some(on) = args[0].as_bool() { explorer::set(on) } explorer::on() }).await,
         "withWindows" => slow(move || { if let Some(on) = args[0].as_bool() { with_windows::set(on) } with_windows::on() }).await,
         "recent" => {
             let mut chats = work::spawn_blocking(|| recent::recent(RECENT)).await.unwrap_or_default();

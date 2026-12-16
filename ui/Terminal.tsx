@@ -1,3 +1,4 @@
+import { Waves } from './Waves.tsx'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -157,7 +158,7 @@ export function Terminal({ session, epoch, fontSize, build, loading }: { /** It 
   return (
     <div className="term" onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
       <div className="screen" ref={box} />
-      {((blank && running) || loading) && <div className="starting" role="status">{session.agent === 'command' ? 'Starting' : isAgent(session) && session.started ? 'Loading the chat' : `Starting ${agentName(session)}`}<i className="cursor" /></div>}
+      {((blank && running) || loading) && <div className="starting" role="status"><Waves /><p>{session.agent === 'command' ? 'Starting' : isAgent(session) && session.started ? 'Loading the chat' : `Starting ${agentName(session)}`}<i className="cursor" /></p></div>}
       {away && (
         <div className="jump">
           {!away.top && <button onMouseDown={(e) => e.preventDefault()} onClick={() => scrollTo('top')} title="Ctrl+Shift+Home"><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.5M4 7.5l4-4 4 4" /></svg>Top</button>}

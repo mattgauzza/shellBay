@@ -113,6 +113,7 @@ export type Event =
   | { t: 'reading'; done: number; total: number }
   | { t: 'changed' }
   | { t: 'show'; id: string }
+  | { t: 'folder'; folder: string; root: string }
   /** A terminal, or one of shellBay's own windows, is over this window. x is measured from its left edge. */
   | { t: 'drag'; x: number | null; title?: string; own?: string }
   | { t: 'drop'; x: number; title: string; own?: string }
@@ -143,6 +144,8 @@ export type Bay = {
   cut(): Promise<CutChat[]>
   dropCut(): Promise<void>
   /** Whether shellBay opens when Windows starts, after changing it if asked. Null for a copy that is not installed. */
+  /** The entry in the menu of a folder. Null in a copy that is not installed. */
+  inExplorer(on?: boolean): Promise<boolean | null>
   withWindows(on?: boolean): Promise<boolean | null>
   ready(): void
   onEvent(f: (e: Event) => void): void

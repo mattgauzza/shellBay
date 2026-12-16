@@ -18,7 +18,7 @@ import { Prompts, type Open } from './Prompts.tsx'
 import { Review } from './Review.tsx'
 import { Reading } from './Reading.tsx'
 import { hostOf, Sidebar } from './Sidebar.tsx'
-import { closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
 import { Storage } from './Storage.tsx'
 import { Tabs } from './Tabs.tsx'
 import { useActions, type Toast } from './useActions.ts'
@@ -39,7 +39,7 @@ const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 export function App({ info }: { info: Info }) {
   const [reviewing, setReviewing] = useState<string | null>(null), [reading, setReading] = useState<string | null>(null)
   const filesKey = info.popped ? 'files alone' : 'files'
-  const { sessions: everything, popped, projects, link, linkText, saving, tunnels, update, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
+  const { sessions: everything, popped, projects, link, linkText, saving, tunnels, update, history, historyText, epoch, asked } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
   const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
   /** A chat that is open in a terminal outside shellBay, and shown here as it grows. */
@@ -119,6 +119,13 @@ export function App({ info }: { info: Info }) {
     greeted.current = true
     if (goesOn(now) && now.interrupted) void reopen(now, {}, true)
   }, [epoch])
+  // a folder opened from Explorer: what runs there, or a new session in it
+  useEffect(() => {
+    if (!asked || !epoch) return
+    answered()
+    const root = asked.root.toLowerCase(), there = list.filter((s) => projectKey(s) === root), s = there.find((x) => x.id === lastIn.current.get(root)) ?? there[0]
+    if (s) { setOpen(null); choose(s.id) } else setOpen({ t: 'new', folder: asked.folder })
+  }, [asked, epoch])
   const zone = narrow ? 220 : width, [dragged, setDragged] = useState<{ own: boolean; inside: boolean } | null>(null)
   const drag = async (e: Dragged) => {
     setDragged(e.t === 'drag' && e.x !== null ? { own: !!e.own, inside: e.x < zone } : null)
@@ -274,7 +281,7 @@ export function App({ info }: { info: Info }) {
       </main>
       {open?.t === 'gather' && <Gather chats={outside} onMove={(l, tidy) => { setOpen(null); void gather(l, tidy) }} onClose={() => setOpen(null)} />}
       {open?.t === 'cut' && <Cut all={offered} onOpen={(w) => void settleCut(w)} onDrop={() => void settleCut([])} onClose={() => setOpen(null)} />}
-      {open?.t === 'new' && <NewSession folder={open.folder} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
+      {open?.t === 'new' && <NewSession key={open.folder} folder={open.folder} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
       {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
       <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onReopen={(s) => void reopen(s, { confirm: true })}
         onShell={() => setOpen({ t: 'new', folder: near0(), kind: 'PowerShell' })} />

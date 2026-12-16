@@ -10,6 +10,7 @@ fn main() {
         Some("--start-keeper") => base::start::starter(),
         Some("--keeper") => keeper::run(),
         Some("--history") => history::run(),
+        Some("--add-to-explorer") => window::explorer::add(),
         Some("--quit") => base::start::quit(),
         _ => window::run(),
     }

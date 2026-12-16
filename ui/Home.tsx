@@ -21,8 +21,8 @@ export function Home({ hidden, sessions, cut, onCut, onReopenAll, outside, onWat
   const known = new Set(outside.map((c) => c.chatId)), others = (terminals ?? []).filter((t) => t.window && !(t.chat && known.has(t.chat)))
   const projects = new Set(cut.map((w) => w.root.toLowerCase())).size, busy = cut.filter((w) => w.working).length
   // null in a copy that is not installed
-  const [start, setStart] = useState<boolean | null>(null)
-  useEffect(() => { if (!hidden) void bay.withWindows().then(setStart, () => {}) }, [hidden])
+  const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null)
+  useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}) }, [hidden])
   const show = (pid: number) => void bay.showWindow(pid).then((ok) => { if (!ok) onError('Its window could not be brought forward') }, (e) => onError(e.message))
   return (
     <div className="page home" hidden={hidden}>
@@ -82,6 +82,7 @@ export function Home({ hidden, sessions, cut, onCut, onReopenAll, outside, onWat
           </div>
         </section>
       )}
+      {menu !== null && <label className="check"><input type="checkbox" checked={menu} onChange={(e) => void bay.inExplorer(e.target.checked).then(setMenu, () => {})} />Show "Open this project in shellBay" when you right-click a folder</label>}
       {start !== null && <label className="check"><input type="checkbox" checked={start} onChange={(e) => void bay.withWindows(e.target.checked).then(setStart, () => {})} />Open shellBay when Windows starts, so it knows what was open if the PC goes off</label>}
     </div>
   )

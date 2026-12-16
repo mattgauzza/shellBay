@@ -37,6 +37,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: npm run installer -- --config app/release.json
+      - name: Install it, look, and remove it again
+        shell: pwsh
+        run: ./scripts/try-installer.ps1 -Setup (Get-Item app/target/release/bundle/nsis/*-setup.exe).FullName
       - name: Write the file installed copies read
         run: node scripts/latest.mjs "$TAG"
       - name: Publish

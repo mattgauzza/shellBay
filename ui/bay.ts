@@ -47,6 +47,7 @@ const bay: Bay = {
   serverLook: (host) => ask('serverLook', host),
   cut: () => ask('cut'),
   dropCut: () => ask('dropCut'),
+  inExplorer: (on) => ask('inExplorer', on),
   withWindows: (on) => ask('withWindows', on),
   ready: () => void invoke('ready', { events: events() }),
   onEvent: (f) => { hear = f },

@@ -22,8 +22,10 @@ export type State = {
   historyText: string
   /** Goes up each time the keeper is connected again, so terminals ask for their screen again. */
   epoch: number
+  /** A folder that was opened from Explorer, and the project it is in. */
+  asked: { folder: string; root: string } | null
 }
-let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, tunnels: [], history: true, historyText: '', epoch: 0 }
+let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, tunnels: [], history: true, historyText: '', epoch: 0, asked: null }
 const changed = new Set<() => void>(), output = new Map<string, (e: Event) => void>()
 let onShow: (id: string) => void = () => {}
 export type Dragged = Extract<Event, { t: 'drag' | 'drop' }>
@@ -55,6 +57,7 @@ bay.onEvent((e) => {
     case 'history': set({ history: e.ok, historyText: e.text ? `${e.text}.` : '' }); break
     case 'reading':
     case 'changed': for (const f of past) f(e); break
+    case 'folder': set({ asked: { folder: e.folder, root: e.root } }); break
     case 'show': onShow(e.id); break
     case 'drag':
     case 'drop': onDrag(e)
@@ -66,6 +69,7 @@ const subscribe = (f: () => void) => {
   changed.add(f)
   return () => void changed.delete(f)
 }
+export const answered = () => set({ asked: null })
 export const current = () => state
 export const useStore = () => useSyncExternalStore(subscribe, current)
 export const whenShown = (f: (id: string) => void) => { onShow = f }

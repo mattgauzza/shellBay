@@ -37,6 +37,7 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 
 - Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for.
 - "Bring them in" moves Claude chats from other terminals into shellBay, and closes the windows that leaves empty.
+- Right-click a folder in Explorer and choose "Open this project in shellBay". In Windows 11 it's under "Show more options". You can turn it off on Home.
 
 **Sessions**
 
