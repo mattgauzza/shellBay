@@ -115,3 +115,18 @@ test('clicking a chat that ended continues it, and says it is loading', async ()
     p.close()
   } finally { app.killTree(); await endKeeper(home) }
 })
+
+test('sessions that were cut off are opened again together', async () => {
+  const home = newHome(), app = await launch(home)
+  try {
+    const p = await app.page(), keeper = () => JSON.parse(fs.readFileSync(path.join(home, 'keeper.json'), 'utf8')).pid
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    for (const n of [61, 62, 63]) await p.eval(`await bay.ask('create',{command:'ping -n ${n} 127.0.0.1',cwd:${JSON.stringify(home)}})`)
+    process.kill(keeper())
+    await until('the offer', async () => /Reopen the 3 sessions you had open/.test(await p.text()))
+    await p.shot(path.join(shots, 'reopen.png'))
+    await p.eval(`document.querySelector('.reopen').click()`)
+    await until('them to run', async () => { const t = await p.text(); return (t.match(/Running/g) ?? []).length === 3 && !/Reopen the/.test(t) })
+    p.close()
+  } finally { app.killTree(); await endKeeper(home) }
+})

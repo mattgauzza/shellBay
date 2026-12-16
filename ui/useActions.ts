@@ -94,5 +94,15 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     if (first) setPicked(first)
     setToast({ text: failed.length ? `Reopened ${opened}. Not opened: ${failed.join(', ')}` : opened ? `Reopened ${opened}` : 'They are all open already' })
   }
-  return { openPast, openAll, busyWith, reopen, resume, undo, close, create, rename }
+  /** Opens again what was cut off when Windows restarted or shellBay stopped. */
+  const reopenAll = async (cut: Session[]) => {
+    const failed: string[] = []
+    for (const s of cut) {
+      setBusyWith(s.id)
+      await bay.ask('reopen', { id: s.id }).catch((e) => failed.push(`${s.title} (${WHY[e.code] ?? e.message})`))
+    }
+    setBusyWith(null)
+    setToast({ text: failed.length ? `Reopened ${cut.length - failed.length}. Not opened: ${failed.join(', ')}` : `Reopened ${cut.length}` })
+  }
+  return { openPast, openAll, reopenAll, busyWith, reopen, resume, undo, close, create, rename }
 }

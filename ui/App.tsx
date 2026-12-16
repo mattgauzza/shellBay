@@ -89,7 +89,7 @@ export function App({ info }: { info: Info }) {
     const beside = (l: Session[]) => { const i = l.findIndex((x) => x.id === s.id); return l[i + 1] ?? l[i - 1] }
     return beside(tabs) ?? beside(list) ?? null
   }
-  const { openPast, openAll, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
+  const { openPast, openAll, reopenAll, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
   const goesOn = (s: Session | null | undefined): s is Session => !!s && s.endedAt !== null && isAgent(s) && s.started && !!s.chatId
   /** Shows a session that was clicked. A chat that ended is continued. A command is not: running it again could do harm. */
   const choose = (id: string) => { const s = list.find((x) => x.id === id); pick(id); if (goesOn(s) && !popped.includes(id) && busyWith !== id) void reopen(s) }
@@ -189,7 +189,7 @@ export function App({ info }: { info: Info }) {
             const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
             if (s) choose(s.id)
           }} onNew={(f) => (f?.startsWith('ssh://') ? setOpen({ t: 'new', folder: lastFolder.current, server: f.slice(6) }) : f ? setOpen({ t: 'new', folder: f }) : run('new'))} onSearch={() => run('search')}
-          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} recent={recent} update={update} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
+          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} onReopenAll={(cut) => void reopenAll(cut)} recent={recent} update={update} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>

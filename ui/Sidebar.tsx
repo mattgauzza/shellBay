@@ -25,6 +25,7 @@ type Props = {
   onStartRename(id: string): void
   onRename(id: string, title: string | null): void
   onReopen(s: Session): void
+  onReopenAll(cut: Session[]): void
   /** Chats that are not in shellBay yet. Null while they are being read. */
   recent: RecentChat[] | null
   update: State['update']
@@ -52,6 +53,7 @@ const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3
 export function Sidebar(p: Props) {
   const groups = grouped(p.sessions), flat = groups.flatMap((g) => g.sessions), closed = closedOnes(p.sessions).slice(0, RECENT)
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
+  const cut = flat.filter((s) => s.interrupted && s.endedAt !== null)
   const [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
 
   const over = (e: DragEvent, id: string) => {
@@ -130,6 +132,7 @@ export function Sidebar(p: Props) {
         ))}
       </div>
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
+      {!p.narrow && cut.length > 1 && <button className="reopen" disabled={!!p.opening} onClick={() => p.onReopenAll(cut)}>Reopen the {cut.length} sessions you had open</button>}
       <nav>
         {groups.map((g) => (
           <section key={g.root}>
