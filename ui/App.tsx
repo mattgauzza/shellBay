@@ -7,6 +7,8 @@ import { FilesPanel } from './FilesPanel.tsx'
 import { NewSession } from './NewSession.tsx'
 import { History } from './History.tsx'
 import { ALL, PAGES, type Page } from './pages.tsx'
+import { Live } from './Live.tsx'
+import { Servers } from './Servers.tsx'
 import { Palette, type Command } from './Palette.tsx'
 import { Prompts, type Open } from './Prompts.tsx'
 import { Review } from './Review.tsx'
@@ -33,7 +35,7 @@ const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 export function App({ info }: { info: Info }) {
   const [reviewing, setReviewing] = useState<string | null>(null), [reading, setReading] = useState<string | null>(null)
   const filesKey = info.popped ? 'files alone' : 'files'
-  const { sessions: everything, popped, projects, link, linkText, saving, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
+  const { sessions: everything, popped, projects, link, linkText, saving, tunnels, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
   const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
   const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [page, setPage] = useState<Page | null>(null), [pages, setPages] = useState<Page[]>([])
@@ -110,6 +112,8 @@ export function App({ info }: { info: Info }) {
   const onDrag = useRef(drag)
   onDrag.current = drag
   useEffect(() => whenDragged((e) => void onDrag.current(e)), [])
+  /** The folder a new session starts in. One on a server is not on this PC. */
+  const near0 = () => (now && !now.remote ? now.cwd : lastFolder.current)
   /** Does what a shortcut or menu entry names. False means the key is not used here and goes to the program. */
   const run = (name: string, on: Session | null = now): boolean => {
     if (alone && !ALONE.includes(name)) return false
@@ -137,14 +141,14 @@ export function App({ info }: { info: Info }) {
         else setToast({ text: 'Nothing was closed' })
         break
       }
-      case 'new': setOpen({ t: 'new', folder: now?.cwd ?? lastFolder.current }); break
+      case 'new': setOpen({ t: 'new', folder: near0(), ...(now?.remote && { server: now.remote.host }) }); break
       case 'close': if (page && !on) closePage(page); else if (on) close(on); break
       case 'rename': if (on) { setNarrow(false); setRenaming(on.id) } break
       case 'toggle-sidebar': setNarrow((n) => !n); break
       case 'to-terminal': if (on) choose(on.id); break
       case 'copy': copyText(); break
       case 'paste': pasteText(); break
-      case 'new-line': if (!now || !isAgent(now)) return false; bay.write(now.id, '\x1b\r'); break
+      case 'new-line': if (!now || (!isAgent(now) && !now.remote?.chat)) return false; bay.write(now.id, '\x1b\r'); break
       case 'bigger': setFontSize((n) => font0(n + 1)); break
       case 'smaller': setFontSize((n) => font0(n - 1)); break
       default: return false
@@ -184,7 +188,7 @@ export function App({ info }: { info: Info }) {
         <Sidebar sessions={sessions} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={(root) => {
             const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
             if (s) choose(s.id)
-          }} onNew={(f) => setOpen({ t: 'new', folder: f ?? now?.cwd ?? lastFolder.current })} onSearch={() => run('search')}
+          }} onNew={(f) => (f?.startsWith('ssh://') ? setOpen({ t: 'new', folder: lastFolder.current, server: f.slice(6) }) : f ? setOpen({ t: 'new', folder: f }) : run('new'))} onSearch={() => run('search')}
           onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} recent={recent} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
@@ -202,7 +206,7 @@ export function App({ info }: { info: Info }) {
             {busy && <em title={`The session and everything it started: ${busy.processes} ${busy.processes === 1 ? 'program' : 'programs'}`}>{busyText(busy)}</em>}
             {isAgent(now) && now.chatId && !away && <button className="read" aria-pressed={reading === now.id} onClick={() => setReading(reading === now.id ? null : now.id)}>{reading === now.id ? 'Terminal' : 'Read'}</button>}
             {host && !ended && <button className="open" onClick={() => bay.openLink(now.url!)}>Open {host}</button>}
-            {!away && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : 'Show files'}><svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
+            {!away && !now.remote && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : 'Show files'}><svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
           </div>
         )}
         {!page && now?.asked && isAgent(now) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
@@ -212,25 +216,27 @@ export function App({ info }: { info: Info }) {
         {!saving && <div className="banner" role="alert">The session list cannot be saved. Check that the disk is not full.</div>}
         {now && ended && !away && !page && busyWith !== now.id && (
           <div className="banner">
-            {now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This ended with code ${now.exitCode}.` : 'This session has ended.'}
-            <button onClick={() => void reopen(now)}>{isAgent(now) && now.started ? 'Continue the chat' : 'Run again'}</button>
+            {now.remote?.lost ? `Disconnected from ${now.remote.host}.${now.remote.chat && now.started ? '' : ' What ran there may have stopped.'}` : now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This ended with code ${now.exitCode}.` : 'This session has ended.'}
+            <button onClick={() => void reopen(now)}>{now.remote?.lost ? 'Reconnect' : (isAgent(now) || now.remote?.chat) && now.started ? 'Continue the chat' : 'Run again'}</button>
           </div>
         )}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
+        {pages.includes('live') && <Live hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
+        {pages.includes('servers') && <Servers hidden={page !== 'servers'} tunnels={tunnels} used={[...new Set(everything.flatMap((s) => (s.remote ? [s.remote.host] : [])))]} onNew={(server) => setOpen({ t: 'new', folder: lastFolder.current, server })} onPick={setPicked} onError={(text) => setToast({ text })} />}
         {pages.includes('history') && <History hidden={page !== 'history'} project={project} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
         {page ? null
           : away ? <div className="empty"><p>This session is in its own window.</p><button onClick={() => bay.popOut(now.id)}>Show it</button></div>
           : now && reviewing === now.id ? <Review session={now} onClose={() => setReviewing(null)} />
-          : now ? <div className="work">{reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />}{files && <FilesPanel session={now} busy={busy} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className="work">{reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />}{files && !now.remote && <FilesPanel session={now} busy={busy} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch ? <div className="empty"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
       </main>
       {open?.t === 'search' && <Palette sessions={sessions} recent={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} commands={commands} onPick={choose} onReopen={(s) => void reopen(s)} onOpen={openPast} onClose={() => setOpen(null)} />}
-      {open?.t === 'new' && <NewSession folder={open.folder} kind={open.kind} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
+      {open?.t === 'new' && <NewSession folder={open.folder} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
       {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
       <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onReopen={(s) => void reopen(s, { confirm: true })}
-        onShell={() => setOpen({ t: 'new', folder: now?.cwd ?? lastFolder.current, kind: 'PowerShell' })} />
+        onShell={() => setOpen({ t: 'new', folder: near0(), kind: 'PowerShell' })} />
       {toast && <div className="toast" role="status">{toast.text}{toast.undo && <button onClick={toast.undo}>Undo</button>}</div>}
     </div>
   )

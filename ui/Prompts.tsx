@@ -5,7 +5,7 @@ import { ELSEWHERE } from './Sidebar.tsx'
 import { agentName } from './store.ts'
 
 /** What is open over the window. */
-export type Open = { t: 'search' } | { t: 'new'; folder: string; kind?: string } | { t: 'permissions'; session: Session } | { t: 'take'; title: string; go(): void } | { t: 'which'; title: string } | { t: 'close'; session: Session } | null
+export type Open = { t: 'search' } | { t: 'new'; folder: string; kind?: string; server?: string } | { t: 'permissions'; session: Session } | { t: 'take'; title: string; go(): void } | { t: 'which'; title: string; folder?: string | null } | { t: 'close'; session: Session } | null
 type Props = { open: Open; set(o: Open): void; chats: RecentChat[]; onResume(c: RecentChat): void; onClose(s: Session): void; onReopen(s: Session): void; onShell(): void }
 
 /** The questions asked before something that cannot simply be taken back. */
@@ -27,7 +27,7 @@ export function Prompts({ open, set, chats, onResume, onClose, onReopen, onShell
           <h2>What is in that terminal?</h2>
           <p>shellBay cannot tell from its title{open.title && `, “${open.title}”`}. Choose the chat to continue here, or start a new PowerShell. A plain PowerShell cannot be moved with what is on its screen.</p>
           <div className="which">
-            {chats.map((c) => <button key={c.chatId} className="session" onClick={() => { set(null); onResume(c) }}><b>{c.title}</b><span className="under"><span>{agentName(c)} in {c.project}</span>{c.elsewhere && <em className={c.elsewhere}>{ELSEWHERE[c.elsewhere]}</em>}</span></button>)}
+            {[...chats].sort((a, b) => Number(b.cwd.toLowerCase() === open.folder?.toLowerCase()) - Number(a.cwd.toLowerCase() === open.folder?.toLowerCase())).map((c) => <button key={c.chatId} className="session" onClick={() => { set(null); onResume(c) }}><b>{c.title}</b><span className="under"><span>{agentName(c)} in {c.project}</span>{c.elsewhere && <em className={c.elsewhere}>{ELSEWHERE[c.elsewhere]}</em>}</span></button>)}
           </div>
           <div className="actions">
             <button onClick={() => set(null)}>Cancel</button>

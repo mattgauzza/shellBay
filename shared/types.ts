@@ -15,6 +15,8 @@ export type Session = {
   /** The question or error behind the status, when known. */
   note: string
   chatId: string | null
+  /** Where it runs, when that is not this PC. */
+  remote?: { host: string; folder: string; chat: string | null; tunnel: string | null; /** The connection dropped. */ lost: boolean } | null
   createdAt: number
   endedAt: number | null
   exitCode: number | null

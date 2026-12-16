@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Bay, Event } from '../shared/bridge.ts'
+import type { Bay, Event, Tunnel } from '../shared/bridge.ts'
 import type { Session, Status } from '../shared/types.ts'
 
 declare global {
@@ -14,13 +14,14 @@ export type State = {
   link: 'ready' | 'lost' | 'version'
   linkText: string
   saving: boolean
+  tunnels: Tunnel[]
   /** False when past sessions cannot be read or saved. */
   history: boolean
   historyText: string
   /** Goes up each time the keeper is connected again, so terminals ask for their screen again. */
   epoch: number
 }
-let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, history: true, historyText: '', epoch: 0 }
+let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, tunnels: [], history: true, historyText: '', epoch: 0 }
 const changed = new Set<() => void>(), output = new Map<string, (e: Event) => void>()
 let onShow: (id: string) => void = () => {}
 export type Dragged = Extract<Event, { t: 'drag' | 'drop' }>
@@ -46,6 +47,7 @@ bay.onEvent((e) => {
     case 'gone': set({ sessions: state.sessions.filter((s) => s.id !== e.id) }); break
     case 'popped': set({ popped: e.popped, projects: e.projects }); break
     case 'link': set({ link: e.state, linkText: e.text ?? '' }); break
+    case 'tunnels': set({ tunnels: e.tunnels }); break
     case 'saving': set({ saving: e.ok }); break
     case 'history': set({ history: e.ok, historyText: e.text ? `${e.text}.` : '' }); break
     case 'reading':
@@ -89,11 +91,12 @@ export function statusText(s: Session): string {
     const m = s.quietSince ? Math.floor((Date.now() - s.quietSince) / 60_000) : 0
     return s.weak ? 'Quiet, may need you' : m < 1 ? 'Quiet' : m < 60 ? `Quiet ${m} min` : `Quiet ${Math.floor(m / 60)} h`
   }
+  if (s.status === 'ended' && s.remote?.lost) return 'Disconnected'
   if (s.status === 'ended') return s.interrupted ? 'Interrupted' : s.exitCode ? `Ended with code ${s.exitCode}` : 'Ended'
   return WORDS[s.status]
 }
 const NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', shell: 'PowerShell', command: 'Command' }
 export const agentName = (s: { agent: Session['agent'] }) => NAMES[s.agent]
 /** The agent's name, or the command itself. */
-export const whatRuns = (s: Session) => (s.agent === 'command' && s.command !== s.title ? s.command : agentName(s))
+export const whatRuns = (s: Session) => s.remote ? `${s.command && s.command !== s.title ? `${s.command} on` : 'On'} ${s.remote.host}` : (s.agent === 'command' && s.command !== s.title ? s.command : agentName(s))
 export const isAgent = (s: { agent: Session['agent'] }) => s.agent !== 'shell' && s.agent !== 'command'

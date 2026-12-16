@@ -3,7 +3,9 @@ mod drag;
 mod files;
 mod link;
 mod open;
+mod outside;
 mod recent;
+mod servers;
 mod tray;
 mod usage;
 mod windows;
@@ -22,13 +24,15 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How much output may wait for a page before the keeper is made to wait too.
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
-const ASKS: [&str; 10] = ["create", "reopen", "close", "undo", "rename", "move", "seen", "forget", "attach", "detach"];
+const ASKS: [&str; 14] = ["save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "forget", "attach", "detach"];
 const HISTORY: [&str; 17] = ["days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 const INSTALL: [(&str, &str); 3] = [("claude", "https://code.claude.com/docs"), ("codex", "https://github.com/openai/codex"), ("copilot", "https://github.com/github/copilot-cli")];
 
 pub struct Shell {
     app: AppHandle, home: PathBuf, windows: Windows, keeper: Link, history: Link, files: files::Watch, tray: OnceLock<tray::Tray>,
     sessions: Mutex<HashMap<String, Session>>,
+    /// The last word about port forwards, for windows that open later.
+    tunnels: Mutex<Value>,
     /// "ready", "lost" or "version", with the reason.
     state: Mutex<(&'static str, String)>,
     /// One of shellBay's own windows that is being dragged.
@@ -49,7 +53,7 @@ pub fn run() {
     let app = tauri::Builder::default().invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), state: Mutex::new(("lost", String::new())),
+            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -142,7 +146,10 @@ impl Shell {
                 if let Some(t) = tray { t.changed(self, &s, false) }
             }
             "gone" => { let id = text(m.get("id")); self.sessions.lock().unwrap().remove(id); self.windows.all(&m); self.windows.close(&format!("session={id}")) }
-            _ => return self.windows.all(&m),
+            what => {
+                if what == "tunnels" { *self.tunnels.lock().unwrap() = m.clone() }
+                return self.windows.all(&m)
+            }
         }
         if let Some(t) = tray { t.draw(&self.app, &self.list()) }
     }
@@ -176,7 +183,10 @@ impl Shell {
         let at = at.and_then(|a| Some(((a["x"].as_f64()? * scale) as i32, (a["y"].as_f64()? * scale) as i32)));
         self.windows.open(Some(own), at);
     }
-    fn target(&self, id: Option<&Value>, name: Option<&Value>) -> Option<PathBuf> { open::target_of(&self.session(text(id))?.cwd, name?.as_str()?) }
+    /// A session on this PC. The files of one on a server are not here.
+    fn here(&self, id: &str) -> Option<Session> { self.session(id).filter(|s| s.remote.is_none()) }
+    fn target(&self, id: Option<&Value>, name: Option<&Value>) -> Option<PathBuf> { open::target_of(&self.here(text(id))?.cwd, name?.as_str()?) }
+    fn keeper_pid(&self) -> Option<u32> { serde_json::from_str::<Value>(&fs::read_to_string(self.home.join("keeper.json")).ok()?).ok()?["pid"].as_u64().map(|p| p as u32) }
 
     // ---- small settings
     fn keys(&self) -> Value { fs::read_to_string(self.home.join("shortcuts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({})) }
@@ -190,7 +200,7 @@ fn ready(window: WebviewWindow, app: AppHandle, events: Page) {
     let s = shell(&app);
     let (state, why) = s.state.lock().unwrap().clone();
     let mut first = vec![json!({ "t": "link", "state": state, "text": why })];
-    if state == "ready" { first.push(s.sessions_event()) }
+    if state == "ready" { first.push(s.sessions_event()); first.push(s.tunnels.lock().unwrap().clone()) }
     s.windows.ready(window.label(), events, first);
 }
 /// The page has shown the last group of events.
@@ -248,6 +258,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             json!({ "claude": has("claude"), "codex": has("codex"), "copilot": has("copilot") })
         }).await,
         "elsewhere" => slow(recent::elsewhere).await,
+        "outside" => slow(move || outside::list(s.keeper_pid())).await,
+        "showWindow" => slow(move || args[0].as_u64().is_some_and(|p| outside::show(p as u32, s.keeper_pid()))).await,
+        "servers" => slow(servers::hosts).await,
         "recent" => {
             let mut chats = work::spawn_blocking(|| recent::recent(RECENT)).await.unwrap_or_default();
             // the history knows more about which ones scripts started, but the list does not wait for it
@@ -262,7 +275,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             if id == "attach" { s.windows.own(&session, &label) }
             if id == "detach" && !s.windows.disown(&session, &label) { return Ok(Value::Null) }
             s.put_back(&id, &m).await?;
-            let folder = (id == "create").then(|| text(m.get("cwd")).to_owned());
+            let folder = (id == "create" && !m["server"].is_string()).then(|| text(m.get("cwd")).to_owned());
             let a = s.keeper.ask(&id, m, WAIT).await?;
             if let Some(f) = folder { let _ = fs::write(s.home.join("last-folder.txt"), f); }
             Ok(a)
@@ -274,15 +287,15 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             slow(move || d.pick_folder()).await
         }
         "filesExist" => slow(move || args[1].as_array().into_iter().flatten().take(50).map(|n| s.target(args.first(), Some(n)).is_some_and(|f| f.is_file())).collect::<Vec<_>>()).await,
-        "files" => slow(move || { let q = s.session(&id)?; Some(s.files.look(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd })) }).await,
-        "used" => slow(move || { let q = s.session(&id)?; s.files.used(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd }) }).await,
+        "files" => slow(move || { let q = s.here(&id)?; Some(s.files.look(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd })) }).await,
+        "used" => slow(move || { let q = s.here(&id)?; s.files.used(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd }) }).await,
         "load" => {
             let pid = s.keeper.ask("process", json!({ "id": id }), WAIT).await?;
             slow(move || win::load(pid.as_u64()? as u32)).await
         }
         "output" => s.keeper.ask("output", json!({ "id": id }), WAIT).await,
         "view" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| open::view(&f, args[2] == true)).err()).await,
-        "review" => work::spawn_blocking(move || files::review(&s.session(&id).ok_or("That session is gone")?.cwd)).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
+        "review" => work::spawn_blocking(move || files::review(&s.here(&id).ok_or("That session is gone")?.cwd)).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
         "paste" => slow(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()).await,
         _ => no(),
     }

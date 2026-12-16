@@ -21,11 +21,13 @@ function useWatched<T>(read: () => Promise<T>, key: string, off = false) {
   return { value, looked }
 }
 
-const size = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.round(n / 2 ** 20)} MB`)
+export const size = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.round(n / 2 ** 20)} MB`)
+/** Part of the whole processor that was used between two looks. */
+export const percentOf = (cpu: number, ms: number, cores: number) => (ms > 0 ? Math.max(0, Math.min(100, (cpu / ms / cores) * 100)) : null)
 export type Busy = { percent: number | null; memory: string; processes: number }
 /** What a running session uses now. Processor use needs two looks, so it comes a little later. */
 export function useLoad(s: Session | null): Busy | null {
-  const off = !s || s.endedAt !== null, { value } = useWatched(async () => {
+  const off = !s || s.endedAt !== null || !!s.remote, { value } = useWatched(async () => {
     const at = performance.now(), l: Load | null = await bay.load(s!.id)
     return l && { ...l, at }
   }, s?.id ?? '', off)
@@ -33,7 +35,7 @@ export function useLoad(s: Session | null): Busy | null {
   useEffect(() => setPair(([, b]) => [value && b, value]), [value])
   const [a, b] = pair
   if (off || !b) return null
-  return { percent: a && b.at > a.at ? Math.max(0, Math.min(100, ((b.cpu - a.cpu) / (b.at - a.at) / b.cores) * 100)) : null, memory: size(b.memory), processes: b.processes }
+  return { percent: a ? percentOf(b.cpu - a.cpu, b.at - a.at, b.cores) : null, memory: size(b.memory), processes: b.processes }
 }
 export const busyText = (b: Busy) => `${b.percent === null ? '' : `${b.percent < 10 ? b.percent.toFixed(1) : Math.round(b.percent)}% CPU, `}${b.memory}`
 

@@ -63,6 +63,15 @@ export type Used = {
 /** What a session and everything it started use. Processor time is in milliseconds since each began. */
 export type Load = { cpu: number; memory: number; processes: number; cores: number }
 export type Said = { who: 'you' | 'agent' | 'ran' | 'file'; text: string; at: number }
+/** A port on this PC that leads to one on a server. */
+export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
+/** A terminal that is open outside shellBay. */
+export type OutsideTerminal = {
+  pid: number; name: string; agent: 'claude' | 'codex' | 'copilot' | null; title: string; folder: string | null
+  /** The shell may be in another folder by now. */
+  beganThere: boolean
+  load: Load | null; window: boolean; chat: string | null; working: boolean
+}
 export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
 export type Info = { home: string; folder: string; build: number; keys: Record<string, string>; popped: string | null; project: string | null }
 export type Event =
@@ -73,6 +82,7 @@ export type Event =
   | { t: 'snapshot'; id: string; data: string; cols: number; rows: number }
   | { t: 'data'; id: string; data: string }
   | { t: 'link'; state: 'ready' | 'lost' | 'version'; text?: string }
+  | { t: 'tunnels'; tunnels: Tunnel[] }
   | { t: 'saving'; ok: boolean }
   /** The history process cannot run. Sessions are not affected. */
   | { t: 'history'; ok: boolean; text?: string }
@@ -85,7 +95,7 @@ export type Event =
   | { t: 'drop'; x: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'forget', 'attach', 'detach'] as const
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in'] as const
 export type Ask = (typeof ASKS)[number]
 
 export type Bay = {
@@ -93,6 +103,11 @@ export type Bay = {
   installed(): Promise<Record<string, boolean>>
   recent(): Promise<RecentChat[]>
   elsewhere(): Promise<Elsewhere>
+  outside(): Promise<OutsideTerminal[]>
+  /** Brings the window of an outside terminal forward. */
+  showWindow(pid: number): Promise<boolean>
+  /** The servers named in the SSH settings. */
+  servers(): Promise<string[]>
   ready(): void
   onEvent(f: (e: Event) => void): void
   ask(t: Ask, o?: object): Promise<any>

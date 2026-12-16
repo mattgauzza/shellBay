@@ -5,7 +5,7 @@ use std::{mem::zeroed, sync::Arc, time::Duration};
 use windows_sys::Win32::{Foundation::{HWND, POINT, RECT}, UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON}, WindowsAndMessaging::*}};
 
 const EVERY: Duration = Duration::from_millis(50);
-const TERMINALS: [&str; 5] = ["CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "mintty", "org.wezfurlong.wezterm", "VirtualConsoleClass"];
+pub const TERMINALS: [&str; 5] = ["CASCADIA_HOSTING_WINDOW_CLASS", "ConsoleWindowClass", "mintty", "org.wezfurlong.wezterm", "VirtualConsoleClass"];
 /// In real pixels: a title bar with tabs on a sharp screen, and how far counts as dragging.
 const BAR: i32 = 64;
 const SLIP: i32 = 30;
@@ -15,7 +15,7 @@ pub struct Mouse { pub down: bool, x: i32, y: i32 }
 pub fn mouse() -> Mouse { unsafe { let mut p: POINT = zeroed(); GetCursorPos(&mut p); Mouse { down: GetAsyncKeyState(VK_LBUTTON as i32) < 0, x: p.x, y: p.y } } }
 
 struct Top { id: isize, terminal: bool, title: String, top: i32 }
-fn text(of: HWND, f: unsafe extern "system" fn(HWND, *mut u16, i32) -> i32) -> String { let mut b = [0u16; 512]; let n = unsafe { f(of, b.as_mut_ptr(), 512) }; String::from_utf16_lossy(&b[..n.max(0) as usize]) }
+pub fn text(of: HWND, f: unsafe extern "system" fn(HWND, *mut u16, i32) -> i32) -> String { let mut b = [0u16; 512]; let n = unsafe { f(of, b.as_mut_ptr(), 512) }; String::from_utf16_lossy(&b[..n.max(0) as usize]) }
 /// The program window under the pointer.
 fn top(m: Mouse) -> Option<Top> {
     unsafe {

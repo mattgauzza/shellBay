@@ -14,6 +14,9 @@ type Props = {
 
 const WHY: Record<string, string> = { 'no-folder': 'its folder is gone', 'skips-permissions': 'it skips permission checks, so open it by itself', 'open-elsewhere': 'it is open in another terminal', 'busy-elsewhere': 'it is working in another terminal' }
 
+/** The server a past session was on. */
+const serverOf = (c: Hit) => (c.root.startsWith('ssh://') ? c.root.slice(6) : undefined)
+
 /** Opening, closing and renaming sessions, with the questions and messages that go with them. */
 export function useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo }: Props) {
   /** The chat or session that was clicked and is being opened. */
@@ -21,9 +24,10 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
   /** With "quiet" nobody clicked, so anything that would need an answer is left for later. */
   const reopen = async (s: Session, more: object = {}, quiet = false): Promise<void> => {
     setBusyWith(s.id)
+    if (s.open && !quiet) setPicked(s.id) // at once, so that it does not take the place of something opened meanwhile
     try {
       await bay.ask('reopen', { id: s.id, ...more })
-      setPicked(s.id)
+      if (!s.open) setPicked(s.id)
     } catch (e: any) {
       if (quiet) return
       if (e.code === 'skips-permissions') return setOpen({ t: 'permissions', session: s })
@@ -51,9 +55,9 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     if (after) setPicked(after.id)
     tryTo(bay.ask('close', { id: s.id }).then(() => setToast({ text: `Closed ${s.title}`, undo: () => undo(s) })))
   }
-  const create = async (command: string, cwd: string) => {
-    const s: Session = await bay.ask('create', { command, cwd })
-    lastFolder.current = cwd
+  const create = async (command: string, cwd: string, server?: string) => {
+    const s: Session = await bay.ask('create', { command, cwd, ...(server !== undefined && { server }) })
+    if (server === undefined) lastFolder.current = cwd
     if (project && projectKey(s) !== project) setToast({ text: `${s.title} is in the main window, because it is another project` })
     setPicked(s.id)
     setOpen(null)
@@ -68,7 +72,7 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     const s = here(c)
     if (s?.open && !sessions.includes(s)) return bay.popProject(s.projectRoot) // its project has a window of its own
     if (s) return s.open ? setPicked(s.id) : void reopen(s)
-    if (c.agent === 'command' || c.agent === 'shell') return tryTo(create(c.asked, c.cwd))
+    if (c.agent === 'command' || c.agent === 'shell') return tryTo(create(c.asked, c.cwd, serverOf(c)))
     void resume({ agent: c.agent, chatId: c.chatId, cwd: c.cwd, title: c.title, at: c.at, asked: c.asked, project: c.project, projectRoot: c.root })
   }
   /** Opens several at once. One that cannot be opened does not stop the others. */
@@ -81,7 +85,7 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
       setBusyWith(c.chatId)
       try {
         const command = c.agent === 'command' || c.agent === 'shell'
-        const r: Session = s ? await bay.ask('reopen', { id: s.id }) : await bay.ask('create', command ? { command: c.asked, cwd: c.cwd } : { command: c.agent, cwd: c.cwd, chatId: c.chatId, title: c.title, asked: c.asked })
+        const r: Session = s ? await bay.ask('reopen', { id: s.id }) : await bay.ask('create', command ? { command: c.asked, cwd: c.cwd, ...(serverOf(c) && { server: serverOf(c) }) } : { command: c.agent, cwd: c.cwd, chatId: c.chatId, title: c.title, asked: c.asked })
         first ??= r.id
         opened++
       } catch (e: any) { failed.push(`${c.title} (${WHY[e.code] ?? e.message})`) }

@@ -1,6 +1,6 @@
 //! Questions for Windows about processes.
-use std::{collections::HashMap, mem::zeroed};
-use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE}, System::{Diagnostics::ToolHelp::*, ProcessStatus::*, Threading::*}};
+use std::{collections::HashMap, ffi::c_void, mem::zeroed, ptr::null_mut};
+use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE}, System::{Diagnostics::{Debug::ReadProcessMemory, ToolHelp::*}, ProcessStatus::*, Threading::*}};
 
 struct Process(HANDLE);
 impl Process {
@@ -25,38 +25,65 @@ pub fn end(pid: u32, began: u64) -> bool {
     p.began() == Some(began) && unsafe { TerminateProcess(p.0, 1) != 0 && WaitForSingleObject(p.0, 3000) == 0 }
 }
 
-/// A process and everything it started that is still connected to it, with when each began.
-fn tree(pid: u32) -> Vec<(u32, u64)> {
-    let Some(began) = started(pid) else { return vec![] };
-    let mut under: HashMap<u32, Vec<u32>> = HashMap::new();
-    unsafe {
-        let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if all != INVALID_HANDLE_VALUE {
-            let mut e: PROCESSENTRY32W = zeroed();
-            e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-            let mut more = Process32FirstW(all, &mut e);
-            while more != 0 { under.entry(e.th32ParentProcessID).or_default().push(e.th32ProcessID); more = Process32NextW(all, &mut e) }
-            CloseHandle(all);
+/// Every process there is, with what started it.
+pub struct Processes(HashMap<u32, (u32, String)>);
+impl Processes {
+    pub fn now() -> Self {
+        let mut out = HashMap::new();
+        unsafe {
+            let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if all != INVALID_HANDLE_VALUE {
+                let mut e: PROCESSENTRY32W = zeroed();
+                e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+                let mut more = Process32FirstW(all, &mut e);
+                while more != 0 {
+                    let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+                    out.insert(e.th32ProcessID, (e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..end])));
+                    more = Process32NextW(all, &mut e);
+                }
+                CloseHandle(all);
+            }
         }
+        Self(out)
     }
-    let (mut tree, mut at) = (vec![(pid, began)], 0);
-    while at < tree.len() {
-        let (parent, born) = tree[at];
-        // a process number can be reused, so something older than its "parent" is not its child
-        for &c in under.get(&parent).into_iter().flatten() { if let Some(b) = started(c) && b >= born && !tree.iter().any(|t| t.0 == c) { tree.push((c, b)) } }
-        at += 1;
+    pub fn all(&self) -> impl Iterator<Item = u32> { self.0.keys().copied() }
+    pub fn name(&self, pid: u32) -> Option<&str> { self.0.get(&pid).map(|p| p.1.as_str()) }
+    /// What started a process, what started that, and so on. A process number can be reused, so something younger is not a parent.
+    pub fn above(&self, pid: u32) -> Vec<u32> {
+        let (mut out, mut at, mut began) = (vec![], pid, started(pid));
+        while let Some(&(parent, _)) = self.0.get(&at) && parent != 0 && !out.contains(&parent) && out.len() < 64 {
+            let born = started(parent);
+            if born.is_none() || born > began { break }
+            out.push(parent);
+            (at, began) = (parent, born);
+        }
+        out
     }
-    tree
+    /// A process and everything it started that is still connected to it, with when each began.
+    fn tree(&self, pid: u32) -> Vec<(u32, u64)> {
+        let Some(began) = started(pid) else { return vec![] };
+        let mut under: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (p, (parent, _)) in &self.0 { under.entry(*parent).or_default().push(*p) }
+        let (mut tree, mut at) = (vec![(pid, began)], 0);
+        while at < tree.len() {
+            let (parent, born) = tree[at];
+            // a process number can be reused, so something older than its "parent" is not its child
+            for &c in under.get(&parent).into_iter().flatten() { if let Some(b) = started(c) && b >= born && !tree.iter().any(|t| t.0 == c) { tree.push((c, b)) } }
+            at += 1;
+        }
+        tree
+    }
 }
-pub fn end_tree(pid: u32) { for (p, b) in tree(pid) { end(p, b); } }
+pub fn end_tree(pid: u32) { for (p, b) in Processes::now().tree(pid) { end(p, b); } }
 
 /// What a process and everything it started use. Processor time is in milliseconds, all cores together.
 #[derive(serde::Serialize)]
 pub struct Load { cpu: u64, memory: u64, processes: usize, cores: usize }
-pub fn load(pid: u32) -> Option<Load> {
-    let all = tree(pid);
+pub fn load(pid: u32) -> Option<Load> { load_in(pid, &Processes::now()) }
+pub fn load_in(pid: u32, all: &Processes) -> Option<Load> {
+    let tree = all.tree(pid);
     let (mut cpu, mut memory) = (0, 0);
-    for (p, _) in &all {
+    for (p, _) in &tree {
         let Some(h) = Process::open(*p, PROCESS_QUERY_LIMITED_INFORMATION) else { continue };
         unsafe {
             let (mut a, mut b, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) = zeroed();
@@ -66,7 +93,25 @@ pub fn load(pid: u32) -> Option<Load> {
             if K32GetProcessMemoryInfo(h.0, (&raw mut m).cast(), size_of_val(&m) as u32) != 0 { memory += m.PrivateUsage as u64 }
         }
     }
-    (!all.is_empty()).then(|| Load { cpu, memory, processes: all.len(), cores: std::thread::available_parallelism().map_or(1, |n| n.get()) })
+    (!tree.is_empty()).then(|| Load { cpu, memory, processes: tree.len(), cores: std::thread::available_parallelism().map_or(1, |n| n.get()) })
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" { fn NtQueryInformationProcess(process: HANDLE, what: i32, out: *mut c_void, size: u32, got: *mut u32) -> i32; }
+/// The folder a process is in, from its own memory, which is only read. None when Windows does not allow it.
+pub fn folder_of(pid: u32) -> Option<String> {
+    // where a 64-bit process keeps its start settings, and where those keep the folder: its length, then its text
+    const SETTINGS: usize = 0x20;
+    const FOLDER: usize = 0x38;
+    let p = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)?;
+    let read = |at: usize, to: &mut [usize]| unsafe { ReadProcessMemory(p.0, at as *const c_void, to.as_mut_ptr().cast(), size_of_val(to), null_mut()) != 0 };
+    let (mut basic, mut settings, mut folder) = ([0usize; 6], [0usize; 1], [0usize; 2]);
+    unsafe { if NtQueryInformationProcess(p.0, 0, basic.as_mut_ptr().cast(), size_of_val(&basic) as u32, null_mut()) < 0 || basic[1] == 0 { return None } }
+    if !read(basic[1] + SETTINGS, &mut settings) || !read(settings[0] + FOLDER, &mut folder) { return None }
+    let mut text = vec![0u16; (folder[0] & 0xffff) / 2];
+    if text.is_empty() || unsafe { ReadProcessMemory(p.0, folder[1] as *const c_void, text.as_mut_ptr().cast(), text.len() * 2, null_mut()) } == 0 { return None }
+    let full = String::from_utf16_lossy(&text);
+    Some(if full.len() > 3 { full.trim_end_matches('\\').into() } else { full })
 }
 
 /// The build number of Windows, which the terminal display wants to know.

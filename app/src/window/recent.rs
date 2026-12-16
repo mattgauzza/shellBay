@@ -100,21 +100,24 @@ fn recent_in(most: usize, at: &Homes) -> Vec<Chat> {
     all.sort_by_key(|c| std::cmp::Reverse(c.at));
     all.truncate(most);
     let open = running(at);
-    for c in &mut all { if let Some((name, state)) = open.get(&c.chat_id) { c.elsewhere = Some(state); c.name = Some(name.clone()) } }
+    for c in &mut all { if let Some(r) = open.get(&c.chat_id) { c.elsewhere = Some(r.state); c.name = Some(r.name.clone()) } }
     all
 }
 
+/// One running Claude, and what it calls its session.
+pub struct Running { pub pid: u32, pub name: String, pub state: &'static str }
 /// Chats that a running Claude has open, from the list Claude keeps. The keeper checks again before one is taken over.
-fn running(at: &Homes) -> HashMap<String, (String, &'static str)> {
+pub fn running(at: &Homes) -> HashMap<String, Running> {
     dirs(&at.claude.join("sessions")).iter().filter_map(|f| {
         let m: Value = serde_json::from_str(&fs::read_to_string(f).ok()?).ok()?;
-        win::started(m["pid"].as_u64()? as u32)?;
-        Some((s(&m["sessionId"]).to_owned(), (clean_line(s(&m["name"]), 200), if m["status"] == "idle" { "open" } else { "working" })))
+        let pid = m["pid"].as_u64()? as u32;
+        win::started(pid)?;
+        Some((s(&m["sessionId"]).to_owned(), Running { pid, name: clean_line(s(&m["name"]), 200), state: if m["status"] == "idle" { "open" } else { "working" } }))
     }).collect()
 }
 /// Claude still has the file of this chat.
 pub fn has_claude(chat: &str) -> bool { is_chat_id(chat) && dirs(&homes().claude.join("projects")).iter().any(|d| d.join(format!("{chat}.jsonl")).exists()) }
-pub fn elsewhere() -> HashMap<String, &'static str> { running(&homes()).into_iter().map(|(id, (_, state))| (id, state)).collect() }
+pub fn elsewhere() -> HashMap<String, &'static str> { running(&homes()).into_iter().map(|(id, r)| (id, r.state)).collect() }
 
 #[test]
 fn recent_chats_leave_out_scripts() {
