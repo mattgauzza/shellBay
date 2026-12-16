@@ -60,6 +60,8 @@ pub struct Session {
     pub closed_at: Option<i64>,
     /// It was running when the keeper stopped.
     pub interrupted: bool,
+    /// It was working when that happened.
+    pub midway: bool,
     /// The agent's chat has at least one message, so it can be continued.
     pub started: bool,
     /// A localhost address the session printed.

@@ -227,7 +227,8 @@ impl Keeper {
             if !asked.is_empty() { s.asked = asked } else if s.agent == Agent::Codex { self.read_asked(id, chat) } // its log is written just after its title changes
             if s.title_by == TitleBy::Default && !title.is_empty() { s.title = title }
         }
-        let keep = (&was.chat_id, was.started, &was.title, &was.asked) != (&s.chat_id, s.started, &s.title, &s.asked);
+        // which ones were working has to be known after a power cut too
+        let keep = (was.status == Status::Working) != (s.status == Status::Working) || (&was.chat_id, was.started, &was.title, &was.asked) != (&s.chat_id, s.started, &s.title, &s.asked);
         self.change(id, keep, |x| *x = s);
     }
     fn read_asked(&self, id: &str, chat: Option<String>) {
@@ -241,7 +242,7 @@ impl Keeper {
 
     fn start(&mut self, id: &str, size: Size, resume: bool) {
         self.last.remove(id);
-        self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, url: None, weak: false, ..s.clone() });
+        self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, ..s.clone() });
         let Some(s) = self.session(id).cloned() else { return };
         let hooks = self.reports.files_for(s.agent, id);
         self.runs += 1;
@@ -334,8 +335,9 @@ impl Keeper {
             if self.quitting { write() } else { std::thread::spawn(write); }
         }
         if self.session(id).is_some_and(|s| s.open) { self.last.insert(id.into(), (l.screen.snapshot(), l.screen.size)); }
-        let cut = self.quitting; // it did not fail: shellBay ended it
+        let cut = self.quitting || win::shutting_down(); // it did not fail: shellBay or Windows ended it
         self.change(id, true, |s| {
+            s.midway = cut && s.status == Status::Working;
             (s.status, s.note, s.ended_at, s.exit_code) = (Status::Ended, String::new(), Some(now()), (!cut).then_some(code));
             s.interrupted |= cut;
             if let Some(r) = &mut s.remote {

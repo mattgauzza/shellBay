@@ -10,7 +10,7 @@ const TAIL: u64 = 64 << 10;
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Chat {
-    agent: Agent, pub chat_id: String, cwd: String, title: String, at: i64, asked: String, project: String, project_root: String,
+    agent: Agent, pub chat_id: String, cwd: String, title: String, pub at: i64, asked: String, project: String, project_root: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     elsewhere: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,21 +81,40 @@ fn chats(agent: Agent, files: Vec<PathBuf>, most: usize, read: impl Fn(&Path) ->
 }
 fn dirs(d: &Path) -> Vec<PathBuf> { fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect() }
 
-pub fn recent(most: usize) -> Vec<Chat> { recent_in(most, &homes()) }
-fn recent_in(most: usize, at: &Homes) -> Vec<Chat> {
-    let has_id = |n: &str| re!(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}").is_match(n).unwrap_or(false);
+fn has_id(n: &str) -> bool { re!(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}").is_match(n).unwrap_or(false) }
+/// Every chat of one agent, as files.
+fn logs(agent: Agent, at: &Homes) -> Vec<PathBuf> {
     let log = |n: &str| n.ends_with(".jsonl") && has_id(n);
     let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    match agent {
+        Agent::Claude => dirs(&at.claude.join("projects")).iter().flat_map(|d| dirs(d)).filter(|f| log(&name(f))).collect(),
+        Agent::Codex => { let mut files = vec![]; files_under(&at.codex.join("sessions"), &log, &mut files); files }
+        Agent::Copilot => dirs(&at.copilot.join("session-state")).iter().filter(|d| has_id(&name(d))).map(|d| d.join("events.jsonl")).collect(),
+        _ => vec![],
+    }
+}
+fn names(at: &Homes) -> HashMap<String, String> {
+    fs::read_to_string(at.codex.join("session_index.jsonl")).unwrap_or_default().lines().filter_map(|l| { let m: Value = serde_json::from_str(l).ok()?; Some((m["id"].as_str()?.to_owned(), m["thread_name"].as_str()?.to_owned())) }).collect()
+}
+fn read(agent: Agent, files: Vec<PathBuf>, most: usize, at: &Homes) -> Vec<Chat> {
+    let names = if agent == Agent::Codex { names(at) } else { HashMap::new() };
+    chats(agent, files, most, |f| match agent { Agent::Claude => claude(f), Agent::Codex => codex(f, &names), _ => copilot(f) })
+}
+
+pub fn recent(most: usize) -> Vec<Chat> { recent_in(most, &homes()) }
+/// One chat, if its file is still there.
+pub fn find(agent: Agent, chat: &str, at: &Homes) -> Option<Chat> {
+    if !is_chat_id(chat) { return None }
+    read(agent, logs(agent, at).into_iter().filter(|f| f.to_string_lossy().contains(chat)).collect(), 1, at).pop()
+}
+/// Chats that were written to since a moment, the latest first, with their folder.
+pub fn since(agent: Agent, from: i64, at: &Homes) -> Vec<(String, String, i64)> {
+    let files = dated(logs(agent, at)).into_iter().take_while(|f| f.1 >= from).take(40).map(|f| f.0).collect();
+    read(agent, files, 40, at).into_iter().map(|c| (c.chat_id, c.cwd, c.at)).collect()
+}
+fn recent_in(most: usize, at: &Homes) -> Vec<Chat> {
     let mut all = std::thread::scope(|s| {
-        let a = s.spawn(|| chats(Agent::Claude, dirs(&at.claude.join("projects")).iter().flat_map(|d| dirs(d)).filter(|f| log(&name(f))).collect(), most, claude));
-        let b = s.spawn(|| {
-            let names = fs::read_to_string(at.codex.join("session_index.jsonl")).unwrap_or_default().lines().filter_map(|l| { let m: Value = serde_json::from_str(l).ok()?; Some((m["id"].as_str()?.to_owned(), m["thread_name"].as_str()?.to_owned())) }).collect();
-            let mut files = vec![];
-            files_under(&at.codex.join("sessions"), &log, &mut files);
-            chats(Agent::Codex, files, most, |f| codex(f, &names))
-        });
-        let c = chats(Agent::Copilot, dirs(&at.copilot.join("session-state")).iter().filter(|d| has_id(&name(d))).map(|d| d.join("events.jsonl")).collect(), most, copilot);
-        [a.join().unwrap_or_default(), b.join().unwrap_or_default(), c].into_iter().flatten().collect::<Vec<_>>()
+        [Agent::Claude, Agent::Codex, Agent::Copilot].map(|a| s.spawn(move || read(a, logs(a, at), most, at))).into_iter().flat_map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
     });
     all.sort_by_key(|c| std::cmp::Reverse(c.at));
     all.truncate(most);
@@ -106,15 +125,25 @@ fn recent_in(most: usize, at: &Homes) -> Vec<Chat> {
 
 /// One running Claude, and what it calls its session.
 pub struct Running { pub pid: u32, pub name: String, pub state: &'static str }
-/// Chats that a running Claude has open, from the list Claude keeps. The keeper checks again before one is taken over.
-pub fn running(at: &Homes) -> HashMap<String, Running> {
+/// One entry in the list Claude keeps of its open sessions. It can be left over from one that was cut off.
+pub struct Listed { pub pid: u32, pub began: u64, pub chat: String, pub name: String, pub state: &'static str, /** In a terminal, and not in another program. */ pub by_hand: bool, /** When it last said something. */ pub at: i64 }
+impl Listed {
+    /// A leftover can name a process number that something else uses now.
+    pub fn runs(&self) -> bool { win::started(self.pid).is_some_and(|b| self.began == 0 || b.abs_diff(self.began) <= 50_000_000) }
+}
+pub fn listed(at: &Homes) -> Vec<Listed> {
     dirs(&at.claude.join("sessions")).iter().filter_map(|f| {
         let m: Value = serde_json::from_str(&fs::read_to_string(f).ok()?).ok()?;
-        let pid = m["pid"].as_u64()? as u32;
-        win::started(pid)?;
-        Some((s(&m["sessionId"]).to_owned(), Running { pid, name: clean_line(s(&m["name"]), 200), state: if m["status"] == "idle" { "open" } else { "working" } }))
+        let noted = &m["procStart"];
+        let chat = Some(s(&m["sessionId"])).filter(|c| is_chat_id(c))?.to_owned();
+        Some(Listed {
+            pid: m["pid"].as_u64()? as u32, began: noted.as_u64().or_else(|| noted.as_str()?.parse().ok()).unwrap_or(0), chat, name: clean_line(s(&m["name"]), 200),
+            state: if m["status"] == "idle" { "open" } else { "working" }, by_hand: m["entrypoint"].as_str().is_none_or(|e| e == "cli"), at: m["updatedAt"].as_i64().or(m["startedAt"].as_i64()).unwrap_or(0),
+        })
     }).collect()
 }
+/// Chats that a running Claude has open. The keeper checks again before one is taken over.
+pub fn running(at: &Homes) -> HashMap<String, Running> { listed(at).into_iter().filter(Listed::runs).map(|l| (l.chat, Running { pid: l.pid, name: l.name, state: l.state })).collect() }
 /// Claude still has the file of this chat.
 pub fn has_claude(chat: &str) -> bool { is_chat_id(chat) && dirs(&homes().claude.join("projects")).iter().any(|d| d.join(format!("{chat}.jsonl")).exists()) }
 pub fn elsewhere() -> HashMap<String, &'static str> { running(&homes()).into_iter().map(|(id, r)| (id, r.state)).collect() }

@@ -25,13 +25,18 @@ type Props = {
   onStartRename(id: string): void
   onRename(id: string, title: string | null): void
   onReopen(s: Session): void
-  onReopenAll(cut: Session[]): void
+  /** How many sessions were cut off, here and in other terminals. */
+  cut: number
+  onCut(): void
   /** Chats that are not in shellBay yet. Null while they are being read. */
   recent: RecentChat[] | null
   update: State['update']
   /** Chats open in terminals outside shellBay. */
   outside: RecentChat[]
   onResume(c: RecentChat): void
+  /** Shows a chat that is open elsewhere, without moving it. */
+  onWatch(c: RecentChat): void
+  watched: string | null
   /** The chat or session that is being opened right now. */
   opening: string | null
   onClose(s: Session): void
@@ -53,7 +58,6 @@ const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3
 export function Sidebar(p: Props) {
   const groups = grouped(p.sessions), flat = groups.flatMap((g) => g.sessions), closed = closedOnes(p.sessions).slice(0, RECENT)
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
-  const cut = flat.filter((s) => s.interrupted && s.endedAt !== null)
   const [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
 
   const over = (e: DragEvent, id: string) => {
@@ -106,7 +110,7 @@ export function Sidebar(p: Props) {
   }
 
   const chat = (c: RecentChat) => (
-    <button key={c.chatId} className="session" title={`Continue in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onResume(c)}>
+    <button key={c.chatId} className="session" aria-current={c.elsewhere && p.watched === c.chatId ? true : undefined} title={`${c.elsewhere ? 'Look at it' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => (c.elsewhere ? p.onWatch(c) : p.onResume(c))}>
       <b>{c.title}</b><span className="under"><span><b className="in">{c.project}</b>, {agentName(c)}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{c.elsewhere ? ELSEWHERE[c.elsewhere] : ago(c.at)}</em>}</span>
     </button>
   )
@@ -132,7 +136,7 @@ export function Sidebar(p: Props) {
         ))}
       </div>
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
-      {!p.narrow && cut.length > 1 && <button className="reopen" disabled={!!p.opening} onClick={() => p.onReopenAll(cut)}>Reopen the {cut.length} sessions you had open</button>}
+      {!p.narrow && p.cut > 0 && <button className="reopen" disabled={!!p.opening} onClick={p.onCut}>Reopen the {p.cut === 1 ? 'session' : `${p.cut} sessions`} you had open</button>}
       <nav>
         {groups.map((g) => (
           <section key={g.root}>

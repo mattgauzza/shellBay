@@ -245,6 +245,8 @@ fn cleanup_stops_for_many_and_for_a_clock_that_jumped() {
 fn a_deleted_chat_leaves_everything_and_does_not_come_back() {
     let p = place();
     p.add(1, &[you("secret plans", 1)]); p.add(2, &[you("other", 1)]); p.read();
+    // its row is written anew, with more in it each time, and must leave no older copy behind
+    for n in 1..30 { p.execute("UPDATE chat SET asked = ? WHERE chat_id = ?", [format!("secret plans {}", "x".repeat(n * 20)), id(1)]).unwrap(); }
     take_moment(&p, [&chat(1)], 1).unwrap(); take_moment(&p, [&chat(1), &chat(2)], 2).unwrap();
     save_collection(&p, "Both", &[one(1), one(2)]).unwrap();
     remove(&p, &p.copies, &one(1)).unwrap();
@@ -276,7 +278,7 @@ fn a_backup_brings_back_what_cannot_be_read_again() {
     save_collection(&p, "Work", &[("command".into(), "s1".into()), one(1)]).unwrap();
     settings::set(&p, settings::KEEP, 730).unwrap();
     let dir = p.dir.join("backups");
-    for d in 0..9 { backup(&p, &dir, now() - d * DAY).unwrap() }
+    for d in 0..9 { backup(&p, &dir, now() - d * DAY).unwrap(); }
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 7);
     let db = open_db(&p.dir.join("new.db")).unwrap().0;
     assert!(restore(&db, &dir));

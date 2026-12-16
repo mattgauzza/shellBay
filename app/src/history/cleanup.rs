@@ -59,7 +59,6 @@ fn trim(db: &Connection, copies: &Copies, list: &[Due]) -> Done<()> {
 pub fn remove(db: &Connection, copies: &Copies, (agent, chat): &Ref) -> Done<()> {
     let Some(id) = db.query_row("SELECT id FROM chat WHERE agent = ? AND chat_id = ?", [agent, chat], |r| r.get::<_, i64>(0)).optional()? else { return Ok(()) };
     if is_agent(agent) { copies.drop(agent, chat)? }
-    db.execute_batch("PRAGMA secure_delete = ON")?; // overwrite it, not only forget where it was
     let done = together(db, || {
         wipe(db, id)?;
         for t in ["moment", "collection"] { run(db, &format!("DELETE FROM {t}_item WHERE chat = ?"), &[&id])?; }
@@ -67,6 +66,6 @@ pub fn remove(db: &Connection, copies: &Copies, (agent, chat): &Ref) -> Done<()>
         run(db, "DELETE FROM chat WHERE id = ?", &[&id])?;
         run(db, "INSERT OR IGNORE INTO gone (agent, chat_id) VALUES (?, ?)", &[agent, chat])
     });
-    let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA secure_delete = OFF");
+    let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
     done.map(|_| ())
 }

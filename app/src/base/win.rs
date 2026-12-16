@@ -19,6 +19,13 @@ impl Drop for Process { fn drop(&mut self) { unsafe { CloseHandle(self.0); } } }
 /// When a process began, as Claude records it. None when it is not running.
 pub fn started(pid: u32) -> Option<u64> { Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?.began() }
 
+/// The same moment in milliseconds since 1970.
+pub fn unix(began: u64) -> i64 { (began / 10_000) as i64 - 11_644_473_600_000 }
+/// When Windows started.
+pub fn booted() -> i64 { super::now() - unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } as i64 }
+/// Windows is ending everything that runs.
+pub fn shutting_down() -> bool { use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN}; unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 } }
+
 /// Ends one process, if it is the one that began at that time, and waits a moment for it to be gone.
 pub fn end(pid: u32, began: u64) -> bool {
     let Some(p) = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE) else { return false };

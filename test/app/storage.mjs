@@ -19,7 +19,7 @@ test('Storage shows what is kept, trims after asking, moves, and a deleted chat 
     const click = (text, within = 'body') => p.eval(`const b=[...document.querySelectorAll(${JSON.stringify(`${within} button, ${within} label`)})].find(b=>b.innerText.trim().startsWith(${JSON.stringify(text)}));if(!b)throw new Error('no '+${JSON.stringify(text)});b.click()`)
     await until('the window', async () => /Start a session/.test(await p.text()))
     await click('Storage', 'aside')
-    await until('what is kept', async () => /8 sessions since[\s\S]*Backup[\s\S]*were backed up[\s\S]*shop/.test(await main()))
+    await until('what is kept', async () => /8 sessions since[\s\S]*Backup[\s\S]*were backed up[\s\S]*shop/.test(await main())).catch(async (e) => { throw new Error(`${e.message}, which showed: ${await main()}`) })
     await until('every copy', () => fs.readdirSync(path.join(home, 'copies', 'claude')).length === 8)
     await p.shot(path.join(shots, 'storage.png'))
 

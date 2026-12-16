@@ -31,6 +31,7 @@ impl Tray {
                 id => if let Some(id) = id.strip_prefix("show ") { let (s, id) = (super::shell(app), id.to_owned()); std::thread::spawn(move || s.open(Some(&id))); },
             })
             .on_tray_icon_event(move |t, e| if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { click(t.app_handle()) }).build(app)?;
+        if super::shell(app).windows.quiet { let _ = icon.set_visible(false); }
         Ok(Self { icon, before: Mutex::default(), drawn: Mutex::default() })
     }
 

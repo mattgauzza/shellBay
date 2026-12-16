@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import type { Info } from '../shared/bridge.ts'
+import type { Info, RecentChat, CutChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { chatCalled } from '../shared/drag.ts'
 import { Asked } from './Asked.tsx'
+import { Cut, cutOff, type Was } from './Cut.tsx'
 import { FilesPanel } from './FilesPanel.tsx'
 import { NewSession } from './NewSession.tsx'
 import { History } from './History.tsx'
@@ -38,6 +39,8 @@ export function App({ info }: { info: Info }) {
   const { sessions: everything, popped, projects, link, linkText, saving, tunnels, update, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
   const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
+  /** A chat that is open in a terminal outside shellBay, and shown here as it grows. */
+  const [watching, setWatching] = useState<RecentChat | null>(null)
   const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [page, setPage] = useState<Page | null>(null), [pages, setPages] = useState<Page[]>([])
   const showPage = (p: Page) => { setPages((l) => (l.includes(p) ? l : [...l, p])); setPage(p) }, closePage = (p: Page) => { setPages((l) => l.filter((x) => x !== p)); setPage((n) => (n === p ? null : n)) }
   const setPicked = (id: string) => { setPickedOnly(id); setPage(null) }
@@ -89,7 +92,19 @@ export function App({ info }: { info: Info }) {
     const beside = (l: Session[]) => { const i = l.findIndex((x) => x.id === s.id); return l[i + 1] ?? l[i - 1] }
     return beside(tabs) ?? beside(list) ?? null
   }
-  const { openPast, openAll, reopenAll, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
+  const { openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
+  // what stopped with the PC, here and in outside terminals. One session here is offered by its own banner.
+  const [cutChats, setCutChats] = useState<CutChat[]>([])
+  useEffect(() => { if (!alone) void bay.cut().then(setCutChats, () => {}) }, [])
+  const offered = useMemo(() => { const all = cutOff(sessions, cutChats.filter((c) => !project || c.projectRoot.toLowerCase() === project)); return all.length === 1 && all[0].session ? [] : all }, [sessions, cutChats, project])
+  /** What is not opened now is not offered again. It stays in the list and in History. */
+  const settleCut = async (picked: Was[]) => {
+    const rest = offered.filter((w) => !picked.includes(w))
+    setOpen(null)
+    if (picked.length) await reopenCut(picked)
+    for (const w of rest) if (w.session) tryTo(bay.ask('leave', { id: w.id }))
+    if (!project) { setCutChats([]); tryTo(bay.dropCut()) }
+  }
   const goesOn = (s: Session | null | undefined): s is Session => !!s && s.endedAt !== null && isAgent(s) && s.started && !!s.chatId
   /** Shows a session that was clicked. A chat that ended is continued. A command is not: running it again could do harm. */
   const choose = (id: string) => { const s = list.find((x) => x.id === id); pick(id); if (goesOn(s) && !popped.includes(id) && busyWith !== id) void reopen(s) }
@@ -189,7 +204,7 @@ export function App({ info }: { info: Info }) {
             const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
             if (s) choose(s.id)
           }} onNew={(f) => (f?.startsWith('ssh://') ? setOpen({ t: 'new', folder: lastFolder.current, server: f.slice(6) }) : f ? setOpen({ t: 'new', folder: f }) : run('new'))} onSearch={() => run('search')}
-          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} onReopenAll={(cut) => void reopenAll(cut)} recent={recent} update={update} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
+          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} onWatch={(c) => { setWatching(c); showPage('watch') }} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} recent={recent} update={update} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
@@ -220,6 +235,13 @@ export function App({ info }: { info: Info }) {
             <button onClick={() => void reopen(now)}>{now.remote?.lost ? 'Reconnect' : (isAgent(now) || now.remote?.chat) && now.started ? 'Continue the chat' : 'Run again'}</button>
           </div>
         )}
+        {pages.includes('watch') && watching && (
+          <div className="history" hidden={page !== 'watch'}>
+            <Reading key={watching.chatId} agent={watching.agent} chatId={watching.chatId} title={watching.title} live={page === 'watch'}>
+              <button className="main" disabled={busyWith === watching.chatId} onClick={() => void resume(watching)}>Move it here</button>
+            </Reading>
+          </div>
+        )}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
         {pages.includes('live') && <Live hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
         {pages.includes('servers') && <Servers hidden={page !== 'servers'} tunnels={tunnels} used={[...new Set(everything.flatMap((s) => (s.remote ? [s.remote.host] : [])))]} onNew={(server) => setOpen({ t: 'new', folder: lastFolder.current, server })} onPick={setPicked} onError={(text) => setToast({ text })} />}
@@ -233,6 +255,7 @@ export function App({ info }: { info: Info }) {
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
       </main>
       {open?.t === 'search' && <Palette sessions={sessions} recent={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} commands={commands} onPick={choose} onReopen={(s) => void reopen(s)} onOpen={openPast} onClose={() => setOpen(null)} />}
+      {open?.t === 'cut' && <Cut all={offered} onOpen={(w) => void settleCut(w)} onDrop={() => void settleCut([])} onClose={() => setOpen(null)} />}
       {open?.t === 'new' && <NewSession folder={open.folder} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
       {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
       <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onReopen={(s) => void reopen(s, { confirm: true })}

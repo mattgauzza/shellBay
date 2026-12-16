@@ -351,3 +351,28 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .page section > header h2 { padding: 0; color: var(--text) }
 .page .row .link { min-height: 0; padding: 0; font-weight: 600 }
 .sheet .field + .kinds { margin-top: 16px }
+
+/* how a server is doing */
+.server { flex: 1; min-width: 0 }
+.server h2 { margin: 0 }
+.server span { display: flex; align-items: center; gap: 8px; color: var(--soft); font-size: 13px }
+.server .dot { flex: none; width: 8px; height: 8px; margin: 0 }
+.servers .turning { animation: spin 1s linear infinite }
+.servers .note { margin-top: 10px; color: var(--text); font-size: 13px; max-width: 70ch }
+.servers dl { display: flex; flex-wrap: wrap; gap: 14px 36px; margin: 14px 0 6px; font-variant-numeric: tabular-nums }
+.servers dt, .servers .more { color: var(--soft); font-size: 13px }
+.servers dd { margin: 0; font-weight: 600 }
+.servers dd.high { color: var(--amber) }
+.servers .more { font-weight: 400 }
+
+/* what was open when the PC went off */
+dialog.cut { width: min(680px, calc(100vw - 32px)) }
+.cut .which { margin-bottom: 14px }
+.cut section { padding: 6px 0 8px; border-top: 1px solid var(--line) }
+.cut section .check { min-height: 32px }
+.cut .was { margin-left: 26px }
+.cut .was > span { flex: 1; min-width: 0 }
+.cut .was > span > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cut .was .soft { color: var(--soft); font-size: 13px }
+.cut .was em { flex: none; padding-right: 8px; color: var(--amber); font-size: 13px; font-style: normal }
+.cut .check input { flex: none }

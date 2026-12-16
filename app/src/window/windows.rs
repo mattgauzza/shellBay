@@ -39,6 +39,14 @@ pub struct Windows { app: AppHandle, file: PathBuf, data: PathBuf, pub quiet: bo
 
 pub fn project_key(root: &str) -> String { root.to_lowercase() }
 
+/// For the tests: the window works as always, but cannot be seen, clicked or found in the taskbar.
+fn unseen(w: HWND) {
+    unsafe {
+        SetWindowLongPtrW(w, GWL_EXSTYLE, GetWindowLongPtrW(w, GWL_EXSTYLE) & !(WS_EX_APPWINDOW as isize) | (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize);
+        SetLayeredWindowAttributes(w, 0, 0, LWA_ALPHA);
+    }
+}
+
 impl Windows {
     pub fn new(app: AppHandle, home: &Path) -> Self {
         let file = home.join("windows.json");
@@ -72,6 +80,7 @@ impl Windows {
             .on_navigation(|u| u.scheme() == "tauri" || u.host_str() == Some("tauri.localhost")).on_new_window(|_, _| NewWindowResponse::Deny).build().ok()?;
         harden(&win);
         let hwnd = win.hwnd().ok()?.0 as HWND;
+        if self.quiet { unseen(hwnd) }
         let saved = self.inner.lock().unwrap().saved.get(&name).copied();
         let scale = win.scale_factor().unwrap_or(1.);
         let px = |n: f64| (n * scale) as i32;

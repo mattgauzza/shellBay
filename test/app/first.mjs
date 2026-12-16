@@ -22,7 +22,9 @@ function histories(home) {
 test('the window says what it is doing, lists recent chats, and keeps a scroll bar in view', async () => {
   const home = newHome(), at = histories(home), other = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' })
   fs.writeFileSync(path.join(at.CLAUDE_CONFIG_DIR, 'sessions', `${other.pid}.json`), JSON.stringify({ pid: other.pid, sessionId: id(2), procStart: await startOf(other.pid), status: 'idle' }))
+  process.env.SHELLBAY_HISTORY = '1' // a chat is read by the history process
   const app = await launch(home)
+  process.env.SHELLBAY_HISTORY = '0'
   try {
     const p = await app.page(), click = (text) => p.eval(`const b=[...document.querySelectorAll('button')].find(b=>b.innerText.includes(${JSON.stringify(text)}));if(!b)throw new Error('no button');b.click()`)
     await until('the recent chats', async () => /Recent chats[\s\S]*Cart total/.test(await p.text()))
@@ -42,11 +44,18 @@ test('the window says what it is doing, lists recent chats, and keeps a scroll b
     await p.eval(`document.querySelector('[data-session="${slow}"]').closest('.item').querySelector('[aria-label^="Close"]').click()`)
     await until('it closed', async () => /Closed /.test(await p.text()))
 
-    assert.match(await p.eval(`const b=[...document.querySelectorAll('.closed button')].find(b=>b.innerText.includes('Open elsewhere'));b.click();await Promise.resolve();return b.innerText`), /Opening/, 'the row answers the click at once')
+    await click('Open elsewhere')
+    await until('the chat itself', async () => /hi/.test(await p.eval(`return document.querySelector('.history:not([hidden]) .pages')?.innerText ?? ''`)))
+    fs.appendFileSync(path.join(at.CLAUDE_CONFIG_DIR, 'projects', 'a', `${id(2)}.jsonl`), JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Hello from outside' }] } }) + '\n')
+    await until('what is said meanwhile', async () => /Hello from outside/.test(await p.eval(`return document.querySelector('.history:not([hidden])').innerText`)), 12_000)
+    assert.equal(other.exitCode, null)
+    await p.shot(path.join(shots, 'watch.png'))
+    await click('Move it here')
     await until('the question', async () => /Move this chat here/.test(await p.text()))
     await p.shot(path.join(shots, 'take.png'))
     await click('Cancel')
-    const say = (status) => fs.writeFileSync(path.join(at.CLAUDE_CONFIG_DIR, 'sessions', `${other.pid}.json`), JSON.stringify({ pid: other.pid, sessionId: id(2), procStart: '1', status }))
+    const began = await startOf(other.pid)
+    const say = (status) => fs.writeFileSync(path.join(at.CLAUDE_CONFIG_DIR, 'sessions', `${other.pid}.json`), JSON.stringify({ pid: other.pid, sessionId: id(2), procStart: began, status }))
     say('busy')
     await until('the list to say it is working', async () => /Open elsewhere[\s\S]*Working/.test(await p.eval(`return document.querySelector('.outside').innerText`)), 8000)
     assert.equal(other.exitCode, null)
@@ -122,10 +131,13 @@ test('sessions that were cut off are opened again together', async () => {
     const p = await app.page(), keeper = () => JSON.parse(fs.readFileSync(path.join(home, 'keeper.json'), 'utf8')).pid
     await until('the window', async () => /Start a session/.test(await p.text()))
     for (const n of [61, 62, 63]) await p.eval(`await bay.ask('create',{command:'ping -n ${n} 127.0.0.1',cwd:${JSON.stringify(home)}})`)
+    await until('them to be saved', () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.length === 3)
     process.kill(keeper())
     await until('the offer', async () => /Reopen the 3 sessions you had open/.test(await p.text()))
     await p.shot(path.join(shots, 'reopen.png'))
     await p.eval(`document.querySelector('.reopen').click()`)
+    await until('the list', async () => /3 sessions in 1 project stopped/.test(await p.text()))
+    await p.eval(`document.querySelector('dialog .main').click()`)
     await until('them to run', async () => { const t = await p.text(); return (t.match(/Running/g) ?? []).length === 3 && !/Reopen the/.test(t) })
     p.close()
   } finally { app.killTree(); await endKeeper(home) }

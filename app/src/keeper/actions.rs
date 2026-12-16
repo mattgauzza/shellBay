@@ -103,6 +103,8 @@ impl Keeper {
                 for (i, (_, x)) in list.iter().enumerate() { self.change(x, false, |s| s.order = i as i64 + 1) }
                 self.save();
             }
+            // it will not be opened again together with the others
+            "leave" => self.change(&id, true, |s| s.interrupted = false),
             "seen" => self.signal(&id, Signal::Seen, now()),
             "forget" => {
                 if let Some(l) = self.live.remove(&id) { l.pty.kill(); self.reports.forget(&id) }

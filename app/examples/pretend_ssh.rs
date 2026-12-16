@@ -7,6 +7,15 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let end = args.iter().position(|a| a == "--").expect("no --");
     let host = &args[end + 1];
+    if args.last().unwrap() == "sh" {
+        match host.as_str() {
+            "locked" => fail("matt@locked: Permission denied (publickey,password)."),
+            "away" => fail("ssh: connect to host away port 22: Connection timed out"),
+            _ => {}
+        }
+        println!("os=Ubuntu 24.04.3 LTS\nup=1054000\nmemory=6871947673 16777216000\ndisk=214748364800 536870912000\nheat=48000\nrestart=1\ncpu=7");
+        return;
+    }
     if !args.iter().any(|a| a == "-N") {
         println!("ssh {}", serde_json::to_string(&args).unwrap());
         for l in std::io::stdin().lock().lines().map_while(Result::ok) {

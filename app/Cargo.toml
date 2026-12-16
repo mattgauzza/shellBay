@@ -1,6 +1,6 @@
 [package]
 name = "shellbay"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Runs command-line agents in one window and keeps them"
 

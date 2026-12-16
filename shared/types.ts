@@ -26,6 +26,8 @@ export type Session = {
   closedAt: number | null
   /** It was running when the keeper stopped. */
   interrupted: boolean
+  /** It was working when that happened. */
+  midway?: boolean
   /** The agent's chat has at least one message, so it can be continued. */
   started: boolean
   /** A localhost address the session printed. */

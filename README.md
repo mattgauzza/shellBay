@@ -41,6 +41,13 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 - A session or a whole project can be moved to its own window: drag it out of the list. Closing that window, or dragging it back onto the list, puts it back.
 - The line above the terminal shows what you last asked for. "Read" shows the chat as a page.
 
+**After a power cut or a Windows update**
+
+- shellBay lists what was open, by project, with the last thing you asked and which ones were still working. Untick what you don't need and reopen the rest.
+- That includes Claude, Codex and Copilot running in terminals outside shellBay, as long as shellBay was running too. It can open when Windows starts.
+- Reopening continues the chat. It doesn't start the work again by itself, so tell the agent to go on.
+- Claude says which chat it has open. For Codex and Copilot it's the latest chat in that folder, which can be the wrong one if you run two there.
+
 **Beside the terminal**
 
 - Files: the branch, changed lines, documents and pictures the agent made or wants you to look at, and the files it is editing and reading. A click opens a file with the program Windows uses for it. A right-click chooses the program. Review shows the changes inside shellBay.
@@ -53,11 +60,11 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 - Claude deletes old chats. shellBay keeps a copy and puts it back when you continue one.
 - Storage sets how long things are kept, and where. You are asked before the first cleanup.
 
-**Live terminals** lists everything running, here and in other terminals. Drag a terminal by its title bar or tab onto the list to continue its chat here. A Claude that is busy is never interrupted.
+**Live terminals** lists everything running, here and in other terminals. Drag a terminal by its title bar or tab onto the list to continue its chat here. A Claude that is busy is never interrupted. Click a chat that's open elsewhere to watch it without moving it.
 
-**Servers** runs sessions and port forwards over Windows' own `ssh`, with the servers in your SSH settings. shellBay keeps no passwords or keys. Port forwards listen on this PC only, and connect again by themselves.
+**Servers** runs sessions and port forwards over Windows' own `ssh`, with the servers in your SSH settings. shellBay keeps no passwords or keys. Port forwards listen on this PC only, and connect again by themselves. While the Servers page is on screen, shellBay signs in to each server once a minute to show whether it's online and its processor, memory, disk, temperature and uptime. That needs a key. A server that wants a password is asked once and then left alone.
 
-There is no account and no analytics. The only thing shellBay itself asks the internet for is a newer version of itself. Removing shellBay ends its sessions and leaves your history in place.
+There is no account and no analytics. Apart from your own servers, the only thing shellBay itself asks the internet for is a newer version of itself. Removing shellBay ends its sessions and leaves your history in place.
 
 ## Shortcuts
 
@@ -85,7 +92,8 @@ Needs Node 24, Rust with the MSVC tools, and Windows 11.
 ```
 npm install
 npm test             # the parts without a window
-npm run test:app     # the real window, with real key presses
+npm run test:app     # the real window, kept out of sight, with real key presses
+npm run test:seen    # one test that opens a console window
 npm run build        # app/target/release/shellbay.exe, with no installer
 npm run installer    # the installer, in app/target/release/bundle/nsis
 ```

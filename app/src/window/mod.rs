@@ -1,6 +1,7 @@
 //! The part a person sees. It holds no sessions: those are the keeper's, so closing or losing it ends nothing.
 mod drag;
 mod files;
+mod left;
 mod link;
 mod open;
 mod outside;
@@ -10,6 +11,7 @@ mod tray;
 mod update;
 mod usage;
 mod windows;
+mod with_windows;
 
 use crate::base::{home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
 use link::Link;
@@ -21,11 +23,13 @@ use windows::{Page, Windows, project_key};
 
 /// More than are shown, because those already in shellBay are left out.
 const RECENT: usize = 60;
+/// How often outside terminals are looked at.
+const LOOK: Duration = Duration::from_secs(10);
 const WAIT: Duration = Duration::from_secs(10);
 /// How much output may wait for a page before the keeper is made to wait too.
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
-const ASKS: [&str; 14] = ["save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "forget", "attach", "detach"];
+const ASKS: [&str; 15] = ["save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
 const HISTORY: [&str; 17] = ["days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 const INSTALL: [(&str, &str); 3] = [("claude", "https://code.claude.com/docs"), ("codex", "https://github.com/openai/codex"), ("copilot", "https://github.com/github/copilot-cli")];
 
@@ -45,6 +49,8 @@ pub struct Shell {
     update: update::Waiting,
     /// Where the keeper runs from.
     keeper_runs: Mutex<String>,
+    /// Agents in terminals outside shellBay.
+    left: left::Left,
 }
 fn shell(app: &AppHandle) -> Arc<Shell> { app.state::<Arc<Shell>>().inner().clone() }
 fn text(v: Option<&Value>) -> &str { v.and_then(Value::as_str).unwrap_or("") }
@@ -60,7 +66,7 @@ pub fn run() {
     let app = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
+            left: left::Left::read(&at), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -71,6 +77,7 @@ pub fn run() {
         work::spawn(s.clone().renew_keeper());
         work::spawn(update::watch(s.clone()));
         std::thread::spawn({ let s = s.clone(); move || { s.windows.open(None, None); } });
+        std::thread::spawn({ let s = s.clone(); move || loop { if !s.quitting.load(Relaxed) { s.left.look(s.keeper_pid()) } std::thread::sleep(LOOK) } });
         std::thread::spawn(move || drag::watch(s));
         Ok(())
     }).build(tauri::generate_context!()).expect("the window system did not start");
@@ -207,6 +214,7 @@ impl Shell {
             if !matches!(said, rfd::MessageDialogResult::Ok) && said != rfd::MessageDialogResult::Custom(yes.into()) { return }
         }
         self.quitting.store(true, Relaxed);
+        self.left.stop();
         self.keeper.send(&json!({ "t": "quit" }));
         work::block_on(async { let _ = timeout(Duration::from_secs(8), self.keeper.closed()).await; });
         self.app.exit(0);
@@ -296,6 +304,10 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "outside" => slow(move || outside::list(s.keeper_pid())).await,
         "showWindow" => slow(move || args[0].as_u64().is_some_and(|p| outside::show(p as u32, s.keeper_pid()))).await,
         "servers" => slow(servers::hosts).await,
+        "serverLook" => slow(move || servers::look(&id)).await,
+        "cut" => slow(move || s.left.cut()).await,
+        "dropCut" => slow(move || s.left.forget()).await,
+        "withWindows" => slow(move || { if let Some(on) = args[0].as_bool() { with_windows::set(on) } with_windows::on() }).await,
         "recent" => {
             let mut chats = work::spawn_blocking(|| recent::recent(RECENT)).await.unwrap_or_default();
             // the history knows more about which ones scripts started, but the list does not wait for it

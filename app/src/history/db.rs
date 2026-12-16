@@ -44,7 +44,8 @@ pub fn damaged(e: &Fault) -> bool { matches!(kind(e), Some(ErrorCode::NotADataba
 fn try_open(file: &Path) -> Done<(Connection, bool)> {
     let db = Connection::open(file)?;
     db.set_prepared_statement_cache_capacity(64);
-    db.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY")?;
+    // what is deleted or written anew is overwritten, so nothing of a deleted chat stays in the file
+    db.execute_batch("PRAGMA secure_delete = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16000; PRAGMA temp_store = MEMORY")?;
     let version = db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
     if version > STEPS.len() { return Err("The history was saved by a newer version of shellBay".into()) }
     for (i, step) in STEPS.iter().enumerate().skip(version) { db.execute_batch(&format!("BEGIN; {step} PRAGMA user_version = {}; COMMIT", i + 1))? }

@@ -65,6 +65,16 @@ export type Load = { cpu: number; memory: number; processes: number; cores: numb
 export type Said = { who: 'you' | 'agent' | 'ran' | 'file'; text: string; at: number }
 /** A port on this PC that leads to one on a server. */
 export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
+/** How a server is doing. Sizes are in bytes, as used and whole. */
+export type ServerLook = {
+  /** "sign-in" is there but wants a password. "new" was never connected to from this PC. */
+  state: 'on' | 'sign-in' | 'new' | 'changed' | 'off'
+  note: string; os: string | null; up: number | null; cpu: number | null; memory: [number, number] | null; disk: [number, number] | null; heat: number | null
+  /** An update waits for a restart. */
+  restart: boolean
+}
+/** A chat that was open in an outside terminal when the PC went off. */
+export type CutChat = RecentChat & { working: boolean }
 /** A terminal that is open outside shellBay. */
 export type OutsideTerminal = {
   pid: number; name: string; agent: 'claude' | 'codex' | 'copilot' | null; title: string; folder: string | null
@@ -97,7 +107,7 @@ export type Event =
   | { t: 'drop'; x: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in'] as const
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in'] as const
 export type Ask = (typeof ASKS)[number]
 
 export type Bay = {
@@ -110,6 +120,13 @@ export type Bay = {
   showWindow(pid: number): Promise<boolean>
   /** The servers named in the SSH settings. */
   servers(): Promise<string[]>
+  /** Connects to a server to see how it is doing. */
+  serverLook(host: string): Promise<ServerLook>
+  /** What was open in outside terminals when the PC went off. */
+  cut(): Promise<CutChat[]>
+  dropCut(): Promise<void>
+  /** Whether shellBay opens when Windows starts, after changing it if asked. Null for a copy that is not installed. */
+  withWindows(on?: boolean): Promise<boolean | null>
   ready(): void
   onEvent(f: (e: Event) => void): void
   ask(t: Ask, o?: object): Promise<any>

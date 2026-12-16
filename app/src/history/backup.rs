@@ -23,17 +23,17 @@ fn list(dir: &Path) -> Vec<String> {
 }
 pub fn last(dir: &Path) -> Option<String> { list(dir).into_iter().next() }
 
-/// Writes the day's backup, unless it is there. The latest seven are kept.
-pub fn backup(db: &Connection, dir: &Path, now: i64) -> Done<()> {
+/// Writes the day's backup, unless it is there. True when it was written. The latest seven are kept.
+pub fn backup(db: &Connection, dir: &Path, now: i64) -> Done<bool> {
     let day: String = db.query_row("SELECT date(? / 1000, 'unixepoch')", [now], |r| r.get(0))?;
     let file = dir.join(format!("{day}.json"));
-    if file.exists() { return Ok(()) }
+    if file.exists() { return Ok(false) }
     fs::create_dir_all(dir)?;
     let mut all = Map::new();
     for (name, sql) in PARTS { all.insert((*name).into(), json!(rows(db, sql, &[])?)); }
     write_whole(&file, &Value::Object(all).to_string())?;
     for old in list(dir).iter().skip(KEPT) { fs::remove_file(dir.join(format!("{old}.json")))? }
-    Ok(())
+    Ok(true)
 }
 
 fn sql(v: &Value) -> Sql {

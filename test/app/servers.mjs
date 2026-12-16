@@ -22,8 +22,10 @@ test('Servers have sessions and port forwards, and Live terminals lists what run
     await until('the window', async () => /Start a session/.test(await p.text()))
     await click('Servers', '.menu')
     await until('the servers', async () => /box[\s\S]*locked/.test(await page()))
+    await until('how they are', async () => /box\s+Online, Ubuntu 24\.04\.3 LTS[\s\S]*Processor\s+7%\s+Memory\s+41%\s+6\.4 GB of 16 GB[\s\S]*12 days[\s\S]*locked\s+Online, needs a password/.test(await page()))
+    await p.shot(path.join(shots, 'servers-look.png'))
     for (const host of ['box', 'locked']) {
-      await p.eval(`[...document.querySelectorAll('.servers section')].find(s=>s.querySelector('h2')?.innerText===${q(host)}).querySelector('header button').click()`)
+      await p.eval(`[...document.querySelectorAll('.servers section')].find(s=>s.querySelector('h2')?.innerText===${q(host)}).querySelector('header button:not(.icon)').click()`)
       await until('the form', () => p.eval(`return !!document.querySelector('dialog form')`))
       await fill('Port on the server', '5432'); await fill('Port on this PC', String(await freePort()))
       if (host === 'box') await p.shot(path.join(shots, 'forward.png'))

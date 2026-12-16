@@ -65,6 +65,13 @@ fn roots(all: &Processes, keeper: Option<u32>) -> HashMap<u32, Vec<(u32, Agent)>
     out
 }
 
+/// The agents in terminals outside shellBay, each with its folder.
+pub fn agents(keeper: Option<u32>, all: &Processes) -> Vec<(u32, Agent, Option<String>)> {
+    let tops = tops();
+    roots(all, keeper).into_iter().filter(|(root, _)| window_of(*root, all, &tops).is_some())
+        .filter_map(|(_, agents)| agents.into_iter().min_by_key(|a| all.above(a.0).len())).map(|(pid, a)| (pid, a, win::folder_of(pid))).collect()
+}
+
 pub fn list(keeper: Option<u32>) -> Vec<Terminal> {
     let (all, tops, claudes) = (Processes::now(), tops(), recent::running(&homes()));
     let mut out: Vec<Terminal> = roots(&all, keeper).into_iter().filter_map(|(root, agents)| {
@@ -97,7 +104,9 @@ pub fn show(pid: u32, keeper: Option<u32>) -> bool {
     }
 }
 
+/// Run it with "npm run test:seen".
 #[test]
+#[ignore = "opens a console window"]
 fn a_console_opened_by_hand_is_found_with_its_folder() {
     use std::os::windows::process::CommandExt;
     const NEW_CONSOLE: u32 = 0x10;

@@ -19,7 +19,7 @@ pub fn read(home: &Path) -> (Vec<Session>, bool) {
         list(&before).unwrap_or_default()
     });
     for s in &mut all {
-        s.interrupted |= s.ended_at.is_none();
+        if s.ended_at.is_none() { s.interrupted = true; s.midway = s.status == Status::Working }
         s.ended_at.get_or_insert_with(now);
         s.status = Status::Ended;
     }

@@ -106,7 +106,7 @@ impl Reader {
         if self.at.hurry() { return Ok(()) }
         let failed = self.copies.all(&self.db, &|| self.at.hurry())?;
         if failed > 0 { log(&self.at.home, &format!("{failed} chats could not be copied")) }
-        if let Err(e) = backup::backup(&self.db, &self.at.dir.join("backups"), now()) { self.at.failed("no backup", &e) }
+        match backup::backup(&self.db, &self.at.dir.join("backups"), now()) { Ok(true) => self.at.changed(), Ok(false) => {} Err(e) => self.at.failed("no backup", &e) }
         let last = settings::get(&self.db, settings::CLEANED, 0)?;
         if (now() - last).abs() > cleanup::DAY || self.at.waiting.lock().unwrap().is_some() { self.clean()? }
         Ok(())

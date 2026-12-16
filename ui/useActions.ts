@@ -1,6 +1,7 @@
 import { useState, type RefObject } from 'react'
 import type { Hit, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
+import type { Was } from './Cut.tsx'
 import type { Open } from './Prompts.tsx'
 import { current, projectKey } from './store.ts'
 
@@ -94,15 +95,19 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     if (first) setPicked(first)
     setToast({ text: failed.length ? `Reopened ${opened}. Not opened: ${failed.join(', ')}` : opened ? `Reopened ${opened}` : 'They are all open already' })
   }
-  /** Opens again what was cut off when Windows restarted or shellBay stopped. */
-  const reopenAll = async (cut: Session[]) => {
+  /** Opens again what was cut off when the PC or shellBay stopped. One that cannot be opened does not stop the others. */
+  const reopenCut = async (all: Was[]) => {
     const failed: string[] = []
-    for (const s of cut) {
-      setBusyWith(s.id)
-      await bay.ask('reopen', { id: s.id }).catch((e) => failed.push(`${s.title} (${WHY[e.code] ?? e.message})`))
+    let first: string | null = null
+    for (const w of all) {
+      setBusyWith(w.id)
+      const s = w.session ?? current().sessions.find((x) => x.chatId === w.id), c = w.chat
+      const asked = s ? bay.ask('reopen', { id: s.id }) : bay.ask('create', { command: c!.agent, cwd: c!.cwd, chatId: c!.chatId, title: c!.title, asked: c!.asked })
+      await asked.then((r: Session) => { first ??= r.id }, (e) => failed.push(`${w.title} (${WHY[e.code] ?? e.message})`))
     }
     setBusyWith(null)
-    setToast({ text: failed.length ? `Reopened ${cut.length - failed.length}. Not opened: ${failed.join(', ')}` : `Reopened ${cut.length}` })
+    if (first) setPicked(first)
+    setToast({ text: failed.length ? `Reopened ${all.length - failed.length}. Not opened: ${failed.join(', ')}` : `Reopened ${all.length}` })
   }
-  return { openPast, openAll, reopenAll, busyWith, reopen, resume, undo, close, create, rename }
+  return { openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, create, rename }
 }
