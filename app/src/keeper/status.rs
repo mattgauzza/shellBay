@@ -13,7 +13,6 @@ pub enum Signal {
     Error(String),
     Chat(String),
     Output,
-    Exit,
     Seen,
     Tick,
 }
@@ -62,7 +61,6 @@ impl State {
             Signal::Error(t) => self.to(at, Status::NeedsYou, if t.is_empty() { "It stopped because of an error".into() } else { t }),
             Signal::Chat(id) => self.chat = Some(id),
             Signal::Seen => if self.status == Status::Done { self.status = Status::Idle },
-            Signal::Exit => self.to(at, Status::Ended, String::new()),
             Signal::Output => { self.output_at = at; if self.status == Status::Quiet { self.status = Status::Working } }
             Signal::Tick => {
                 // time the PC was asleep does not count as silence

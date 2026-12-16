@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import type { Session } from '../shared/types.ts'
+import { PAGES, type Page } from './pages.tsx'
 import { agentName, statusText } from './store.ts'
 
 type Props = {
@@ -12,8 +13,11 @@ type Props = {
   onClose(s: Session): void
   onMove(id: string, before: string | null): void
   onNew(): void
-  /** The History tab. Null when it was not opened. */
-  history: { on: boolean; show(): void; close(): void } | null
+  /** Tabs that are not a session, such as History. */
+  pages: Page[]
+  page: Page | null
+  onPage(p: Page): void
+  onClosePage(p: Page): void
 }
 
 /** Where something was let go, when that was outside this window. */
@@ -24,7 +28,7 @@ export function letGoOutside(e: DragEvent) {
 
 export function Tabs(p: Props) {
   const strip = useRef<HTMLDivElement>(null), [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
-  useEffect(() => { strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [p.now, p.sessions.length, p.history?.on])
+  useEffect(() => { strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [p.now, p.sessions.length, p.page, p.pages.length])
 
   const over = (e: DragEvent, id: string) => {
     if (!dragged) return
@@ -51,12 +55,12 @@ export function Tabs(p: Props) {
             {!p.alone && <button className="icon" tabIndex={-1} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)" onClick={() => p.onClose(s)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>}
           </div>
         ))}
-        {p.history && (
-          <div role="presentation" className={`tab ${p.history.on ? 'on' : ''}`} onAuxClick={(e) => { if (e.button === 1) p.history!.close() }}>
-            <button role="tab" aria-selected={p.history.on} onClick={p.history.show}><svg viewBox="0 0 16 16" aria-hidden><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></svg>History</button>
-            <button className="icon" tabIndex={-1} aria-label="Close History" title="Close" onClick={p.history.close}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>
+        {p.pages.map((x) => (
+          <div key={x} role="presentation" className={`tab ${p.page === x ? 'on' : ''}`} onAuxClick={(e) => { if (e.button === 1) p.onClosePage(x) }}>
+            <button role="tab" aria-selected={p.page === x} onClick={() => p.onPage(x)}>{PAGES[x].icon}{PAGES[x].name}</button>
+            <button className="icon" tabIndex={-1} aria-label={`Close ${PAGES[x].name}`} title="Close" onClick={() => p.onClosePage(x)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>
           </div>
-        )}
+        ))}
       </div>
       {!p.alone && <button className="icon add" aria-label={name ? `New session in ${name}` : 'New session'} title={`New session${name ? ` in ${name}` : ''} (Ctrl+Shift+N)`} onClick={p.onNew}>+</button>}
     </>

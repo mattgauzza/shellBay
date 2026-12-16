@@ -1,6 +1,7 @@
 //! The part that owns the terminals. One thread holds everything and takes one thing at a time, so nothing here needs a lock.
 mod actions;
 pub mod elsewhere;
+mod helper;
 pub mod launch;
 mod pty;
 mod reports;
@@ -33,6 +34,8 @@ enum Msg {
     Over { id: String, run: u64, code: i64 },
     Asked(String, String),
     Saved(bool),
+    /// The history cannot run, and why.
+    NoHistory(String),
 }
 
 struct Live {
@@ -53,6 +56,8 @@ struct Starting { run: u64, size: Size, waiting: Vec<(u64, Value)>, early: Vec<M
 struct Keeper {
     home: PathBuf, me: Sender<Msg>, saver: Sender<Vec<Session>>, reports: Reports,
     peers: HashMap<u64, (Peer, HashSet<String>)>,
+    /// shellBay's own helpers. They hear what windows hear, but do not keep the keeper alive.
+    helpers: HashMap<u64, Peer>, no_history: Option<String>,
     sessions: Vec<Session>, live: HashMap<String, Live>, starting: HashMap<String, Starting>,
     /// The last screen of sessions that ended but are still in the list, so an error stays readable.
     last: HashMap<String, (String, Size)>,
@@ -95,7 +100,8 @@ pub fn run() {
         })
     };
     let sessions = saved::read(&home);
-    let mut k = Keeper { home: home.clone(), me, saver, reports, peers: HashMap::new(), sessions, live: HashMap::new(), starting: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
+    if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
+    let mut k = Keeper { home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -125,7 +131,7 @@ impl Keeper {
     /// One fault must not end every session. It is logged by the hook set at the start.
     fn safely(&mut self, f: impl FnOnce(&mut Self)) { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self))); }
     fn session(&self, id: &str) -> Option<&Session> { self.sessions.iter().find(|s| s.id == id) }
-    fn tell(&self, m: &Value) { let text = m.to_string(); for (p, _) in self.peers.values() { p.send_text(text.clone()) } }
+    fn tell(&self, m: &Value) { let text = m.to_string(); for p in self.peers.values().map(|p| &p.0).chain(self.helpers.values()) { p.send_text(text.clone()) } }
     fn save(&self) { let _ = self.saver.send(self.sessions.clone()); }
 
     /// Changes a session and tells the windows, if anything is different. With "keep", it is also saved.
@@ -148,15 +154,17 @@ impl Keeper {
             Msg::Pipe(Heard::Joined(p)) => {
                 p.send(&json!({ "t": "sessions", "sessions": self.sessions }));
                 if self.save_failed { p.send(&json!({ "t": "saving", "ok": false })) }
+                if let Some(why) = &self.no_history { p.send(&json!({ "t": "history", "ok": false, "text": why })) }
                 self.peers.insert(p.id, (p, HashSet::new()));
             }
-            Msg::Pipe(Heard::Left(id)) => { self.peers.remove(&id); }
+            Msg::Pipe(Heard::Left(id)) => { self.peers.remove(&id); self.helpers.remove(&id); }
             Msg::Pipe(Heard::Said(id, m)) => self.answer(id, m),
             Msg::Signal(id, s) => self.signal(&id, s, now()),
             Msg::Started { id, run, made } => self.started(&id, run, made),
             Msg::Output { id, run, text } => self.output(&id, run, text),
             Msg::Over { id, run, code } => self.over(&id, run, code),
             Msg::Asked(id, text) => self.change(&id, true, |s| s.asked = text),
+            Msg::NoHistory(why) => { self.tell(&json!({ "t": "history", "ok": false, "text": why })); self.no_history = Some(why) }
             Msg::Saved(ok) => if ok == self.save_failed { self.save_failed = !ok; self.tell(&json!({ "t": "saving", "ok": ok })) },
         }
     }
@@ -171,7 +179,7 @@ impl Keeper {
 
     fn signal(&mut self, id: &str, mut x: Signal, at: i64) {
         let Some(l) = self.live.get_mut(id) else { return };
-        if !matches!(x, Signal::Tick | Signal::Output | Signal::Seen | Signal::Exit | Signal::PromptGone) { l.heard = true }
+        if !matches!(x, Signal::Tick | Signal::Output | Signal::Seen | Signal::PromptGone) { l.heard = true }
         if let Signal::TurnEnd { text: text @ None, .. } = &mut x { *text = Some(last_words(&l.screen.visible())) }
         if matches!(x, Signal::Prompt { .. }) { l.prompt_seen = false; l.answered = false }
         let began = if let Signal::TurnStart { text } = &x { Some(text.clone()) } else { None };

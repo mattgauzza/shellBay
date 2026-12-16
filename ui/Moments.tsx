@@ -1,25 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { Collection, Hit, Moment } from '../shared/bridge.ts'
 import { Dialog } from './Dialog.tsx'
 import { dayName, Past, timeOf, type Opening } from './Past.tsx'
-import { whenHistory } from './store.ts'
+import { useKept } from './useKept.ts'
 
 const PAGE = 60
 type Props = Opening & { onOpenAll(items: Hit[]): void; onAdd(items: Hit[]): void; onError(text: string): void }
 const count = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`
-
-/** Something the history keeps, read again whenever it changes. */
-function useKept<T>(read: () => Promise<T>, key: unknown) {
-  const [value, setValue] = useState<T | null>(null), [error, setError] = useState('')
-  useEffect(() => {
-    let on = true
-    const load = () => void read().then((v) => { if (on) { setValue(v); setError('') } }, (e) => { if (on) setError(e.message) })
-    load()
-    const stop = whenHistory((e) => { if (e.t === 'changed') load() })
-    return () => { on = false; stop() }
-  }, [key])
-  return { value, error }
-}
 
 /** What was open at each moment, the latest first. */
 export function Timeline({ project, onOpenAll, onAdd, onError, ...opening }: Props & { project: string | null }) {
@@ -71,7 +58,7 @@ export function Collections({ onOpenAll, onAdd: _, onError, ...opening }: Props)
             <button onClick={() => setDropping(c)}>Delete</button>
             <button className="main" disabled={!c.items.length} onClick={() => onOpenAll(c.items)}>Reopen all</button>
           </div>
-          {c.items.map((x) => <Past key={x.agent + x.chatId} c={x} timeless {...opening} tool={{ name: 'Take out of this collection', sign: '×', run: () => void ask('drop-from-collection', { id: c.id, item: { agent: x.agent, chatId: x.chatId } }) }} />)}
+          {c.items.map((x) => <Past key={x.agent + x.chatId} c={x} timeless {...opening} tools={[{ name: 'Take out of this collection', sign: '×', run: () => void ask('drop-from-collection', { id: c.id, item: { agent: x.agent, chatId: x.chatId } }) }]} />)}
         </section>
       ))}
       {value?.length === 0 && <p>No collections yet. Save what is open now, or add chats with the + beside them in Chats.</p>}

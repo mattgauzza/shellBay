@@ -16,10 +16,11 @@ export type State = {
   saving: boolean
   /** False when past sessions cannot be read or saved. */
   history: boolean
+  historyText: string
   /** Goes up each time the keeper is connected again, so terminals ask for their screen again. */
   epoch: number
 }
-let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, history: true, epoch: 0 }
+let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, history: true, historyText: '', epoch: 0 }
 const changed = new Set<() => void>(), output = new Map<string, (e: Event) => void>()
 let onShow: (id: string) => void = () => {}
 export type Dragged = Extract<Event, { t: 'drag' | 'drop' }>
@@ -46,7 +47,7 @@ bay.onEvent((e) => {
     case 'popped': set({ popped: e.popped, projects: e.projects }); break
     case 'link': set({ link: e.state, linkText: e.text ?? '' }); break
     case 'saving': set({ saving: e.ok }); break
-    case 'history': set({ history: e.ok }); break
+    case 'history': set({ history: e.ok, historyText: e.text ? `${e.text}.` : '' }); break
     case 'reading':
     case 'changed': for (const f of past) f(e); break
     case 'show': onShow(e.id); break

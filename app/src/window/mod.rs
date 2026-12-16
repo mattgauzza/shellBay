@@ -7,7 +7,7 @@ mod recent;
 mod tray;
 mod windows;
 
-use crate::base::{home::{self, NO_WINDOW}, start::{ensure_keeper, stop_keeper}, types::{Session, Status}, win, wire::{self, Fault, Heard}};
+use crate::base::{home::{self, NO_WINDOW}, start::{ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
 use link::Link;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
@@ -22,7 +22,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
 const ASKS: [&str; 10] = ["create", "reopen", "close", "undo", "rename", "move", "seen", "forget", "attach", "detach"];
-const HISTORY: [&str; 10] = ["days", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection"];
+const HISTORY: [&str; 16] = ["days", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 const INSTALL: [(&str, &str); 3] = [("claude", "https://code.claude.com/docs"), ("codex", "https://github.com/openai/codex"), ("copilot", "https://github.com/github/copilot-cli")];
 
 pub struct Shell {
@@ -91,7 +91,20 @@ impl Shell {
             let s = self.clone();
             // it starts a moment after the keeper does
             let there = wire::connect(&self.home, "history", move |h| if let Some(m) = s.history.heard(h) { s.windows.all(&m) }).await.is_ok();
-            if there { self.history.closed().await } else { sleep(Duration::from_millis(200)).await }
+            if there { self.windows.all(&json!({ "t": "changed" })); self.history.closed().await } else { sleep(Duration::from_millis(200)).await }
+        }
+    }
+    /// Before a Claude chat is continued, brings its file back if Claude deleted it.
+    async fn put_back(&self, what: &str, m: &Value) -> Result<(), Value> {
+        let chat = match what {
+            "create" if text(m.get("command")).starts_with("claude") => text(m.get("chatId")).to_owned(),
+            "reopen" => self.session(text(m.get("id"))).filter(|s| s.agent == Agent::Claude && s.started).and_then(|s| s.chat_id).unwrap_or_default(),
+            _ => return Ok(()),
+        };
+        if chat.is_empty() || recent::has_claude(&chat) { return Ok(()) }
+        match timeout(Duration::from_secs(20), self.history.ask("put-back", json!({ "chatId": chat }), Duration::from_secs(2))).await {
+            Ok(Ok(v)) if v == "gone" => Err(json!({ "message": "Claude deleted this chat, and shellBay has no copy of it", "code": "gone" })),
+            _ => Ok(()), // Claude says it itself when it does not know the chat
         }
     }
     fn say_link(&self, state: &'static str, why: &str) {
@@ -247,12 +260,13 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             if !ASKS.contains(&id.as_str()) { return no() }
             if id == "attach" { s.windows.own(&session, &label) }
             if id == "detach" && !s.windows.disown(&session, &label) { return Ok(Value::Null) }
+            s.put_back(&id, &m).await?;
             let folder = (id == "create").then(|| text(m.get("cwd")).to_owned());
             let a = s.keeper.ask(&id, m, WAIT).await?;
             if let Some(f) = folder { let _ = fs::write(s.home.join("last-folder.txt"), f); }
             Ok(a)
         }
-        "history" => if HISTORY.contains(&id.as_str()) { s.history.ask(&id, Some(args[1].take()).filter(Value::is_object).unwrap_or_else(|| json!({})), Duration::from_secs(15)).await } else { no() },
+        "history" => if HISTORY.contains(&id.as_str()) { s.history.ask(&id, Some(args[1].take()).filter(Value::is_object).unwrap_or_else(|| json!({})), Duration::from_secs(if id == "move" { 3600 } else { 60 })).await } else { no() },
         "pickFolder" => {
             let d = rfd::FileDialog::new().set_title("Choose a folder").set_parent(&window);
             let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };

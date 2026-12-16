@@ -6,11 +6,13 @@ import { Asked } from './Asked.tsx'
 import { FilesPanel } from './FilesPanel.tsx'
 import { NewSession } from './NewSession.tsx'
 import { History } from './History.tsx'
+import { ALL, PAGES, type Page } from './pages.tsx'
 import { Palette, type Command } from './Palette.tsx'
 import { Prompts, type Open } from './Prompts.tsx'
 import { Review } from './Review.tsx'
 import { hostOf, Sidebar } from './Sidebar.tsx'
 import { closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { Storage } from './Storage.tsx'
 import { Tabs } from './Tabs.tsx'
 import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
@@ -29,12 +31,12 @@ const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 export function App({ info }: { info: Info }) {
   const [reviewing, setReviewing] = useState<string | null>(null)
   const filesKey = info.popped ? 'files alone' : 'files'
-  const { sessions: everything, popped, projects, link, linkText, saving, history, epoch } = useStore(), alone = info.popped, project = info.project
+  const { sessions: everything, popped, projects, link, linkText, saving, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
   const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
-  const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [inHistory, setInHistory] = useState(false), [historyTab, setHistoryTab] = useState(false)
-  const showHistory = () => { setHistoryTab(true); setInHistory(true) }, closeHistory = () => { setHistoryTab(false); setInHistory(false) }
-  const setPicked = (id: string) => { setPickedOnly(id); setInHistory(false) }
+  const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [page, setPage] = useState<Page | null>(null), [pages, setPages] = useState<Page[]>([])
+  const showPage = (p: Page) => { setPages((l) => (l.includes(p) ? l : [...l, p])); setPage(p) }, closePage = (p: Page) => { setPages((l) => l.filter((x) => x !== p)); setPage((n) => (n === p ? null : n)) }
+  const setPicked = (id: string) => { setPickedOnly(id); setPage(null) }
   const [open, setOpen] = useState<Open>(null), [renaming, setRenaming] = useState<string | null>(null), [toast, setToast] = useState<Toast | null>(null)
   const [files, setFiles] = useState(() => (alone ? localStorage.getItem(filesKey) === '1' : localStorage.getItem(filesKey) !== '0'))
   useEffect(() => { localStorage.setItem(filesKey, files ? '1' : '0') }, [files])
@@ -118,7 +120,7 @@ export function App({ info }: { info: Info }) {
     }
     switch (name) {
       case 'search': setOpen({ t: 'search' }); break
-      case 'history': if (inHistory) setInHistory(false); else showHistory(); break
+      case 'history': if (page === 'history') setPage(null); else showPage('history'); break
       case 'next': step(1); break
       case 'previous': step(-1); break
       case 'next-needy': {
@@ -134,7 +136,7 @@ export function App({ info }: { info: Info }) {
         break
       }
       case 'new': setOpen({ t: 'new', folder: now?.cwd ?? lastFolder.current }); break
-      case 'close': if (inHistory && !on) closeHistory(); else if (on) close(on); break
+      case 'close': if (page && !on) closePage(page); else if (on) close(on); break
       case 'rename': if (on) { setNarrow(false); setRenaming(on.id) } break
       case 'toggle-sidebar': setNarrow((n) => !n); break
       case 'to-terminal': if (on) choose(on.id); break
@@ -148,11 +150,11 @@ export function App({ info }: { info: Info }) {
     return true
   }
 
-  useKeys({ run, list, now: inHistory ? null : now, info })
+  useKeys({ run, list, now: page ? null : now, info })
 
   const commands: Command[] = [
     { name: 'New session', keys: 'Ctrl+Shift+N', run: () => run('new') },
-    { name: 'History', keys: 'Ctrl+Shift+H', run: showHistory },
+    ...ALL.map((p) => ({ name: PAGES[p].name, keys: PAGES[p].keys, run: () => showPage(p) })),
     { name: 'Next that needs you', keys: 'Ctrl+Shift+A', run: () => run('next-needy') },
     ...(now ? [
       { name: 'Rename this session', keys: 'F2 in the list', run: () => run('rename') },
@@ -176,7 +178,7 @@ export function App({ info }: { info: Info }) {
   return (
     <div className="app" style={{ gridTemplateColumns: alone ? '1fr' : `${narrow ? 56 : width}px minmax(0, 1fr)` }}>
       {!alone && (
-        <Sidebar sessions={sessions} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={inHistory ? null : now?.id ?? null} inHistory={inHistory} onHistory={showHistory} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={(root) => {
+        <Sidebar sessions={sessions} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={(root) => {
             const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
             if (s) choose(s.id)
           }} onNew={(f) => setOpen({ t: 'new', folder: f ?? now?.cwd ?? lastFolder.current })} onSearch={() => run('search')}
@@ -185,32 +187,33 @@ export function App({ info }: { info: Info }) {
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
         <header className="bar">
-          {now || historyTab ? <Tabs sessions={tabs} now={inHistory ? '' : now?.id ?? ''} history={historyTab ? { on: inHistory, show: showHistory, close: closeHistory } : null} alone={!!alone} onPick={choose} onClose={close} onNew={() => run('new')} onMove={(id, before) => {
+          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} onPage={showPage} onClosePage={closePage} alone={!!alone} onPick={choose} onClose={close} onNew={() => run('new')} onMove={(id, before) => {
             // after the last tab means before whatever follows this project in the list
             tryTo(bay.ask('move', { id, before: before ?? list[list.findIndex((s) => s.id === tabs.at(-1)!.id) + 1]?.id ?? null }))
           }} /> : <h1>shellBay</h1>}
           <WindowButtons />
         </header>
-        {now && !inHistory && (
+        {now && !page && (
           <div className="address">
             <span title={now.cwd}>{now.cwd}</span>
             {host && !ended && <button className="open" onClick={() => bay.openLink(now.url!)}>Open {host}</button>}
             {!away && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : 'Show files'}><svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
           </div>
         )}
-        {!inHistory && now?.asked && isAgent(now) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
+        {!page && now?.asked && isAgent(now) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
         {link === 'lost' && epoch > 0 && <div className="banner" role="alert">Connecting to your sessions again</div>}
         {link === 'version' && <div className="banner" role="alert">Your sessions are held by another version of shellBay. {linkText} <button onClick={() => bay.restartKeeper()}>End them and continue</button></div>}
-        {!history && <div className="banner" role="alert">Past sessions cannot be read or saved right now. Your open sessions are not affected.</div>}
+        {!history && <div className="banner" role="alert">Past sessions cannot be read or saved right now. {historyText} Your open sessions are not affected.</div>}
         {!saving && <div className="banner" role="alert">The session list cannot be saved. Check that the disk is not full.</div>}
-        {now && ended && !away && !inHistory && busyWith !== now.id && (
+        {now && ended && !away && !page && busyWith !== now.id && (
           <div className="banner">
             {now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This ended with code ${now.exitCode}.` : 'This session has ended.'}
             <button onClick={() => void reopen(now)}>{isAgent(now) && now.started ? 'Continue the chat' : 'Run again'}</button>
           </div>
         )}
-        {historyTab && <History hidden={!inHistory} project={project} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
-        {inHistory ? null
+        {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
+        {pages.includes('history') && <History hidden={page !== 'history'} project={project} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
+        {page ? null
           : away ? <div className="empty"><p>This session is in its own window.</p><button onClick={() => bay.popOut(now.id)}>Show it</button></div>
           : now && reviewing === now.id ? <Review session={now} onClose={() => setReviewing(null)} />
           : now ? <div className="work"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />{files && <FilesPanel session={now} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>

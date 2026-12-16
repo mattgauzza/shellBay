@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Hit } from '../shared/bridge.ts'
 import { agentName } from './store.ts'
 
@@ -18,10 +19,10 @@ export function Marked({ text, words }: { text: string; words: string[] }) {
 }
 
 export type Opening = { /** Chats and sessions open now, by ID. */ openNow: Set<string>; opening: string | null; onOpen(c: Hit): void }
-type Props = Opening & { c: Hit; words?: string[]; /** A small button at the end of the row. */ tool?: { name: string; sign: string; run(): void }; /** Leaves out the time, where the list is not by time. */ timeless?: boolean }
+type Props = Opening & { c: Hit; words?: string[]; /** Small buttons at the end of the row. */ tools?: { name: string; sign: ReactNode; /** Null leaves its place empty, so rows line up. */ run: (() => void) | null }[]; /** Leaves out the time, where the list is not by time. */ timeless?: boolean }
 
 /** One chat or command from the past. Clicking it goes on with it. */
-export function Past({ c, words = [], tool, timeless, openNow, opening, onOpen }: Props) {
+export function Past({ c, words = [], tools = [], timeless, openNow, opening, onOpen }: Props) {
   const line = c.line && c.who !== 'title' ? c.line : c.asked, command = c.agent === 'command' || c.agent === 'shell'
   return (
     <div className="past-row">
@@ -32,7 +33,7 @@ export function Past({ c, words = [], tool, timeless, openNow, opening, onOpen }
         <span className="go">{opening === c.chatId ? 'Opening' : openNow.has(c.chatId) ? 'Show' : command ? 'Run again' : 'Continue'}</span>
         {line && line !== c.title && <span className="line"><Marked text={line} words={words} /></span>}
       </button>
-      {tool && <button className="icon" aria-label={`${tool.name}: ${c.title}`} title={tool.name} onClick={tool.run}>{tool.sign}</button>}
+      {tools.map((t) => !t.run ? <span key={t.name} className="icon" /> : <button key={t.name} className="icon" aria-label={`${t.name}: ${c.title}`} title={t.name} onClick={t.run}>{t.sign}</button>)}
     </div>
   )
 }

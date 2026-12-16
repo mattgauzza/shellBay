@@ -1,13 +1,15 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod base;
+mod history;
 mod keeper;
 mod window;
 
-/// One program with two parts. The keeper owns the terminals and outlives the windows.
+/// One program with three parts. The keeper owns the terminals and outlives the windows. The history reads and searches past sessions.
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--start-keeper") => base::start::starter(),
         Some("--keeper") => keeper::run(),
+        Some("--history") => history::run(),
         _ => window::run(),
     }
 }

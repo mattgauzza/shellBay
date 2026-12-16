@@ -1,5 +1,5 @@
 //! The latest chats people had with their agents, from the agents' own files. Nothing is changed there.
-use crate::{base::{asked::{files_under, request, typed}, home::{Homes, homes}, logs::queued, project::project_of, text::clean_line, types::Agent, win}, re};
+use crate::{base::{asked::{files_under, request, typed}, home::{Homes, homes}, logs::queued, project::project_of, text::{clean_line, is_chat_id}, types::Agent, win}, re};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::HashMap, fs::{self, File}, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, time::UNIX_EPOCH};
@@ -112,6 +112,8 @@ fn running(at: &Homes) -> HashMap<String, (String, &'static str)> {
         Some((s(&m["sessionId"]).to_owned(), (clean_line(s(&m["name"]), 200), if m["status"] == "idle" { "open" } else { "working" })))
     }).collect()
 }
+/// Claude still has the file of this chat.
+pub fn has_claude(chat: &str) -> bool { is_chat_id(chat) && dirs(&homes().claude.join("projects")).iter().any(|d| d.join(format!("{chat}.jsonl")).exists()) }
 pub fn elsewhere() -> HashMap<String, &'static str> { running(&homes()).into_iter().map(|(id, (_, state))| (id, state)).collect() }
 
 #[test]

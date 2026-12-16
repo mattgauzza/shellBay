@@ -1,3 +1,4 @@
+import { ALL, PAGES, type Page } from './pages.tsx'
 import { useState, type DragEvent } from 'react'
 import type { RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
@@ -17,9 +18,9 @@ type Props = {
   onPickProject(root: string): void
   onNew(folder?: string): void
   onSearch(): void
-  /** The history is on screen instead of a session. */
-  inHistory: boolean
-  onHistory(): void
+  /** A page that is on screen instead of a session. */
+  page: Page | null
+  onPage(p: Page): void
   onToggle(): void
   onStartRename(id: string): void
   onRename(id: string, title: string | null): void
@@ -121,8 +122,8 @@ export function Sidebar(p: Props) {
           <button className="main" onClick={() => p.onNew()}>New</button>
         </div>
       )}
-      {p.narrow ? <button className="icon wide" aria-current={p.inHistory ? 'page' : undefined} onClick={p.onHistory} aria-label="History" title="History (Ctrl+Shift+H)"><svg viewBox="0 0 16 16" aria-hidden><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></svg></button>
-        : <div className="places"><button aria-current={p.inHistory ? 'page' : undefined} onClick={p.onHistory}>History</button></div>}
+      {p.narrow ? ALL.map((x) => <button key={x} className="icon wide" aria-current={p.page === x ? 'page' : undefined} onClick={() => p.onPage(x)} aria-label={PAGES[x].name} title={`${PAGES[x].name}${PAGES[x].keys ? ` (${PAGES[x].keys})` : ''}`}>{PAGES[x].icon}</button>)
+        : <div className="places">{ALL.map((x) => <button key={x} aria-current={p.page === x ? 'page' : undefined} onClick={() => p.onPage(x)}>{PAGES[x].name}</button>)}</div>}
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
       <nav>
         {groups.map((g) => (
@@ -162,7 +163,7 @@ export function Sidebar(p: Props) {
         {!p.narrow && p.recent?.length !== 0 && (
           <section className="closed">
             <header><h2>Recent chats</h2></header>
-            {p.recent ? <>{p.recent.map(chat)}<button className="more" onClick={p.onHistory}>More</button></> : <p className="summary">Looking for them</p>}
+            {p.recent ? <>{p.recent.map(chat)}<button className="more" onClick={() => p.onPage('history')}>More</button></> : <p className="summary">Looking for them</p>}
           </section>
         )}
       </nav>

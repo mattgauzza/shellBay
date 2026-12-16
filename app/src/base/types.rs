@@ -6,6 +6,7 @@ pub enum Agent { Claude, Codex, Copilot, Shell, #[default] Command }
 impl Agent {
     /// It keeps a chat that can be continued.
     pub fn chats(self) -> bool { !matches!(self, Agent::Shell | Agent::Command) }
+    pub fn name(self) -> &'static str { match self { Agent::Claude => "claude", Agent::Codex => "codex", Agent::Copilot => "copilot", Agent::Shell => "shell", Agent::Command => "command" } }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]

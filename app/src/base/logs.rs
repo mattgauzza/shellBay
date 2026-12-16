@@ -5,6 +5,7 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Who { You, Agent, Ran, File }
+impl Who { pub fn name(self) -> &'static str { match self { Who::You => "you", Who::Agent => "agent", Who::Ran => "ran", Who::File => "file" } } }
 /// Something one line of an agent's log says. "Auto" means a script started the chat. "Own" titles were chosen by the person.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Fact { Said { who: Who, text: String, at: i64 }, Title { text: String, own: bool }, Cwd(String), Auto }

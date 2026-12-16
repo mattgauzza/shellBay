@@ -24,6 +24,9 @@ impl Keeper {
         match what {
             "quit" => { self.quit(); return Ok(Value::Null) }
             "create" => return self.create(m),
+            "helper" => { if let Some((p, _)) = self.peers.remove(&peer) { self.helpers.insert(peer, p); } return Ok(Value::Null) }
+            // what was sent to an agent while it worked
+            "asked" => { let asked = request(text(m, "text")); if self.helpers.contains_key(&peer) && !asked.is_empty() { self.change(&id, true, |s| s.asked = asked) } return Ok(Value::Null) }
             "detach" => { if let Some(p) = self.peers.get_mut(&peer) { p.1.remove(&id); } return Ok(Value::Null) }
             "write" => { self.write(&id, text(m, "data")); return Ok(Value::Null) }
             "resize" => { self.resize(&id, m); return Ok(Value::Null) }

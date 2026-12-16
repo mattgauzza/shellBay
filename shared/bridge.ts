@@ -19,7 +19,20 @@ export type HistoryFilter = { agent: 'claude' | 'codex' | 'copilot' | 'command' 
 export type Moment = { id: number; at: number; items: Hit[] }
 export type Collection = { id: number; name: string; items: Hit[] }
 /** What a window may ask the history. */
-export const HISTORY = ['days', 'search', 'refresh', 'moments', 'collections', 'save-collection', 'rename-collection', 'add-to-collection', 'drop-from-collection', 'drop-collection'] as const
+export const HISTORY = ['days', 'search', 'refresh', 'moments', 'collections', 'save-collection', 'rename-collection', 'add-to-collection', 'drop-from-collection', 'drop-collection', 'storage', 'keep', 'clean', 'save-project', 'move', 'delete'] as const
+/** What the history keeps. Sizes are in bytes. */
+export type Stored = {
+  folder: string; database: number; copies: number; chats: number; began: number
+  /** The day of the last backup. */
+  backup: string | null
+  /** 0 is forever. */
+  keepDays: number
+  /** A cleanup that wants an answer first. */
+  waiting: { count: number; why: 'first' | 'many' | 'clock' } | null
+  /** Projects that are not saved, by folder in lowercase. */
+  off: string[]
+  projects: { name: string; root: string; chats: number }[]
+}
 export type FileRow = { file: string; name: string; folder: string; /** Lines, when git knows them. */ added: number | null; removed: number | null }
 export type FilesView = {
   root: string
@@ -50,7 +63,7 @@ export type Event =
   | { t: 'link'; state: 'ready' | 'lost' | 'version'; text?: string }
   | { t: 'saving'; ok: boolean }
   /** The history process cannot run. Sessions are not affected. */
-  | { t: 'history'; ok: boolean }
+  | { t: 'history'; ok: boolean; text?: string }
   /** How far it is with reading the agents' chats. Zero of zero when it is done. */
   | { t: 'reading'; done: number; total: number }
   | { t: 'changed' }
