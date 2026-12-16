@@ -21,14 +21,14 @@ import { Tabs } from './Tabs.tsx'
 import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
 import { useRecent } from './useRecent.ts'
-import { copyText, pasteText, shown, Terminal } from './Terminal.tsx'
+import { copyText, pasteText, shown, Terminal, scrollTo } from './Terminal.tsx'
 import { busyText, useLoad } from './Usage.tsx'
 import { WindowButtons } from './WindowButtons.tsx'
 
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
 const width0 = (n: number) => clamp(n, 200, 520), font0 = (n: number) => clamp(n, 9, 26)
 /** The shortcuts that make sense in a window with one session. */
-const ALONE = ['copy', 'paste', 'new-line', 'bigger', 'smaller', 'close']
+const ALONE = ['copy', 'paste', 'top', 'bottom', 'new-line', 'bigger', 'smaller', 'close']
 const UNDO_MS = 10_000
 
 const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
@@ -164,6 +164,7 @@ export function App({ info }: { info: Info }) {
       case 'copy': copyText(); break
       case 'paste': pasteText(); break
       case 'new-line': if (!now || (!isAgent(now) && !now.remote?.chat)) return false; bay.write(now.id, '\x1b\r'); break
+      case 'top': case 'bottom': scrollTo(name); break
       case 'bigger': setFontSize((n) => font0(n + 1)); break
       case 'smaller': setFontSize((n) => font0(n - 1)); break
       default: return false

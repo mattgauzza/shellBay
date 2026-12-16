@@ -6,7 +6,7 @@ export const DEFAULTS: Bindings = {
   search: 'Ctrl+K', history: 'Ctrl+Shift+H', next: 'Ctrl+Tab Alt+ArrowDown', previous: 'Ctrl+Shift+Tab Alt+ArrowUp',
   ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`jump-${i + 1}`, `Ctrl+${i + 1}`])),
   'next-needy': 'Ctrl+Shift+A', 'reopen-last': 'Ctrl+Shift+T', new: 'Ctrl+Shift+N', close: 'Ctrl+Shift+W', 'toggle-sidebar': 'Ctrl+B',
-  copy: 'Ctrl+C Ctrl+Shift+C', paste: 'Ctrl+V Ctrl+Shift+V', 'new-line': 'Shift+Enter', bigger: 'Ctrl+= Ctrl+Shift++', smaller: 'Ctrl+-'
+  copy: 'Ctrl+C Ctrl+Shift+C', paste: 'Ctrl+V Ctrl+Shift+V', 'new-line': 'Shift+Enter', top: 'Ctrl+Shift+Home', bottom: 'Ctrl+Shift+End', bigger: 'Ctrl+= Ctrl+Shift++', smaller: 'Ctrl+-'
 }
 const IN_LIST: Bindings = { previous: 'ArrowUp', next: 'ArrowDown', 'to-terminal': 'Enter', close: 'Delete', rename: 'F2' }
 

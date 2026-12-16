@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Load, Used } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
+import { Skeleton } from './Skeleton.tsx'
 import { agentName, isAgent } from './store.ts'
 
 const EVERY_MS = 3000
@@ -57,7 +58,7 @@ export function Usage({ session: s, busy }: { session: Session; busy: Busy | nul
     <div className="scroll usage">
       {agent && <section>
         <h3>This chat</h3>
-        {!looked ? <p>Looking</p> : s.agent === 'copilot' ? <p>Copilot does not write down what it uses until it ends. Its own footer shows it.</p> : !u ? <p>Nothing used yet</p> : <>
+        {!looked ? <Skeleton label="Looking at what it used" rows={5} two={false} title={false} /> : s.agent === 'copilot' ? <p>Copilot does not write down what it uses until it ends. Its own footer shows it.</p> : !u ? <p>Nothing used yet</p> : <>
           {u.context !== null && <div className="row"><span>In its context</span><b>{count(u.context)}{u.fits ? ` of ${count(u.fits)}` : ''}</b></div>}
           {full !== null && <Bar part={full} label={`Context ${full}% full`} />}
           <div className="row"><span>Sent</span><b>{count(u.sent)}</b></div>
@@ -74,7 +75,7 @@ export function Usage({ session: s, busy }: { session: Session; busy: Busy | nul
       </section>}
       <section>
         <h3>On this PC</h3>
-        {s.endedAt !== null ? <p>It is not running.</p> : !busy ? <p>Looking</p> : <>
+        {s.endedAt !== null ? <p>It is not running.</p> : !busy ? <Skeleton label="Looking at what it uses" rows={3} two={false} title={false} /> : <>
           <div className="row"><span>Processor</span><b>{busy.percent === null ? 'Looking' : `${busy.percent.toFixed(1)}%`}</b></div>
           <div className="row"><span>Memory</span><b>{busy.memory}</b></div>
           <div className="row"><span>Programs</span><b>{busy.processes}</b></div>

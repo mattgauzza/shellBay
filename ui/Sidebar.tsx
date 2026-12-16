@@ -3,6 +3,7 @@ import { useState, type DragEvent, type ReactNode } from 'react'
 import type { RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, closedOnes, grouped, statusText, whatRuns, type State } from './store.ts'
+import { Skeleton } from './Skeleton.tsx'
 import { letGoOutside } from './Tabs.tsx'
 
 type Props = {
@@ -175,7 +176,7 @@ export function Sidebar(p: Props) {
         {!p.narrow && p.recent?.length !== 0 && (
           <section className="closed">
             <header><h2>Recent chats</h2></header>
-            {p.recent ? <>{p.recent.map(chat)}<button className="more" onClick={() => p.onPage('history')}>More</button></> : <p className="summary">Looking for them</p>}
+            {p.recent ? <>{p.recent.map(chat)}<button className="more" onClick={() => p.onPage('history')}>More</button></> : <Skeleton label="Looking for recent chats" rows={5} title={false} />}
           </section>
         )}
       </nav>

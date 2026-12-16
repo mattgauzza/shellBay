@@ -36,6 +36,8 @@ export function copyText() {
   shown.term.clearSelection()
 }
 
+export function scrollTo(where: 'top' | 'bottom') { if (where === 'top') shown?.term.scrollToTop(); else shown?.term.scrollToBottom() }
+
 /** The keeper's hidden screen already answers these questions. Answering twice would type into the program. */
 function leaveAnswersToTheKeeper(term: Xterm) {
   const p = term.parser, yes = () => true
@@ -53,6 +55,8 @@ function leaveAnswersToTheKeeper(term: Xterm) {
 export function Terminal({ session, epoch, fontSize, build, loading }: { /** It was asked to continue, and has not started yet. */ loading: boolean; session: Session; epoch: number; fontSize: number; build: number }) {
   const box = useRef<HTMLDivElement>(null), made = useRef<{ term: Xterm; fit: FitAddon } | null>(null), latest = useRef(session), seen = useRef(false)
   const [hint, setHint] = useState(''), [blank, setBlank] = useState(true)
+  /** How far the view is from the ends, when it is not at the bottom. */
+  const [away, setAway] = useState<{ top: boolean } | null>(null)
   latest.current = session
   const { id } = session, running = session.endedAt === null
 
@@ -107,6 +111,11 @@ export function Terminal({ session, epoch, fontSize, build, loading }: { /** It 
       for (let y = 0; y < term.rows && !seen.current; y++) seen.current = !!b.getLine(b.viewportY + y)?.translateToString(true).trim()
       if (seen.current) setBlank(false)
     }
+    const where = () => { const { viewportY: y, baseY } = term.buffer.active; setAway((was) => (y >= baseY ? null : was?.top === (y === 0) ? was : { top: y === 0 })) }
+    setAway(null)
+    term.onScroll(where)
+    box.current!.addEventListener('wheel', () => requestAnimationFrame(where), { passive: true })
+    term.onWriteParsed(where)
     term.onWriteParsed(() => box.current?.classList.toggle('nothing-above', term.buffer.active.baseY === 0))
     const stop = listen(id, (e) => {
       if (e.t === 'data') term.write(e.data, look)
@@ -149,6 +158,12 @@ export function Terminal({ session, epoch, fontSize, build, loading }: { /** It 
     <div className="term" onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
       <div className="screen" ref={box} />
       {((blank && running) || loading) && <div className="starting" role="status">{session.agent === 'command' ? 'Starting' : isAgent(session) && session.started ? 'Loading the chat' : `Starting ${agentName(session)}`}<i className="cursor" /></div>}
+      {away && (
+        <div className="jump">
+          {!away.top && <button onMouseDown={(e) => e.preventDefault()} onClick={() => scrollTo('top')} title="Ctrl+Shift+Home"><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.5M4 7.5l4-4 4 4" /></svg>Top</button>}
+          <button onMouseDown={(e) => e.preventDefault()} onClick={() => scrollTo('bottom')} title="Ctrl+Shift+End"><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v9.500M4 8.500l4 4 4-4" /></svg>Bottom</button>
+        </div>
+      )}
       {hint && <div className="hint">{hint}</div>}
     </div>
   )

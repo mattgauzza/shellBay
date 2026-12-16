@@ -46,7 +46,8 @@ test('a network folder that does not answer holds up nothing else', async () => 
   await c.quit()
 })
 
-test('closing a session leaves a window opened from it', async () => {
+// Run it with "npm run test:seen".
+test('closing a session leaves a window opened from it', { skip: !process.env.SEEN && 'opens a window' }, async () => {
   const home = newHome(), c = await client(home), note = path.join(home, 'pid')
   const s = await c.start(`$p = Start-Process charmap.exe -WindowStyle Minimized -PassThru; Set-Content '${note}' $p.Id; ping -n 60 127.0.0.1`, home)
   const pid = +(await until('the window', () => fs.existsSync(note) && fs.readFileSync(note, 'utf8').trim()))

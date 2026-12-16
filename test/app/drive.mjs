@@ -24,7 +24,7 @@ async function attach(target) {
   // a page that closes itself never answers the request that closed it
   ws.onclose = () => { for (const w of waiting.values()) w.r({ result: {} }); waiting.clear() }
   const send = (method, params = {}) => new Promise((r, j) => { waiting.set(++n, { r, j }); ws.send(JSON.stringify({ id: n, method, params })) })
-  const CODES = { Enter: 13, Tab: 9, Escape: 27, Delete: 46, ArrowUp: 38, ArrowDown: 40, F2: 113 }
+  const CODES = { Enter: 13, Tab: 9, Escape: 27, Delete: 46, ArrowUp: 38, ArrowDown: 40, End: 35, Home: 36, F2: 113 }
   return {
     send,
     async eval(js) { const r = await send('Runtime.evaluate', { expression: `(async()=>{${js}})()`, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value },

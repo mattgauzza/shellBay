@@ -30,6 +30,14 @@ export function Tabs(p: Props) {
   const strip = useRef<HTMLDivElement>(null), [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
   useEffect(() => { strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [p.now, p.sessions.length, p.page, p.pages.length])
 
+  // arrows show on the side where there are more tabs than fit
+  const [more, setMore] = useState({ left: false, right: false })
+  const look = () => { const s = strip.current; if (s) setMore((was) => { const left = s.scrollLeft > 2, right = s.scrollLeft + s.clientWidth < s.scrollWidth - 2; return was.left === left && was.right === right ? was : { left, right } }) }
+  useEffect(() => { const o = new ResizeObserver(look); o.observe(strip.current!); return () => o.disconnect() }, [])
+  useEffect(look)
+  const turn = (way: number) => strip.current?.scrollBy({ left: way * strip.current.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  const arrow = (way: -1 | 1) => <button className="icon turn" tabIndex={-1} disabled={way < 0 ? !more.left : !more.right} aria-label={way < 0 ? 'Earlier tabs' : 'Later tabs'} title={way < 0 ? 'Earlier tabs' : 'Later tabs'} onClick={() => turn(way)}><svg viewBox="0 0 16 16" aria-hidden><path d={way < 0 ? 'M10 3.5 5.5 8l4.500 4.500' : 'M6 3.500 10.500 8 6 12.500'} /></svg></button>
+
   const over = (e: DragEvent, id: string) => {
     if (!dragged) return
     e.preventDefault()
@@ -45,7 +53,8 @@ export function Tabs(p: Props) {
   const name = p.sessions[0]?.project
   return (
     <>
-      <div className="tabs" role="tablist" aria-label={name ? `Sessions in ${name}` : 'Tabs'} ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
+      {(more.left || more.right) && arrow(-1)}
+      <div className="tabs" onScroll={look} role="tablist" aria-label={name ? `Sessions in ${name}` : 'Tabs'} ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
         {p.sessions.map((s) => (
           <div key={s.id} role="presentation" className={`tab ${s.id === p.now ? 'on' : ''} ${dragged === s.id ? 'dragged' : ''} ${drop?.id === s.id && dragged !== s.id ? (drop.after ? 'after' : 'before') : ''}`}
             draggable={!p.alone} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); setDragged(s.id) }}
@@ -62,6 +71,7 @@ export function Tabs(p: Props) {
           </div>
         ))}
       </div>
+      {(more.left || more.right) && arrow(1)}
       {!p.alone && <button className="icon add" aria-label={name ? `New session in ${name}` : 'New session'} title={`New session${name ? ` in ${name}` : ''} (Ctrl+Shift+N)`} onClick={p.onNew}>+</button>}
     </>
   )

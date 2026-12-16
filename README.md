@@ -81,6 +81,7 @@ There is no account and no analytics. Apart from your own servers, the only thin
 | Ctrl+B | Collapse the list |
 | Ctrl+C with a selection, Ctrl+V | Copy, paste |
 | Shift+Enter | New line in an agent |
+| Ctrl+Shift+Home, Ctrl+Shift+End | Top, bottom of the terminal |
 | Ctrl+= and Ctrl+- | Text size |
 
 In the list: arrow keys move, Enter goes to the terminal, F2 renames, Delete closes. To change the shortcuts, press Ctrl+K and choose Change shortcuts. Changes apply the next time a window opens.
@@ -93,7 +94,7 @@ Needs Node 24, Rust with the MSVC tools, and Windows 11.
 npm install
 npm test             # the parts without a window
 npm run test:app     # the real window, kept out of sight, with real key presses
-npm run test:seen    # one test that opens a console window
+npm run test:seen    # the tests that open windows of other programs
 npm run build        # app/target/release/shellbay.exe, with no installer
 npm run installer    # the installer, in app/target/release/bundle/nsis
 ```
