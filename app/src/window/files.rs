@@ -1,6 +1,6 @@
 //! What a session is working with: from the agent's log, and from git so that changes made by commands also show.
 use super::{open::{resolve, shown, viewable}, usage::Used};
-use crate::{base::{home::{Homes, NO_WINDOW, homes}, logs::{Fact, Who, lines_of, log_of, patched}, text::is_chat_id, types::Agent}, re};
+use crate::{base::{home::{Homes, NO_WINDOW, homes}, logs::{Fact, Who, lines_of, log_of, patched, time}, text::is_chat_id, types::Agent}, re};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fs::{self, File}, io::{Read, Seek, SeekFrom}, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex}};
@@ -23,7 +23,8 @@ pub struct View { root: String, branch: Option<String>, changed: usize, added: u
 struct Use { file: PathBuf, edit: bool, at: u64 }
 struct Pointed { file: PathBuf, sure: bool, at: u64 }
 #[derive(Default)]
-struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64, used: Used }
+struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64, used: Used, /// When the chat began, as far as it was read.
+    began: i64 }
 struct Change { file: PathBuf, added: Option<u64>, removed: Option<u64>, fresh: bool }
 struct Repo { root: PathBuf, branch: String, changes: Vec<Change>, filters: Settings }
 type Settings = Vec<(String, String)>;
@@ -125,7 +126,7 @@ impl Watch {
         let mut uses: Vec<&Use> = log.as_ref().map_or(vec![], |l| l.uses.values().collect());
         uses.sort_by_key(|u| std::cmp::Reverse(u.at));
         let wrote: HashSet<String> = uses.iter().filter(|u| u.edit).map(|u| key(&u.file)).collect();
-        let mut points: Vec<&Pointed> = log.as_ref().map_or(vec![], |l| l.shown.values().filter(|p| p.sure || wrote.contains(&key(&p.file))).collect());
+        let mut points: Vec<&Pointed> = log.as_ref().map_or(vec![], |l| l.shown.values().filter(|p| p.sure || wrote.contains(&key(&p.file)) || l.began > 0 && changed_since(&p.file, l.began)).collect());
         points.sort_by_key(|p| std::cmp::Reverse(p.at));
         let root = repo.as_ref().map_or(cwd, |r| &r.root);
         let changes: &[Change] = repo.as_ref().map_or(&[], |r| &r.changes);
@@ -181,6 +182,7 @@ impl Log {
     }
     fn line(&mut self, agent: Agent, line: &str, cwd: &Path) {
         self.used.line(agent, line);
+        if self.began == 0 && let Some(m) = re!(r#""timestamp":"([^"]{10,40})""#).captures(line).ok().flatten() { self.began = time(&m[1]) }
         for (file, sure) in pointed(agent, line, cwd) {
             self.count += 1;
             let (k, at) = (key(&file), self.count);
@@ -197,6 +199,8 @@ impl Log {
         }
     }
 }
+/// A file made by a command is not in the log as written, but its own time tells.
+fn changed_since(file: &Path, at: i64) -> bool { fs::metadata(file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|t| t.as_millis() as i64 >= at) }
 fn name(file: &Path) -> String { file.file_name().unwrap_or_default().to_string_lossy().into() }
 /// A folder as seen from the project's, with capitals not counting. None when it is somewhere else.
 fn inside(root: &Path, folder: &Path) -> Option<String> {
@@ -306,6 +310,12 @@ mod tests {
         assert_eq!((v.changed, v.edited[0].added, names(&v.others)), (3, Some(2), vec!["/my shot.png".to_owned(), "/notes.md".into()]));
         fs::write(&log, fs::read_to_string(&log).unwrap() + &say("Read [the notes](notes.md)")).unwrap();
         assert_eq!(names(&watch.look_in(&q, &at).shown), ["/notes.md", "/my shot.png"]);
+        // made with a command, so the log does not say the agent wrote it
+        fs::write(work.join("draft.csv"), "x").unwrap();
+        fs::write(work.join("old.csv"), "x").unwrap();
+        File::options().write(true).open(work.join("old.csv")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)).unwrap();
+        fs::write(&log, fs::read_to_string(&log).unwrap() + &say("The draft is `draft.csv`, made from old.csv").replacen('{', r#"{"timestamp":"2026-01-01T00:00:00.000Z","#, 1)).unwrap();
+        assert_eq!(names(&watch.look_in(&q, &at).shown), ["/draft.csv", "/notes.md", "/my shot.png"]);
         let r = review(&q.cwd).unwrap();
         assert!(r.iter().any(|c| c.name == "a.ts" && c.text == "@@ -0,0 +1,2 @@\n+one\n+two\n"));
         fs::remove_dir_all(dir).unwrap();

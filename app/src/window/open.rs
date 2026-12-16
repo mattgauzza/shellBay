@@ -27,7 +27,7 @@ pub fn web_address(text: &str) -> Option<String> { tauri::Url::parse(text).ok().
 
 /// Mentioning one of these is showing it.
 const SHOWN: &str = " png jpg jpeg gif webp bmp svg tif tiff heic avif pdf docx doc xlsx xls pptx ppt odt ods odp rtf epub mp4 mov webm mkv avi mp3 wav m4a ogg flac psd drawio excalidraw gdesign ";
-/// Agents mention these all the time. They count when the agent linked to it, or wrote it.
+/// Agents mention these all the time. They count when the agent linked to it, wrote it, or it changed during the chat.
 const MAYBE: &str = " html htm md txt csv tsv ";
 /// Programs of some kind. Windows' own list of dangerous kinds leaves most of them out.
 const RUNS: &str = " py pyw pyz js jse mjs cjs ts ps1 psm1 sh bash rb pl php jar ahk lua go rs jnlp application appref-ms diagcab diagcfg diagpkg ";

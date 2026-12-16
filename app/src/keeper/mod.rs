@@ -172,6 +172,7 @@ impl Keeper {
         if let Msg::Output { id, run, .. } | Msg::Over { id, run, .. } = &m && let Some(s) = self.starting.get_mut(id).filter(|s| s.run == *run) { return s.early.push(m) }
         match m {
             Msg::Pipe(Heard::Joined(p)) => {
+                p.send(&json!({ "t": "keeper", "runs": std::env::current_exe().unwrap_or_default() }));
                 p.send(&json!({ "t": "sessions", "sessions": self.sessions }));
                 p.send(&json!({ "t": "tunnels", "tunnels": self.tunnels.list() }));
                 if self.save_failed { p.send(&json!({ "t": "saving", "ok": false })) }

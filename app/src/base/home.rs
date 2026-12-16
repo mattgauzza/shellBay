@@ -5,10 +5,10 @@ use std::{env, fs, io, os::windows::process::CommandExt, path::{Path, PathBuf}, 
 pub const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Where everything shellBay writes lives. Tests and development copies must set SHELLBAY_HOME.
-/// It is apart from the Electron version's folder, so both can run.
+/// It is apart from the folder the program is installed in, so that updating or removing that leaves it alone.
 pub fn home() -> PathBuf {
     let set = env::var_os("SHELLBAY_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = set.unwrap_or_else(|| env::var_os("LOCALAPPDATA").map_or_else(user_folder, PathBuf::from).join("shellBay Rust").join("data"));
+    let dir = set.unwrap_or_else(|| env::var_os("LOCALAPPDATA").map_or_else(user_folder, PathBuf::from).join("shellBay data"));
     std::path::absolute(&dir).unwrap_or(dir)
 }
 pub fn user_folder() -> PathBuf { env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from) }

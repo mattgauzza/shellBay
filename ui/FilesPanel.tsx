@@ -57,7 +57,7 @@ export function FilesPanel({ session, busy, onClose, onReview, onError }: { sess
               ))}
             </section>
           )}
-          {agent && list('Editing', view.edited, 'Nothing edited yet')}
+          {agent && list('Editing', view.edited, 'No direct edits yet')}
           {agent && list('Read', view.read, view.readsKnown ? undefined : 'Codex does not record which files it reads')}
           {list(agent ? 'Also changed in this folder' : 'Changed', view.others)}
           {view.more > 0 && <p>and {view.more} more</p>}

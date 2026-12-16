@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::{Arc, Mutex}};
 use tauri::{AppHandle, Wry, image::Image, menu::{Menu, MenuItem, PredefinedMenuItem}, tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent}};
 use tauri_winrt_notification::Toast;
 
-const APP: &str = "app.shellbay.desktop.rust";
+const APP: &str = "com.gauzza.shellbay";
 
 pub struct Tray { icon: TrayIcon, before: Mutex<HashMap<String, Status>>, drawn: Mutex<Vec<(String, String)>> }
 

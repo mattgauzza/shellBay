@@ -59,6 +59,7 @@ const bay: Bay = {
   openKeys: () => tell('openKeys', DEFAULTS),
   installPage: (agent) => tell('installPage', agent),
   restartKeeper: () => tell('restartKeeper'),
+  installUpdate: () => tell('installUpdate'),
   copy: (text) => tell('copy', text),
   paste: () => ask('paste'),
   popOut: (id, at) => tell('popOut', id, at),

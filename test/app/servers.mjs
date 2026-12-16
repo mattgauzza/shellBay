@@ -20,7 +20,7 @@ test('Servers have sessions and port forwards, and Live terminals lists what run
     const fill = (label, text) => p.eval(`const i=[...document.querySelectorAll('dialog label')].find(l=>l.innerText.trim().startsWith(${q(label)})).querySelector('input,select');const P=i.tagName==='SELECT'?HTMLSelectElement:HTMLInputElement;Object.getOwnPropertyDescriptor(P.prototype,'value').set.call(i,${q(text)});i.dispatchEvent(new Event(i.tagName==='SELECT'?'change':'input',{bubbles:true}))`)
     const page = () => p.eval(`return document.querySelector('.page:not([hidden])')?.innerText??''`)
     await until('the window', async () => /Start a session/.test(await p.text()))
-    await click('Servers', '.places')
+    await click('Servers', '.menu')
     await until('the servers', async () => /box[\s\S]*locked/.test(await page()))
     for (const host of ['box', 'locked']) {
       await p.eval(`[...document.querySelectorAll('.servers section')].find(s=>s.querySelector('h2')?.innerText===${q(host)}).querySelector('header button').click()`)
@@ -50,7 +50,7 @@ test('Servers have sessions and port forwards, and Live terminals lists what run
     await click('Reconnect')
     await until('it to run again', () => p.eval(`return !document.querySelector('.banner')`))
 
-    await click('Live terminals', '.places')
+    await click('Live terminals', '.menu')
     await until('what runs', async () => { const t = await page(); return /In shellBay\s+locked\s+On locked in ~[\s\S]*claude\s+On box in ~\/app[\s\S]*Outside shellBay/i.test(t) && !/Looking/.test(t) })
     await p.shot(path.join(shots, 'live.png'))
     await click('Show', '.live')

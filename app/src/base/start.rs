@@ -1,11 +1,54 @@
 use super::{home::home, wire::{self, Fault, Heard, Peer}, win};
-use std::{env, fs, os::windows::process::CommandExt, path::Path, process::{Command, Stdio}, time::{Duration, Instant}};
+use std::{env, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, time::{Duration, Instant, UNIX_EPOCH}};
 
 const DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
+
+/// True for a copy that the installer put in place.
+pub fn installed() -> bool { env::current_exe().is_ok_and(|e| e.with_file_name("uninstall.exe").exists()) }
+
+/// Where the keeper of this version runs from. Windows locks a running program, so running it from here lets the installed one be replaced while sessions go on.
+pub fn copy_place(home: &Path) -> Option<PathBuf> {
+    let me = env::current_exe().ok().filter(|_| installed())?;
+    let m = fs::metadata(&me).ok()?;
+    let made = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    Some(home.join("keeper").join(format!("{}-{:x}-{made:x}", env!("CARGO_PKG_VERSION"), m.len())).join("shellbay-keeper.exe"))
+}
+fn own_copy(home: &Path) -> Option<PathBuf> {
+    let (file, me) = (copy_place(home)?, env::current_exe().ok()?);
+    let dir = file.parent()?;
+    for old in fs::read_dir(dir.parent()?).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != dir) {
+        // one that still runs cannot be removed, and stays whole
+        if fs::remove_file(old.join("shellbay-keeper.exe")).is_ok() || !old.join("shellbay-keeper.exe").exists() { let _ = fs::remove_dir_all(old); }
+    }
+    if file.exists() { return Some(file) }
+    let part = dir.with_extension("part");
+    let _ = fs::remove_dir_all(&part);
+    fs::create_dir_all(part.join("conpty")).ok()?;
+    for f in ["conpty.dll", "OpenConsole.exe"] { fs::copy(me.with_file_name("conpty").join(f), part.join("conpty").join(f)).ok()?; }
+    fs::copy(&me, part.join("shellbay-keeper.exe")).ok()?;
+    let _ = fs::rename(&part, dir); // fails when another start got there first
+    file.exists().then_some(file)
+}
+
+/// Ends this home's sessions and its keeper. The uninstaller does this first.
+pub fn quit() {
+    let home = home();
+    let pipes = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("no threads");
+    pipes.block_on(async {
+        let (left, mut gone) = tokio::sync::mpsc::unbounded_channel();
+        let hear = move |h| if let Heard::Left(_) = h { let _ = left.send(()); };
+        let Ok(p) = wire::connect(&home, "", hear).await else { return };
+        p.send(&serde_json::json!({ "t": "quit" }));
+        let _ = tokio::time::timeout(Duration::from_secs(10), gone.recv()).await;
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let _ = fs::remove_dir_all(home.join("keeper"));
+}
 
 /// Starts the keeper and leaves. Windows can then end the window "and its children" without reaching the keeper.
 pub fn starter() {
     let Ok(me) = env::current_exe() else { return };
+    let me = own_copy(&home()).unwrap_or(me);
     let _ = Command::new(me).arg("--keeper").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(DETACHED).spawn();
 }
 

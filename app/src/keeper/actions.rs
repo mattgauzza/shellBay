@@ -59,6 +59,8 @@ impl Keeper {
         let (what, id) = (text(m, "t"), text(m, "id").to_owned());
         match what {
             "quit" => { self.quit(); return Ok(Value::Null) }
+            // a newer version takes over once nothing would be cut off
+            "retire" => { let free = self.live.is_empty() && self.starting.is_empty() && !self.tunnels.would_stay_off(); if free { self.quit() } return Ok(json!(free)) }
             "create" => return self.create(m),
             "process" => return Ok(json!(self.live.get(&id).map(|l| l.pty.pid))),
             "output" => return Ok(json!(saved::screen(&self.home, &id).map(|s| s.text))),

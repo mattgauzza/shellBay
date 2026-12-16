@@ -35,7 +35,7 @@ const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 export function App({ info }: { info: Info }) {
   const [reviewing, setReviewing] = useState<string | null>(null), [reading, setReading] = useState<string | null>(null)
   const filesKey = info.popped ? 'files alone' : 'files'
-  const { sessions: everything, popped, projects, link, linkText, saving, tunnels, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
+  const { sessions: everything, popped, projects, link, linkText, saving, tunnels, update, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
   const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
   const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [page, setPage] = useState<Page | null>(null), [pages, setPages] = useState<Page[]>([])
@@ -189,7 +189,7 @@ export function App({ info }: { info: Info }) {
             const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
             if (s) choose(s.id)
           }} onNew={(f) => (f?.startsWith('ssh://') ? setOpen({ t: 'new', folder: lastFolder.current, server: f.slice(6) }) : f ? setOpen({ t: 'new', folder: f }) : run('new'))} onSearch={() => run('search')}
-          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} recent={recent} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
+          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} recent={recent} update={update} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>

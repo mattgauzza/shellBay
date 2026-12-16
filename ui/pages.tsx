@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 /** Places that are not a session. Each opens as a tab. */
 export type Page = 'history' | 'live' | 'servers' | 'storage'
-const icon = (d: ReactNode) => <svg viewBox="0 0 16 16" aria-hidden>{d}</svg>
+export const icon = (d: ReactNode) => <svg viewBox="0 0 16 16" aria-hidden>{d}</svg>
 export const PAGES: Record<Page, { name: string; keys?: string; icon: ReactNode }> = {
   history: { name: 'History', keys: 'Ctrl+Shift+H', icon: icon(<><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></>) },
   live: { name: 'Live terminals', icon: icon(<><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="m4.5 6 2 2-2 2M8.5 10.5h3" /></>) },

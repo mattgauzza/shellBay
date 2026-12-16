@@ -109,6 +109,9 @@ impl Tunnels {
     /// One that is on, or trying to be, keeps the keeper running.
     pub fn active(&self) -> bool { self.all.iter().any(|o| o.child.is_some() || matches!(o.state, State::Connecting | State::On | State::Waiting)) }
 
+    /// One that was turned on by hand, and would not come back by itself in the next keeper.
+    pub fn would_stay_off(&self) -> bool { self.all.iter().any(|o| !o.t.auto && o.state != State::Off) }
+
     /// Adds one, or changes the one with the same ID.
     pub fn put(&mut self, t: Tunnel) -> Result<(), String> {
         let t = checked(t)?;

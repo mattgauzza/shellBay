@@ -7,10 +7,11 @@ mod outside;
 mod recent;
 mod servers;
 mod tray;
+mod update;
 mod usage;
 mod windows;
 
-use crate::base::{home::{self, NO_WINDOW}, start::{ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
+use crate::base::{home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
 use link::Link;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
@@ -40,6 +41,10 @@ pub struct Shell {
     restart: Notify, quitting: AtomicBool,
     /// The question before quitting is on screen.
     asking: AtomicBool,
+    /// A newer version that is ready to be put in place.
+    update: update::Waiting,
+    /// Where the keeper runs from.
+    keeper_runs: Mutex<String>,
 }
 fn shell(app: &AppHandle) -> Arc<Shell> { app.state::<Arc<Shell>>().inner().clone() }
 fn text(v: Option<&Value>) -> &str { v.and_then(Value::as_str).unwrap_or("") }
@@ -52,10 +57,10 @@ pub fn run() {
     let asked: Arc<OnceLock<AppHandle>> = Arc::default();
     if !only_one(&runtime, &home, asked.clone()) { return }
     let at = home.clone();
-    let app = tauri::Builder::default().invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
+    let app = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), state: Mutex::new(("lost", String::new())),
+            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -63,6 +68,8 @@ pub fn run() {
         let _ = asked.set(app);
         work::spawn(s.clone().keep_connected());
         work::spawn(s.clone().keep_history());
+        work::spawn(s.clone().renew_keeper());
+        work::spawn(update::watch(s.clone()));
         std::thread::spawn({ let s = s.clone(); move || { s.windows.open(None, None); } });
         std::thread::spawn(move || drag::watch(s));
         Ok(())
@@ -91,6 +98,15 @@ impl Shell {
                 Err(Fault::Version) => { self.say_link("version", ""); self.restart.notified().await; let _ = work::spawn_blocking(stop_keeper).await; }
                 Err(e) => { self.say_link("lost", match &e { Fault::Auth(t) => t, _ => "" }); sleep(Duration::from_secs(2)).await }
             }
+        }
+    }
+    /// After an update, the keeper of the older version goes on until its last session has ended.
+    async fn renew_keeper(self: Arc<Self>) {
+        let Some(mine) = copy_place(&self.home).map(|p| p.display().to_string()) else { return };
+        loop {
+            sleep(Duration::from_secs(5)).await;
+            let other = { let k = self.keeper_runs.lock().unwrap(); k.ends_with("shellbay-keeper.exe") && *k != mine };
+            if other && !self.list().iter().any(|s| s.open && s.status != Status::Ended) { let _ = self.keeper.ask("retire", json!({}), WAIT).await; }
         }
     }
     async fn keep_history(self: Arc<Self>) {
@@ -140,6 +156,7 @@ impl Shell {
                 *self.state.lock().unwrap() = ("ready", String::new());
                 self.windows.all(&self.sessions_event());
             }
+            "keeper" => { *self.keeper_runs.lock().unwrap() = text(m.get("runs")).into(); return }
             "session" => {
                 self.windows.all(&m);
                 let Ok(s) = serde_json::from_value::<Session>(m["session"].clone()) else { return };
@@ -217,6 +234,7 @@ fn ready(window: WebviewWindow, app: AppHandle, events: Page) {
     let (state, why) = s.state.lock().unwrap().clone();
     let mut first = vec![json!({ "t": "link", "state": state, "text": why })];
     if state == "ready" { first.push(s.sessions_event()); first.push(s.tunnels.lock().unwrap().clone()) }
+    if let Some(v) = s.update.version() { first.push(json!({ "t": "update", "version": v })) }
     s.windows.ready(window.label(), events, first);
 }
 /// The page has shown the last group of events.
@@ -253,6 +271,7 @@ impl Shell {
             "popOut" => if self.session(text(a)).is_some_and(|s| s.open) { self.pop_out(format!("session={}", text(a)), b, scale) },
             "popProject" => { let key = project_key(text(a)); if self.list().iter().any(|s| s.open && project_key(&s.project_root) == key) { self.pop_out(format!("project={key}"), b, scale) } }
             "putBack" => self.windows.close(text(a)),
+            "installUpdate" => update::install(self),
             _ => {}
         }
     }

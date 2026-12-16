@@ -1,8 +1,8 @@
-import { ALL, PAGES, type Page } from './pages.tsx'
-import { useState, type DragEvent } from 'react'
+import { ALL, icon, PAGES, type Page } from './pages.tsx'
+import { useState, type DragEvent, type ReactNode } from 'react'
 import type { RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
-import { agentName, closedOnes, grouped, statusText, whatRuns } from './store.ts'
+import { agentName, closedOnes, grouped, statusText, whatRuns, type State } from './store.ts'
 import { letGoOutside } from './Tabs.tsx'
 
 type Props = {
@@ -27,6 +27,7 @@ type Props = {
   onReopen(s: Session): void
   /** Chats that are not in shellBay yet. Null while they are being read. */
   recent: RecentChat[] | null
+  update: State['update']
   /** Chats open in terminals outside shellBay. */
   outside: RecentChat[]
   onResume(c: RecentChat): void
@@ -104,10 +105,15 @@ export function Sidebar(p: Props) {
 
   const chat = (c: RecentChat) => (
     <button key={c.chatId} className="session" title={`Continue in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onResume(c)}>
-      <b>{c.title}</b><span className="under"><span>{agentName(c)} in {c.project}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{c.elsewhere ? ELSEWHERE[c.elsewhere] : ago(c.at)}</em>}</span>
+      <b>{c.title}</b><span className="under"><span><b className="in">{c.project}</b>, {agentName(c)}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{c.elsewhere ? ELSEWHERE[c.elsewhere] : ago(c.at)}</em>}</span>
     </button>
   )
 
+  const menu: { name: string; keys?: string; icon: ReactNode; on?: boolean; go(): void }[] = [
+    { name: 'New session', keys: 'Ctrl+Shift+N', icon: icon(<path d="M8 2.5v11M2.5 8h11" />), go: () => p.onNew() },
+    { name: 'Search', keys: 'Ctrl+K', icon: icon(<><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3.5 3.5" /></>), go: p.onSearch },
+    ...ALL.map((x) => ({ name: PAGES[x].name, keys: PAGES[x].keys, icon: PAGES[x].icon, on: p.page === x, go: () => p.onPage(x) }))
+  ]
   const toggle = p.narrow ? 'Show the list' : 'Collapse the list'
   return (
     <aside className={p.narrow ? 'narrow' : ''} aria-label="Sessions">
@@ -116,14 +122,13 @@ export function Sidebar(p: Props) {
           <svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
         </button>
       </div>
-      {p.narrow ? <button className="icon wide" onClick={() => p.onNew()} aria-label="New session" title="New session (Ctrl+Shift+N)">+</button> : (
-        <div className="top">
-          <button className="search" onClick={p.onSearch}><span>Search</span><kbd>Ctrl K</kbd></button>
-          <button className="main" onClick={() => p.onNew()}>New</button>
-        </div>
-      )}
-      {p.narrow ? ALL.map((x) => <button key={x} className="icon wide" aria-current={p.page === x ? 'page' : undefined} onClick={() => p.onPage(x)} aria-label={PAGES[x].name} title={`${PAGES[x].name}${PAGES[x].keys ? ` (${PAGES[x].keys})` : ''}`}>{PAGES[x].icon}</button>)
-        : <div className="places">{ALL.map((x) => <button key={x} aria-current={p.page === x ? 'page' : undefined} onClick={() => p.onPage(x)}>{PAGES[x].name}</button>)}</div>}
+      <div className="menu">
+        {menu.map((m) => (
+          <button key={m.name} className={p.narrow ? 'icon wide' : ''} aria-current={m.on ? 'page' : undefined} onClick={m.go} title={p.narrow || m.keys ? `${m.name}${m.keys ? ` (${m.keys})` : ''}` : undefined} {...(p.narrow && { 'aria-label': m.name })}>
+            {m.icon}{!p.narrow && <span>{m.name}</span>}
+          </button>
+        ))}
+      </div>
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
       <nav>
         {groups.map((g) => (
@@ -149,7 +154,7 @@ export function Sidebar(p: Props) {
             <header><h2>Recently closed</h2></header>
             {closed.map((s) => (
               <button key={s.id} className="session" title={`Reopen in ${s.cwd}`} onClick={() => p.onReopen(s)}>
-                <b>{s.title}</b><span className="under"><span>{whatRuns(s)} in {s.project}</span>{p.opening === s.id && OPENING}</span>
+                <b>{s.title}</b><span className="under"><span><b className="in">{s.project}</b>, {whatRuns(s)}</span>{p.opening === s.id && OPENING}</span>
               </button>
             ))}
           </section>
@@ -167,6 +172,8 @@ export function Sidebar(p: Props) {
           </section>
         )}
       </nav>
+      {p.update && (p.narrow ? <button className="icon wide update" onClick={() => bay.installUpdate()} aria-label={`Update to ${p.update.version}`} title={`Update to ${p.update.version}. Your sessions keep running.`}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>
+        : <div className="update"><span><b>Version {p.update.version} is ready</b>{p.update.failed ? 'It could not be installed. Try again.' : 'Your sessions keep running'}</span><button className="main" onClick={() => bay.installUpdate()}>Update</button></div>)}
     </aside>
   )
 }

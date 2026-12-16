@@ -84,6 +84,8 @@ export type Event =
   | { t: 'link'; state: 'ready' | 'lost' | 'version'; text?: string }
   | { t: 'tunnels'; tunnels: Tunnel[] }
   | { t: 'saving'; ok: boolean }
+  /** A newer version is ready to be put in place. */
+  | { t: 'update'; version: string; failed?: string }
   /** The history process cannot run. Sessions are not affected. */
   | { t: 'history'; ok: boolean; text?: string }
   /** How far it is with reading the agents' chats. Zero of zero when it is done. */
@@ -130,6 +132,8 @@ export type Bay = {
   openKeys(): void
   installPage(agent: string): void
   restartKeeper(): void
+  /** Puts the newer version in place and opens it. Sessions go on. */
+  installUpdate(): void
   copy(text: string): void
   paste(): Promise<string>
   popOut(id: string, at?: { x: number; y: number }): void
