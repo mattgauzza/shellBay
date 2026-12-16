@@ -98,7 +98,9 @@ test('a history damaged inside is set aside and filled from its backup', async (
     await until('the chat', async () => (await ask('search', { text: 'zebra' })).length === 1)
     await ask('save-collection', { name: 'Kept', items: [{ agent: 'claude', chatId: id(1) }] })
     const backups = path.join(h.home, 'backups')
-    for (const f of fs.existsSync(backups) ? fs.readdirSync(backups) : []) fs.rmSync(path.join(backups, f))
+    // a first backup may be on its way, under another name until it is whole
+    await until('the first backup', () => fs.existsSync(backups) && fs.readdirSync(backups).length > 0 && !fs.readdirSync(backups).some((f) => f.endsWith('.new')), 20_000)
+    for (const f of fs.readdirSync(backups)) fs.rmSync(path.join(backups, f))
     await ask('refresh')
     await until('the backup', () => fs.existsSync(backups) && fs.readdirSync(backups).some((f) => f.endsWith('.json')))
     const pid = h.pid()
