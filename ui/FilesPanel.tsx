@@ -7,8 +7,8 @@ const EVERY_MS = 3000
 const Lines = ({ added, removed }: { added: number | null; removed: number | null }) => <span className="lines">{!!added && <ins>+{added}</ins>} {!!removed && <del>-{removed}</del>}</span>
 
 /** What the session on screen is working with. */
-export function FilesPanel({ session, onClose, onError }: { session: Session; onClose(): void; onError(text: string): void }) {
-  const [view, setView] = useState<FilesView | null>(null), [opening, setOpening] = useState(false), { id } = session
+export function FilesPanel({ session, onClose, onReview, onError }: { session: Session; onClose(): void; onReview(): void; onError(text: string): void }) {
+  const [view, setView] = useState<FilesView | null>(null), { id } = session
   useEffect(() => {
     let off = false, timer: ReturnType<typeof setTimeout>
     const look = async () => {
@@ -36,12 +36,6 @@ export function FilesPanel({ session, onClose, onError }: { session: Session; on
     </section>
   )
   const show = (file: string, ask = false) => void bay.view(id, file, ask).then((wrong) => { if (wrong) onError(wrong) }, (e) => onError(e.message))
-  const review = async () => {
-    setOpening(true)
-    const wrong = await bay.review(id).catch((e) => String(e.message))
-    setOpening(false)
-    if (wrong) onError(wrong)
-  }
   const agent = isAgent(session)
   return (
     <aside className="files" aria-label="Files">
@@ -50,7 +44,7 @@ export function FilesPanel({ session, onClose, onError }: { session: Session; on
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
       {!view ? <p className="opening"><i className="spin" />Looking at the files</p> : <>
-        {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button disabled={opening} onClick={() => void review()}>{opening ? 'Opening' : 'Review'}</button>}</div>}
+        {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}
         <div className="scroll">
           {view.shown.length > 0 && (
             <section>

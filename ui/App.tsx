@@ -8,6 +8,7 @@ import { NewSession } from './NewSession.tsx'
 import { History } from './History.tsx'
 import { Palette, type Command } from './Palette.tsx'
 import { Prompts, type Open } from './Prompts.tsx'
+import { Review } from './Review.tsx'
 import { hostOf, Sidebar } from './Sidebar.tsx'
 import { closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
 import { Tabs } from './Tabs.tsx'
@@ -15,6 +16,7 @@ import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
 import { useRecent } from './useRecent.ts'
 import { copyText, pasteText, shown, Terminal } from './Terminal.tsx'
+import { WindowButtons } from './WindowButtons.tsx'
 
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
 const width0 = (n: number) => clamp(n, 200, 520), font0 = (n: number) => clamp(n, 9, 26)
@@ -25,6 +27,7 @@ const UNDO_MS = 10_000
 const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 
 export function App({ info }: { info: Info }) {
+  const [reviewing, setReviewing] = useState<string | null>(null)
   const filesKey = info.popped ? 'files alone' : 'files'
   const { sessions: everything, popped, projects, link, linkText, saving, history, epoch } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
@@ -186,6 +189,7 @@ export function App({ info }: { info: Info }) {
             // after the last tab means before whatever follows this project in the list
             tryTo(bay.ask('move', { id, before: before ?? list[list.findIndex((s) => s.id === tabs.at(-1)!.id) + 1]?.id ?? null }))
           }} /> : <h1>shellBay</h1>}
+          <WindowButtons />
         </header>
         {now && !inHistory && (
           <div className="address">
@@ -208,7 +212,8 @@ export function App({ info }: { info: Info }) {
         {historyTab && <History hidden={!inHistory} project={project} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
         {inHistory ? null
           : away ? <div className="empty"><p>This session is in its own window.</p><button onClick={() => bay.popOut(now.id)}>Show it</button></div>
-          : now ? <div className="work"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />{files && <FilesPanel session={now} onClose={() => setFiles(false)} onError={(text) => setToast({ text })} />}</div>
+          : now && reviewing === now.id ? <Review session={now} onClose={() => setReviewing(null)} />
+          : now ? <div className="work"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />{files && <FilesPanel session={now} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch ? <div className="empty"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}

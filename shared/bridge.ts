@@ -38,6 +38,7 @@ export type FilesView = {
   /** False when the agent does not record what it reads. */
   readsKnown: boolean
 }
+export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
 export type Info = { home: string; folder: string; build: number; keys: Record<string, string>; popped: string | null; project: string | null }
 export type Event =
   | { t: 'sessions'; sessions: Session[]; popped: string[]; projects: string[] }
@@ -79,8 +80,8 @@ export type Bay = {
   /** Opens a picture or document with what Windows uses for it, or asks which program to use. */
   view(id: string, file: string, ask?: boolean): Promise<string | null>
   files(id: string): Promise<FilesView | null>
-  /** Opens the changed files as comparisons in VS Code. The text says what went wrong, if anything. */
-  review(id: string): Promise<string | null>
+  /** What changed since the last commit, file by file. */
+  review(id: string): Promise<Compared[]>
   openLink(url: string): void
   openKeys(): void
   installPage(agent: string): void
@@ -92,4 +93,5 @@ export type Bay = {
   popProject(root: string, at?: { x: number; y: number }): void
   /** Closes one of shellBay's own windows, so what it shows is listed in the main window again. */
   putBack(own: string): void
+  window(what: 'smallest' | 'largest' | 'close'): void
 }

@@ -1,5 +1,6 @@
 pub mod asked;
 pub mod home;
+pub mod logs;
 pub mod project;
 pub mod start;
 pub mod text;

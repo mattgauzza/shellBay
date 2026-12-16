@@ -85,9 +85,14 @@ button.icon.wide { width: 100% }
 
 /* the session on screen */
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
-.bar { gap: 8px; padding: 0 calc(100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 8px) 0 14px }
+.window-buttons { display: flex; align-self: stretch; flex: none; margin-left: auto }
+.bar .window-buttons button { width: 46px; min-height: 0; height: 40px; padding: 0; border: 0; border-radius: 0; display: grid; place-items: center }
+.window-buttons svg { width: 10px; height: 10px; fill: none; stroke: var(--text); stroke-width: 1 }
+.window-buttons button:hover { background: var(--on) }
+.bar .window-buttons .shut:hover { background: #c42b1c }
 /* tabs, as in a browser: the one in front joins the bar under it */
 .bar { align-items: flex-end; gap: 4px; padding-left: 8px; background: var(--side) }
+.bar .window-buttons { margin-top: -1px }
 .bar h1 { align-self: center }
 .tabs { min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none }
 .tab { -webkit-app-region: no-drag; position: relative; flex: 0 1 auto; width: 220px; min-width: 96px; height: 34px; display: flex; align-items: center; border-radius: 8px 8px 0 0; color: var(--soft) }
@@ -242,3 +247,28 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .collect { padding: 12px 8px }
 .collect ~ .moment { margin-bottom: 12px }
 .collect ~ .moment .past.timeless { padding-left: 8px }
+
+/* what changed, instead of the terminal */
+.review { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr) }
+.review > div { min-height: 0; display: flex; flex-direction: column }
+.review header { flex: none; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 12px; border-bottom: 1px solid var(--line) }
+.review header span { flex: 1; min-width: 0; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.review .names { background: var(--side); border-right: 1px solid var(--line) }
+.review .names .scroll { padding: 6px }
+.review .scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
+.review .scroll:focus-visible { outline: none }
+.review .file { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; padding: 6px 8px; border: 0; text-align: left }
+.review .file[aria-current=true] { background: var(--on) }
+.review .file b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.review .file > span:last-child { grid-column: 1 / -1; color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.review ins { color: var(--green); text-decoration: none }
+.review del { color: var(--red); text-decoration: none }
+.review .change { background: var(--term) }
+.review .change p { padding: 16px }
+.review table { border-collapse: collapse; min-width: 100%; font: 13px/1.5 'Cascadia Mono', Consolas, monospace; user-select: text }
+.review td { padding: 0 }
+.review td:not(:last-child) { width: 1%; min-width: 44px; padding: 0 8px; color: #7a93a3; text-align: right; user-select: none }
+.review pre { margin: 0; padding: 0 12px; font: inherit; tab-size: 4 }
+.review .in { background: #1d3d35 }
+.review .out { background: #46302f }
+.review .at { background: var(--side); color: var(--soft) }

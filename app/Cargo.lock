@@ -2926,6 +2926,8 @@ dependencies = [
  "tiny_http",
  "tokio",
  "uuid",
+ "webview2-com",
+ "windows-core",
  "windows-sys 0.101.0",
  "winreg",
 ]

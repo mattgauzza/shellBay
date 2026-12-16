@@ -1,0 +1,63 @@
+import { Channel, invoke } from '@tauri-apps/api/core'
+import type { Bay, Event } from '../shared/bridge.ts'
+import { DEFAULTS } from './keys.ts'
+
+const ask = (name: string, ...args: unknown[]) => invoke<any>('ask', { name, args })
+const tell = (name: string, ...args: unknown[]) => void invoke('tell', { name, args })
+const MUCH = 64_000
+
+/** What was typed goes out in order: what comes while one piece is on its way joins the next. */
+let typed: [string, string][] = [], sending = false
+async function send() {
+  if (sending) return
+  sending = true
+  while (typed.length) {
+    const id = typed[0][0], end = typed.findIndex((t) => t[0] !== id), part = typed.splice(0, end < 0 ? typed.length : end)
+    await invoke('tell', { name: 'write', args: [id, part.map((t) => t[1]).join('')] }).catch(() => {})
+  }
+  sending = false
+}
+
+let hear: (e: Event) => void = () => {}
+const events = () => {
+  const c = new Channel<Event[]>()
+  c.onmessage = (group) => {
+    let size = 0
+    for (const e of group) { if (e.t === 'data' || e.t === 'snapshot') size += e.data.length; hear(e) }
+    const took = () => void invoke('took'), term = (window as any).shellbayTerminal
+    // the next group waits until the terminal has drawn this one, so heavy output never piles up here
+    if (size > MUCH && term) term.write('', took)
+    else took()
+  }
+  return c
+}
+
+const bay: Bay = {
+  info: () => ask('info'),
+  installed: () => ask('installed'),
+  recent: () => ask('recent'),
+  elsewhere: () => ask('elsewhere'),
+  ready: () => void invoke('ready', { events: events() }),
+  onEvent: (f) => { hear = f },
+  ask: (t, o) => ask('ask', t, o),
+  history: (t, o) => ask('history', t, o),
+  write: (id, data) => { typed.push([id, data]); void send() },
+  resize: (id, cols, rows) => tell('resize', id, cols, rows),
+  pickFolder: (at) => ask('pickFolder', at),
+  filesExist: (id, names) => ask('filesExist', id, names),
+  openFile: (id, name) => tell('openFile', id, name),
+  view: (id, file, choose) => ask('view', id, file, choose),
+  files: (id) => ask('files', id),
+  review: (id) => ask('review', id),
+  openLink: (url) => tell('openLink', url),
+  openKeys: () => tell('openKeys', DEFAULTS),
+  installPage: (agent) => tell('installPage', agent),
+  restartKeeper: () => tell('restartKeeper'),
+  copy: (text) => tell('copy', text),
+  paste: () => ask('paste'),
+  popOut: (id, at) => tell('popOut', id, at),
+  popProject: (root, at) => tell('popProject', root, at),
+  putBack: (own) => tell('putBack', own),
+  window: (what) => tell('window', what)
+}
+Object.assign(globalThis, { bay })

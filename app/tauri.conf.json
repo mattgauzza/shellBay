@@ -1,0 +1,38 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "shellBay",
+  "version": "0.2.0",
+  "identifier": "app.shellbay.desktop.rust",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "../resources/icon.ico"
+    ],
+    "publisher": "GauzzaLLC",
+    "resources": {
+      "../resources/conpty/conpty.dll": "conpty/conpty.dll",
+      "../resources/conpty/OpenConsole.exe": "conpty/OpenConsole.exe",
+      "../resources/icon.ico": "icon.ico"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

@@ -1,1 +1,268 @@
-pub fn run() {}
+//! The part a person sees. It holds no sessions: those are the keeper's, so closing or losing it ends nothing.
+mod drag;
+mod files;
+mod link;
+mod open;
+mod recent;
+mod tray;
+mod windows;
+
+use crate::base::{home::{self, NO_WINDOW}, start::{ensure_keeper, stop_keeper}, types::{Session, Status}, win, wire::{self, Fault, Heard}};
+use link::Link;
+use serde_json::{Value, json};
+use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
+use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, async_runtime as work};
+use tokio::{sync::Notify, time::{sleep, timeout}};
+use windows::{Page, Windows, project_key};
+
+/// More than are shown, because those already in shellBay are left out.
+const RECENT: usize = 60;
+const WAIT: Duration = Duration::from_secs(10);
+/// How much output may wait for a page before the keeper is made to wait too.
+const BEHIND: usize = 4_000_000;
+/// What a window may ask the keeper to do. Quitting is only in the tray menu.
+const ASKS: [&str; 10] = ["create", "reopen", "close", "undo", "rename", "move", "seen", "forget", "attach", "detach"];
+const HISTORY: [&str; 10] = ["days", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection"];
+const INSTALL: [(&str, &str); 3] = [("claude", "https://code.claude.com/docs"), ("codex", "https://github.com/openai/codex"), ("copilot", "https://github.com/github/copilot-cli")];
+
+pub struct Shell {
+    app: AppHandle, home: PathBuf, windows: Windows, keeper: Link, history: Link, files: files::Watch, tray: OnceLock<tray::Tray>,
+    sessions: Mutex<HashMap<String, Session>>,
+    /// "ready", "lost" or "version", with the reason.
+    state: Mutex<(&'static str, String)>,
+    /// One of shellBay's own windows that is being dragged.
+    moving: Mutex<Option<String>>,
+    restart: Notify, quitting: AtomicBool,
+}
+fn shell(app: &AppHandle) -> Arc<Shell> { app.state::<Arc<Shell>>().inner().clone() }
+fn text(v: Option<&Value>) -> &str { v.and_then(Value::as_str).unwrap_or("") }
+
+pub fn run() {
+    let home = home::home();
+    let _ = fs::create_dir_all(&home);
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("no threads");
+    work::set(runtime.handle().clone());
+    let asked: Arc<OnceLock<AppHandle>> = Arc::default();
+    if !only_one(&runtime, &home, asked.clone()) { return }
+    let at = home.clone();
+    let app = tauri::Builder::default().invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
+        let app = app.handle().clone();
+        let s = Arc::new(Shell {
+            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), state: Mutex::new(("lost", String::new())),
+            keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
+        });
+        app.manage(s.clone());
+        let _ = s.tray.set(tray::Tray::start(&app)?);
+        let _ = asked.set(app);
+        work::spawn(s.clone().keep_connected());
+        work::spawn(s.clone().keep_history());
+        std::thread::spawn({ let s = s.clone(); move || { s.windows.open(None, None); } });
+        std::thread::spawn(move || drag::watch(s));
+        Ok(())
+    }).build(tauri::generate_context!()).expect("the window system did not start");
+    // sessions and the tray stay when the last window is closed
+    app.run(|_, e| if let RunEvent::ExitRequested { api, code: None, .. } = e { api.prevent_exit() });
+}
+
+/// One copy for each home. A second one asks the first to come forward, and ends.
+fn only_one(runtime: &tokio::runtime::Runtime, home: &Path, app: Arc<OnceLock<AppHandle>>) -> bool {
+    runtime.block_on(async {
+        let hear = move |h| if let (Heard::Said(_, m), Some(app)) = (h, app.get()) && m["t"] == "open" { let s = shell(app); std::thread::spawn(move || s.open(None)); };
+        if wire::serve(home, "app", hear).is_ok() { return true }
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(u32::MAX); }
+        if let Ok(p) = wire::connect(home, "app", |_| {}).await { p.send(&json!({ "t": "open" })); sleep(Duration::from_millis(300)).await }
+        false
+    })
+}
+
+impl Shell {
+    async fn keep_connected(self: Arc<Self>) {
+        while !self.quitting.load(Relaxed) {
+            let s = self.clone();
+            match ensure_keeper(&self.home, move |h| s.heard(h)).await {
+                Ok(_) => { self.keeper.closed().await; if !self.quitting.load(Relaxed) { self.say_link("lost", "") } }
+                Err(Fault::Version) => { self.say_link("version", ""); self.restart.notified().await; let _ = work::spawn_blocking(stop_keeper).await; }
+                Err(e) => { self.say_link("lost", match &e { Fault::Auth(t) => t, _ => "" }); sleep(Duration::from_secs(2)).await }
+            }
+        }
+    }
+    async fn keep_history(self: Arc<Self>) {
+        loop {
+            let s = self.clone();
+            // it starts a moment after the keeper does
+            let there = wire::connect(&self.home, "history", move |h| if let Some(m) = s.history.heard(h) { s.windows.all(&m) }).await.is_ok();
+            if there { self.history.closed().await } else { sleep(Duration::from_millis(200)).await }
+        }
+    }
+    fn say_link(&self, state: &'static str, why: &str) {
+        *self.state.lock().unwrap() = (state, why.into());
+        self.windows.all(&json!({ "t": "link", "state": state, "text": why }));
+    }
+    fn list(&self) -> Vec<Session> { self.sessions.lock().unwrap().values().cloned().collect() }
+    fn session(&self, id: &str) -> Option<Session> { self.sessions.lock().unwrap().get(id).cloned() }
+    fn sessions_event(&self) -> Value { let (popped, projects) = self.windows.apart(); json!({ "t": "sessions", "sessions": self.list(), "popped": popped, "projects": projects }) }
+
+    fn heard(self: &Arc<Self>, h: Heard) {
+        let Some(m) = self.keeper.heard(h) else { return };
+        let tray = self.tray.get();
+        match m["t"].as_str().unwrap_or("") {
+            "data" | "snapshot" => {
+                self.windows.to_owner(&m);
+                // the keeper notices that nothing is read, and slows the program down
+                let mut waited = 0;
+                while self.windows.behind() > BEHIND && waited < 400 { waited += 1; std::thread::sleep(Duration::from_millis(5)) }
+                return;
+            }
+            "sessions" => {
+                let all: Vec<Session> = serde_json::from_value(m["sessions"].clone()).unwrap_or_default();
+                if let Some(t) = tray { for s in &all { t.changed(self, s, true) } }
+                *self.sessions.lock().unwrap() = all.into_iter().map(|s| (s.id.clone(), s)).collect();
+                *self.state.lock().unwrap() = ("ready", String::new());
+                self.windows.all(&self.sessions_event());
+            }
+            "session" => {
+                self.windows.all(&m);
+                let Ok(s) = serde_json::from_value::<Session>(m["session"].clone()) else { return };
+                if !s.open { self.windows.close(&format!("session={}", s.id)) }
+                self.sessions.lock().unwrap().insert(s.id.clone(), s.clone());
+                if let Some(t) = tray { t.changed(self, &s, false) }
+            }
+            "gone" => { let id = text(m.get("id")); self.sessions.lock().unwrap().remove(id); self.windows.all(&m); self.windows.close(&format!("session={id}")) }
+            _ => return self.windows.all(&m),
+        }
+        if let Some(t) = tray { t.draw(&self.app, &self.list()) }
+    }
+
+    /// Brings shellBay forward, and shows a session if one is named. Must not be called on the main thread.
+    fn open(&self, id: Option<&str>) {
+        let s = id.and_then(|id| self.session(id));
+        let own = s.as_ref().and_then(|s| self.windows.has(&format!("session={}", s.id)));
+        if let Some(l) = own { return self.windows.front(&l) }
+        let listing = s.as_ref().map(|s| format!("project={}", project_key(&s.project_root))).filter(|o| self.windows.has(o).is_some());
+        if let (Some(l), Some(s)) = (self.windows.open(listing, None), s) { self.windows.tell(&l, &json!({ "t": "show", "id": s.id })) }
+    }
+
+    fn quit(&self) {
+        let busy: Vec<Session> = self.list().into_iter().filter(|s| s.open && matches!(s.status, Status::Working | Status::NeedsYou | Status::Running | Status::Quiet)).collect();
+        if !busy.is_empty() {
+            let mut list = busy.iter().take(8).map(|s| format!("• {}", s.title)).collect::<Vec<_>>().join("\n");
+            if busy.len() > 8 { list += &format!("\nand {} more", busy.len() - 8) }
+            let what = if busy.len() == 1 { "this session".into() } else { format!("these {} sessions", busy.len()) };
+            let yes = "Quit and end them";
+            let said = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title("shellBay").set_description(format!("Quit and end {what}?\n\n{list}\n\nClosing the window instead keeps them running.")).set_buttons(rfd::MessageButtons::OkCancelCustom(yes.into(), "Cancel".into())).show();
+            if !matches!(said, rfd::MessageDialogResult::Ok) && said != rfd::MessageDialogResult::Custom(yes.into()) { return }
+        }
+        self.quitting.store(true, Relaxed);
+        self.keeper.send(&json!({ "t": "quit" }));
+        work::block_on(async { let _ = timeout(Duration::from_secs(8), self.keeper.closed()).await; });
+        self.app.exit(0);
+    }
+
+    fn pop_out(&self, own: String, at: Option<&Value>, scale: f64) {
+        let at = at.and_then(|a| Some(((a["x"].as_f64()? * scale) as i32, (a["y"].as_f64()? * scale) as i32)));
+        self.windows.open(Some(own), at);
+    }
+    fn target(&self, id: Option<&Value>, name: Option<&Value>) -> Option<PathBuf> { open::target_of(&self.session(text(id))?.cwd, name?.as_str()?) }
+
+    // ---- small settings
+    fn keys(&self) -> Value { fs::read_to_string(self.home.join("shortcuts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({})) }
+    fn last_folder(&self) -> String { fs::read_to_string(self.home.join("last-folder.txt")).ok().filter(|f| Path::new(f).is_dir()).unwrap_or_else(|| home::user_folder().display().to_string()) }
+}
+
+// ---- requests from windows. Only shellBay's own page can send them, and every value is checked.
+
+#[tauri::command]
+fn ready(window: WebviewWindow, app: AppHandle, events: Page) {
+    let s = shell(&app);
+    let (state, why) = s.state.lock().unwrap().clone();
+    let mut first = vec![json!({ "t": "link", "state": state, "text": why })];
+    if state == "ready" { first.push(s.sessions_event()) }
+    s.windows.ready(window.label(), events, first);
+}
+/// The page has shown the last group of events.
+#[tauri::command]
+fn took(window: WebviewWindow, app: AppHandle) { shell(&app).windows.took(window.label()) }
+
+/// Things that need no answer. They are done in the order they were sent.
+#[tauri::command]
+fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
+    let (s, label, scale) = (shell(&app), window.label().to_owned(), window.scale_factor().unwrap_or(1.));
+    let (a, b) = (args.first(), args.get(1));
+    match name.as_str() {
+        "write" => if let (Some(id), Some(data)) = (a.and_then(Value::as_str), b.and_then(Value::as_str)) { s.keeper.send(&json!({ "t": "write", "id": id, "data": data })) },
+        "resize" => if let (Some(id), Some(c), Some(r)) = (a.and_then(Value::as_str), b.and_then(Value::as_u64), args.get(2).and_then(Value::as_u64)) { s.keeper.send(&json!({ "t": "resize", "id": id, "cols": c, "rows": r })) },
+        "copy" => if let Some(t) = a.and_then(Value::as_str) { let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(t)); },
+        "window" => { let _ = match text(a) { "smallest" => window.minimize(), "largest" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() }, "close" => window.close(), _ => Ok(()) }; }
+        "restartKeeper" => if s.state.lock().unwrap().0 == "version" { s.restart.notify_one() },
+        "openLink" => open::browse(text(a)),
+        "installPage" => if let Some((_, url)) = INSTALL.iter().find(|i| i.0 == text(a)) { open::browse(url) },
+        // opening a window waits for this thread, so it cannot be done on it
+        _ => { std::thread::spawn(move || s.later(&name, &args, &label, scale)); }
+    }
+}
+impl Shell {
+    fn later(&self, name: &str, args: &[Value], _label: &str, scale: f64) {
+        let (a, b) = (args.first(), args.get(1));
+        match name {
+            "openFile" => if let Some(f) = self.target(a, b).filter(|f| f.is_file()) { open::look_at(&f) },
+            "openKeys" => {
+                let file = self.home.join("shortcuts.json");
+                if !file.exists() && let Some(d) = a.filter(|d| d.is_object()) { let _ = fs::write(&file, serde_json::to_string_pretty(d).unwrap_or_default()); }
+                open::look_at(&file)
+            }
+            "popOut" => if self.session(text(a)).is_some_and(|s| s.open) { self.pop_out(format!("session={}", text(a)), b, scale) },
+            "popProject" => { let key = project_key(text(a)); if self.list().iter().any(|s| s.open && project_key(&s.project_root) == key) { self.pop_out(format!("project={key}"), b, scale) } }
+            "putBack" => self.windows.close(text(a)),
+            _ => {}
+        }
+    }
+}
+
+async fn slow<T: serde::Serialize + Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<Value, Value> { work::spawn_blocking(f).await.map(|v| json!(v)).map_err(|_| json!({ "message": "That did not work" })) }
+
+/// Things that have an answer.
+#[tauri::command]
+async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<Value>) -> Result<Value, Value> {
+    let (s, label) = (shell(&app), window.label().to_owned());
+    let no = || Err(json!({ "message": "Not allowed", "code": "refused" }));
+    args.resize(args.len().max(3), Value::Null);
+    let id = args[0].as_str().unwrap_or("").to_owned();
+    match name.as_str() {
+        "info" => slow(move || json!({ "home": s.home, "folder": s.last_folder(), "build": win::build(), "keys": s.keys(), "popped": s.windows.holds(&label, "session="), "project": s.windows.holds(&label, "project=") })).await,
+        "installed" => slow(|| {
+            let has = |n: &str| Command::new("where.exe").arg(n).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
+            json!({ "claude": has("claude"), "codex": has("codex"), "copilot": has("copilot") })
+        }).await,
+        "elsewhere" => slow(recent::elsewhere).await,
+        "recent" => {
+            let mut chats = work::spawn_blocking(|| recent::recent(RECENT)).await.unwrap_or_default();
+            // the history knows more about which ones scripts started, but the list does not wait for it
+            let ids: Vec<_> = chats.iter().map(|c| c.chat_id.clone()).collect();
+            if let Ok(Ok(known)) = timeout(Duration::from_millis(400), s.history.ask("automated", json!({ "ids": ids }), WAIT)).await { chats.retain(|c| !known.as_array().is_some_and(|k| k.iter().any(|k| *k == c.chat_id))) }
+            Ok(json!(chats))
+        }
+        "ask" => {
+            let m = Some(args[1].take()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+            let session = text(m.get("id")).to_owned();
+            if !ASKS.contains(&id.as_str()) { return no() }
+            if id == "attach" { s.windows.own(&session, &label) }
+            if id == "detach" && !s.windows.disown(&session, &label) { return Ok(Value::Null) }
+            let folder = (id == "create").then(|| text(m.get("cwd")).to_owned());
+            let a = s.keeper.ask(&id, m, WAIT).await?;
+            if let Some(f) = folder { let _ = fs::write(s.home.join("last-folder.txt"), f); }
+            Ok(a)
+        }
+        "history" => if HISTORY.contains(&id.as_str()) { s.history.ask(&id, Some(args[1].take()).filter(Value::is_object).unwrap_or_else(|| json!({})), Duration::from_secs(15)).await } else { no() },
+        "pickFolder" => {
+            let d = rfd::FileDialog::new().set_title("Choose a folder").set_parent(&window);
+            let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };
+            slow(move || d.pick_folder()).await
+        }
+        "filesExist" => slow(move || args[1].as_array().into_iter().flatten().take(50).map(|n| s.target(args.first(), Some(n)).is_some_and(|f| f.is_file())).collect::<Vec<_>>()).await,
+        "files" => slow(move || { let q = s.session(&id)?; Some(s.files.look(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd })) }).await,
+        "view" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| open::view(&f, args[2] == true)).err()).await,
+        "review" => work::spawn_blocking(move || files::review(&s.session(&id).ok_or("That session is gone")?.cwd)).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
+        "paste" => slow(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()).await,
+        _ => no(),
+    }
+}

@@ -1,0 +1,277 @@
+//! What a session is working with: from the agent's log, and from git so that changes made by commands also show.
+use super::open::{resolve, shown, viewable};
+use crate::{base::{asked::files_under, home::{Homes, NO_WINDOW, homes}, logs::{Fact, Who, lines_of, patched}, text::is_chat_id, types::Agent}, re};
+use serde::Serialize;
+use serde_json::Value;
+use std::{collections::{HashMap, HashSet}, fs::{self, File}, io::{Read, Seek, SeekFrom}, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex}};
+
+const CHUNK: u64 = 1 << 20;
+const MOST_READ: u64 = 96 << 20;
+const MOST_ROWS: usize = 40;
+const MOST_COUNTED: usize = 60;
+const MOST_SHOWN: usize = 12;
+const COUNT_SIZE: u64 = 2 << 20;
+
+#[derive(Clone)]
+pub struct Asked { pub agent: Agent, pub chat: Option<String>, pub cwd: String }
+#[derive(Serialize)]
+pub struct Row { file: String, name: String, folder: String, added: Option<u64>, removed: Option<u64> }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View { root: String, branch: Option<String>, changed: usize, added: u64, removed: u64, shown: Vec<Row>, edited: Vec<Row>, read: Vec<Row>, others: Vec<Row>, more: usize, reads_known: bool }
+
+struct Use { file: PathBuf, edit: bool, at: u64 }
+struct Pointed { file: PathBuf, sure: bool, at: u64 }
+#[derive(Default)]
+struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64 }
+struct Change { file: PathBuf, added: Option<u64>, removed: Option<u64>, fresh: bool }
+struct Repo { root: PathBuf, branch: String, changes: Vec<Change> }
+
+fn key(f: &Path) -> String { f.to_string_lossy().to_lowercase() }
+
+/// A repository can name programs for git to run. Looking at a folder must not run them.
+fn git(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let out = Command::new("git").arg("-C").arg(cwd).args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "core.hooksPath=NUL"]).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).creation_flags(NO_WINDOW).output().ok()?;
+    out.status.success().then_some(out.stdout)
+}
+fn lossy(b: Option<Vec<u8>>) -> String { String::from_utf8_lossy(&b.unwrap_or_default()).into_owned() }
+
+/// The files one line of an agent's log says it used, and whether it changed them.
+fn uses_in(agent: Agent, line: &str) -> Vec<(String, bool)> {
+    let parse = |mark: &str| line.contains(mark).then(|| serde_json::from_str::<Value>(line).ok()).flatten().unwrap_or(Value::Null);
+    match agent {
+        Agent::Claude => parse("\"tool_use\"")["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_use").filter_map(|b| {
+            let file = b["input"]["file_path"].as_str().or_else(|| b["input"]["notebook_path"].as_str())?;
+            match b["name"].as_str()? { "Read" => Some((file.into(), false)), "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => Some((file.into(), true)), _ => None }
+        }).collect(),
+        Agent::Copilot => {
+            let m = parse("\"tool.execution_start\"");
+            let (Some(file), Some(tool)) = (m["data"]["arguments"]["path"].as_str(), m["data"]["toolName"].as_str()) else { return vec![] };
+            let edit = ["edit", "create", "str_replace", "insert", "write"].iter().any(|t| tool.starts_with(t));
+            if edit || tool == "view" { vec![(file.into(), edit)] } else { vec![] }
+        }
+        Agent::Codex => {
+            let m = parse("*** ");
+            let p = &m["payload"];
+            if !p["type"].as_str().is_some_and(|t| t.ends_with("_call")) { return vec![] }
+            patched(p["input"].as_str().or_else(|| p["arguments"].as_str()).unwrap_or("")).into_iter().map(|f| (f, true)).collect()
+        }
+        _ => vec![],
+    }
+}
+
+fn decoded(t: &str) -> String {
+    let (b, mut out, mut i) = (t.as_bytes(), vec![], 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| t.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+        out.push(hex.unwrap_or(b[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| t.into())
+}
+/// Files an agent points to in what it says, in order, and whether that alone makes them worth a look.
+fn pointed(agent: Agent, line: &str, cwd: &Path) -> Vec<(PathBuf, bool)> {
+    let mut out: Vec<(usize, PathBuf, bool)> = vec![];
+    for f in lines_of(agent, line) {
+        let Fact::Said { who: Who::Agent, text, .. } = f else { continue };
+        let text = text.as_str();
+        let mut add = |t: &str, at: usize, linked: bool| {
+            let t = t.trim();
+            let t = if t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:")) {
+                let Some(p) = tauri::Url::parse(t).ok().and_then(|u| u.to_file_path().ok()) else { return };
+                p.display().to_string()
+            } else if linked { decoded(t) } else { t.into() };
+            // an address, or a file on another PC. A single letter is a drive.
+            if re!(r"(?i)^[\\/]{2}|^[a-z][a-z0-9+.-]+:").is_match(&t).unwrap_or(true) { return }
+            let file = resolve(cwd, &re!(r"(\.\w+):\d+(:\d+)?$").replace(&t, "$1"));
+            if viewable(&file) { let sure = linked || shown(&file); out.push((at, file, sure)) }
+        };
+        for m in re!(r"\]\((?:<([^>\n]+)>|([^)\s]+))\)").captures_iter(text).flatten() { if let Some(g) = m.get(1).or_else(|| m.get(2)) { add(g.as_str(), g.start(), true) } }
+        for m in re!(r"`([^`\n]{3,300})`").captures_iter(text).flatten() { add(&m[1], m.get(0).map_or(0, |g| g.start()), false) }
+        for m in re!(r#"[A-Za-z]:[\\/][^<>:"|?*\n\r`]{1,300}?\.[A-Za-z0-9]{2,10}(?![\w.\\/])"#).find_iter(text).flatten() { add(m.as_str(), m.start(), false) }
+        for m in re!(r"(?<![\w\\/:])(?:~[\\/]|\.{1,2}[\\/])?(?:[\w@.+-]{1,120}[\\/]){0,40}[\w@+-][\w@.+-]{0,120}\.[A-Za-z]\w{0,9}(?![\w\\/])").find_iter(text).flatten() { add(m.as_str(), m.start(), false) }
+    }
+    out.sort_by_key(|x| x.0);
+    out.into_iter().map(|(_, f, s)| (f, s)).collect()
+}
+
+#[derive(Default)]
+pub struct Watch { logs: Mutex<HashMap<String, Arc<Mutex<Log>>>> }
+impl Watch {
+    pub fn look(&self, q: &Asked) -> View { self.look_in(q, &homes()) }
+    fn look_in(&self, q: &Asked, at: &Homes) -> View {
+        let cwd = Path::new(&q.cwd);
+        let (log, repo) = std::thread::scope(|s| { let r = s.spawn(|| repo(cwd)); (self.read(q, at), r.join().unwrap_or(None)) });
+        let log = log.as_ref().map(|l| l.lock().unwrap());
+        let mut uses: Vec<&Use> = log.as_ref().map_or(vec![], |l| l.uses.values().collect());
+        uses.sort_by_key(|u| std::cmp::Reverse(u.at));
+        let wrote: HashSet<String> = uses.iter().filter(|u| u.edit).map(|u| key(&u.file)).collect();
+        let mut points: Vec<&Pointed> = log.as_ref().map_or(vec![], |l| l.shown.values().filter(|p| p.sure || wrote.contains(&key(&p.file))).collect());
+        points.sort_by_key(|p| std::cmp::Reverse(p.at));
+        let root = repo.as_ref().map_or(cwd, |r| &r.root);
+        let changes: &[Change] = repo.as_ref().map_or(&[], |r| &r.changes);
+        let by: HashMap<String, &Change> = changes.iter().map(|c| (key(&c.file), c)).collect();
+        let row = |file: &Path| {
+            let (c, folder) = (by.get(&key(file)), file.parent().unwrap_or(file));
+            Row { file: file.display().to_string(), name: name(file), folder: inside(root, folder).unwrap_or_else(|| folder.display().to_string()), added: c.and_then(|c| c.added), removed: c.and_then(|c| c.removed) }
+        };
+        let others: Vec<&Change> = changes.iter().filter(|c| !wrote.contains(&key(&c.file))).collect();
+        View {
+            root: root.display().to_string(), branch: repo.as_ref().map(|r| r.branch.clone()), changed: changes.len(), added: changes.iter().filter_map(|c| c.added).sum(), removed: changes.iter().filter_map(|c| c.removed).sum(),
+            shown: points.iter().filter(|p| p.file.is_file()).take(MOST_SHOWN).map(|p| row(&p.file)).collect(),
+            edited: uses.iter().filter(|u| u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
+            read: uses.iter().filter(|u| !u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
+            others: others.iter().take(MOST_ROWS).map(|c| row(&c.file)).collect(), more: others.len().saturating_sub(MOST_ROWS), reads_known: matches!(q.agent, Agent::Claude | Agent::Copilot),
+        }
+    }
+
+    /// Reads what was added to the chat's log since the last look.
+    fn read(&self, q: &Asked, at: &Homes) -> Option<Arc<Mutex<Log>>> {
+        let chat = q.chat.as_deref().filter(|c| is_chat_id(c) && q.agent.chats())?;
+        let name = format!("{:?} {chat}", q.agent);
+        let there = self.logs.lock().unwrap().get(&name).cloned();
+        let log = match there {
+            Some(l) => l,
+            None => { let file = find(q.agent, chat, at)?; self.logs.lock().unwrap().entry(name).or_insert_with(|| Arc::new(Mutex::new(Log { file, ..Log::default() }))).clone() }
+        };
+        let mut l = log.lock().unwrap();
+        l.catch_up(q.agent, Path::new(&q.cwd));
+        drop(l);
+        Some(log)
+    }
+}
+impl Log {
+    fn catch_up(&mut self, agent: Agent, cwd: &Path) -> Option<()> {
+        let mut f = File::open(&self.file).ok()?;
+        let size = f.metadata().ok()?.len();
+        if size < self.offset { *self = Log { file: std::mem::take(&mut self.file), ..Log::default() } }
+        if size - self.offset > MOST_READ { self.offset = size - MOST_READ; self.rest.clear() }
+        f.seek(SeekFrom::Start(self.offset)).ok()?;
+        while self.offset < size {
+            let mut b = std::mem::take(&mut self.rest);
+            let n = f.by_ref().take(CHUNK.min(size - self.offset)).read_to_end(&mut b).unwrap_or(0);
+            self.offset += n as u64;
+            self.rest = b.split_off(b.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1));
+            for line in b.split(|c| *c == b'\n').map(String::from_utf8_lossy).filter(|s| !s.is_empty()) { self.line(agent, &line, cwd) }
+            if n == 0 { break }
+        }
+        Some(())
+    }
+    fn line(&mut self, agent: Agent, line: &str, cwd: &Path) {
+        for (file, sure) in pointed(agent, line, cwd) {
+            self.count += 1;
+            let (k, at) = (key(&file), self.count);
+            let sure = sure || self.shown.get(&k).is_some_and(|p| p.sure);
+            self.shown.insert(k, Pointed { file, sure, at });
+        }
+        for (file, edit) in uses_in(agent, line) {
+            let file = resolve(cwd, &file);
+            if file.to_string_lossy().starts_with(r"\\") { continue }
+            self.count += 1;
+            let (k, at) = (key(&file), self.count);
+            let edit = edit || self.uses.get(&k).is_some_and(|u| u.edit);
+            self.uses.insert(k, Use { file, edit, at });
+        }
+    }
+}
+fn name(file: &Path) -> String { file.file_name().unwrap_or_default().to_string_lossy().into() }
+/// A folder as seen from the project's, with capitals not counting. None when it is somewhere else.
+fn inside(root: &Path, folder: &Path) -> Option<String> {
+    let (r, mut f) = (root.components(), folder.components());
+    for c in r { if !f.next()?.as_os_str().eq_ignore_ascii_case(c.as_os_str()) { return None } }
+    Some(f.as_path().display().to_string().replace('\\', "/"))
+}
+
+/// The log of one chat.
+pub fn find(agent: Agent, chat: &str, at: &Homes) -> Option<PathBuf> {
+    match agent {
+        Agent::Copilot => Some(at.copilot.join("session-state").join(chat).join("events.jsonl")).filter(|f| f.is_file()),
+        Agent::Claude => fs::read_dir(at.claude.join("projects")).ok()?.flatten().map(|d| d.path().join(format!("{chat}.jsonl"))).find(|f| f.is_file()),
+        Agent::Codex => { let mut out = vec![]; files_under(&at.codex.join("sessions"), &|n| n.ends_with(&format!("{chat}.jsonl")), &mut out); out.pop() }
+        _ => None,
+    }
+}
+
+fn repo(cwd: &Path) -> Option<Repo> {
+    let top = String::from_utf8(git(cwd, &["rev-parse", "--show-toplevel"])?).ok()?;
+    let root = std::path::absolute(top.trim()).ok()?;
+    let (branch, stats, fresh) = std::thread::scope(|s| {
+        let b = s.spawn(|| git(&root, &["branch", "--show-current"]));
+        let f = s.spawn(|| git(&root, &["ls-files", "--others", "--exclude-standard", "-z"]));
+        (b.join().ok().flatten(), git(&root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", "HEAD"]), f.join().ok().flatten())
+    });
+    let mut changes = vec![];
+    for line in lossy(stats).split('\0') {
+        let mut p = line.splitn(3, '\t');
+        if let (Some(a), Some(r), Some(name)) = (p.next(), p.next(), p.next()) { changes.push(Change { file: resolve(&root, name), added: a.parse().ok(), removed: r.parse().ok(), fresh: false }) }
+    }
+    for (i, name) in lossy(fresh).split('\0').filter(|n| !n.is_empty()).enumerate() {
+        let file = resolve(&root, name);
+        let small = i < MOST_COUNTED && fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() < COUNT_SIZE);
+        let lines = small.then(|| fs::read(&file).ok()).flatten().filter(|b| !b.contains(&0)).map(|b| (b.iter().filter(|c| **c == b'\n').count() + usize::from(b.last().is_some_and(|c| *c != b'\n'))) as u64);
+        changes.push(Change { file, added: lines, removed: lines.map(|_| 0), fresh: true });
+    }
+    let branch = lossy(branch).trim().to_owned();
+    Some(Repo { root, branch: if branch.is_empty() { "no branch".into() } else { branch }, changes })
+}
+
+#[derive(Serialize)]
+pub struct Compared {
+    file: String, name: String, folder: String, added: Option<u64>, removed: Option<u64>,
+    /// Lines in git's way of writing a comparison. Empty when the file is not text.
+    text: String,
+    cut: bool,
+}
+/// What changed since the last commit, file by file, to show inside shellBay.
+pub fn review(cwd: &str) -> Result<Vec<Compared>, String> {
+    const MOST: usize = 200;
+    const LONGEST: usize = 200_000;
+    let r = repo(Path::new(cwd)).ok_or("This folder has no earlier version to compare with")?;
+    let mut left = 4_000_000usize;
+    Ok(r.changes.iter().take(MOST).map(|c| {
+        let path = inside(&r.root, &c.file).unwrap_or_default();
+        let mut text = if c.added.is_none() || left == 0 { String::new() } else if c.fresh {
+            let body = lossy(fs::read(&c.file).ok());
+            format!("@@ -0,0 +1,{} @@\n{}", body.lines().count(), body.lines().map(|l| format!("+{l}\n")).collect::<String>())
+        } else {
+            let whole = lossy(git(&r.root, &["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "HEAD", "--", &format!(":(literal){path}")]));
+            whole.find("\n@@ ").map_or_else(String::new, |i| whole[i + 1..].to_owned())
+        };
+        let cut = text.len() > LONGEST;
+        if cut { let mut n = LONGEST; while !text.is_char_boundary(n) { n -= 1 } text.truncate(n) }
+        left = left.saturating_sub(text.len());
+        Compared { file: c.file.display().to_string(), name: name(&c.file), folder: path.rsplit_once('/').map_or("", |p| p.0).into(), added: c.added, removed: c.removed, text, cut }
+    }).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_session_shows_what_it_uses_and_points_to() {
+        let dir = std::env::temp_dir().join(format!("shellbay-test-files-{}", std::process::id()));
+        let (chat, work) = ("11111111-2222-4333-8444-555555555555", dir.join("work"));
+        let logs = dir.join("claude").join("projects").join("p");
+        fs::create_dir_all(&logs).unwrap();
+        fs::create_dir_all(work.join("src")).unwrap();
+        assert!(git(&work, &["init", "-q"]).is_some());
+        fs::write(work.join("src").join("a.ts"), "one\ntwo\n").unwrap();
+        fs::write(work.join("my shot.png"), "x").unwrap();
+        fs::write(work.join("notes.md"), "x").unwrap();
+        let w = work.display().to_string().replace('\\', "\\\\");
+        let say = |t: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{t}"}},{{"type":"tool_use","name":"Edit","input":{{"file_path":"{w}\\src\\a.ts"}}}},{{"type":"tool_use","name":"Read","input":{{"file_path":"{w}\\r.ts"}}}}]}}}}"#) + "\n";
+        let log = logs.join(format!("{chat}.jsonl"));
+        fs::write(&log, say(&format!("See {w}\\\\my shot.png and notes.md and gone.png"))).unwrap();
+        let (at, watch) = (Homes { claude: dir.join("claude"), codex: dir.join("x"), copilot: dir.join("x") }, Watch::default());
+        let q = Asked { agent: Agent::Claude, chat: Some(chat.into()), cwd: work.display().to_string() };
+        let names = |r: &[Row]| r.iter().map(|r| format!("{}/{}", r.folder, r.name)).collect::<Vec<_>>();
+        let v = watch.look_in(&q, &at);
+        assert_eq!((names(&v.shown), names(&v.edited), names(&v.read)), (vec!["/my shot.png".into()], vec!["src/a.ts".into()], vec!["/r.ts".into()]));
+        assert_eq!((v.changed, v.edited[0].added, names(&v.others)), (3, Some(2), vec!["/my shot.png".to_owned(), "/notes.md".into()]));
+        fs::write(&log, fs::read_to_string(&log).unwrap() + &say("Read [the notes](notes.md)")).unwrap();
+        assert_eq!(names(&watch.look_in(&q, &at).shown), ["/notes.md", "/my shot.png"]);
+        let r = review(&q.cwd).unwrap();
+        assert!(r.iter().any(|c| c.name == "a.ts" && c.text == "@@ -0,0 +1,2 @@\n+one\n+two\n"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

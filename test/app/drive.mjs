@@ -41,11 +41,11 @@ async function attach(target) {
   }
 }
 
-export async function launch(home, exe = path.join(root, 'node_modules/electron/dist/electron.exe'), args = [root]) {
-  const port = await freePort(), env = { ...process.env, SHELLBAY_HOME: home, SHELLBAY_QUIET: '1', SHELLBAY_HISTORY: process.env.SHELLBAY_HISTORY ?? '0' }
-  delete env.ELECTRON_RUN_AS_NODE
+export const EXE = process.env.SHELLBAY_EXE ?? path.join(root, 'app/target/debug/shellbay.exe')
+export async function launch(home, exe = EXE) {
+  const port = await freePort(), env = { ...process.env, SHELLBAY_HOME: home, SHELLBAY_QUIET: '1', SHELLBAY_HISTORY: process.env.SHELLBAY_HISTORY ?? '0', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding` }
   const log = fs.openSync(path.join(home, 'app-test.log'), 'a')
-  const p = spawn(exe, [...args, `--remote-debugging-port=${port}`], { env, stdio: ['ignore', log, log] })
+  const p = spawn(exe, [], { env, stdio: ['ignore', log, log] })
   const pages = async () => (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => [])).filter((t) => t.type === 'page')
   const page = async (match = (t) => !t.url.includes('#')) => attach(await until('a window', async () => (await pages()).find(match)))
   return { pid: p.pid, pages, page, killTree: () => { try { execFileSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { /* it already ended */ } } }
@@ -53,7 +53,7 @@ export async function launch(home, exe = path.join(root, 'node_modules/electron/
 
 /** Ends this test's keeper, and with it every session. */
 export async function endKeeper(home) {
-  const { connect } = await import('../../src/shared/wire.ts')
+  const { connect } = await import('../client/wire.ts')
   process.env.SHELLBAY_HOME = home
   const peer = await connect(home).catch(() => null)
   if (peer) { peer.send({ t: 'quit' }); await new Promise((r) => peer.onClose(r)) }

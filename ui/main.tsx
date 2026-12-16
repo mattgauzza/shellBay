@@ -1,3 +1,4 @@
+import './bay.ts'
 import '@fontsource-variable/hanken-grotesk'
 import '@xterm/xterm/css/xterm.css'
 import { Component, type ReactNode } from 'react'

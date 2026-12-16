@@ -1,7 +1,7 @@
 use crate::base::{home::homes, win};
 use serde_json::Value;
 
-pub struct Other { pub pid: u32, pub began: u64, pub chat: String, pub name: String, pub busy: bool }
+pub struct Other { pub pid: u32, pub began: u64, pub chat: String, pub busy: bool }
 
 /// The Claudes running on this PC, from the list Claude keeps of its sessions.
 pub fn claudes() -> Vec<Other> {
@@ -10,6 +10,6 @@ pub fn claudes() -> Vec<Other> {
         let (pid, noted) = (u32::try_from(m["pid"].as_u64()?).ok().filter(|p| *p > 0)?, &m["procStart"]);
         // a leftover file can name a process number that something else uses now
         let (began, noted) = (win::started(pid)?, noted.as_u64().or_else(|| noted.as_str()?.parse().ok())?);
-        (began.abs_diff(noted) <= 50_000_000).then(|| Other { pid, began, chat: m["sessionId"].as_str().unwrap_or("").into(), name: m["name"].as_str().unwrap_or("").into(), busy: m["status"] != "idle" })
+        (began.abs_diff(noted) <= 50_000_000).then(|| Other { pid, began, chat: m["sessionId"].as_str().unwrap_or("").into(), busy: m["status"] != "idle" })
     }).collect()
 }
