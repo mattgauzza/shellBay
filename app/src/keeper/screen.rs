@@ -3,7 +3,9 @@ use crate::base::types::Size;
 use alacritty_terminal::{Term, event::{Event, EventListener}, grid::{Dimensions, Grid}, index::{Column, Line}, term::{Config, TermMode, cell::{Cell, Flags}}, vte::ansi::{Color, NamedColor, Processor, Rgb, StdSyncHandler}};
 use std::{fmt::Write, sync::{Arc, Mutex}};
 
-const HISTORY: usize = 2000;
+/// Lines kept for an agent, which has its own record of the chat, and for everything else, which has none.
+pub const FEW: usize = 2000;
+pub const MANY: usize = 10_000;
 const TEXT: Rgb = Rgb { r: 0xe8, g: 0xee, b: 0xf2 };
 const BEHIND: Rgb = Rgb { r: 0x13, g: 0x20, b: 0x2a };
 
@@ -51,9 +53,9 @@ impl Alerts {
 
 pub struct Screen { term: Term<Ear>, parser: Processor<StdSyncHandler>, ear: Ear, alerts: Alerts, pub size: Size }
 impl Screen {
-    pub fn new(size: Size) -> Self {
+    pub fn new(size: Size, lines: usize) -> Self {
         let ear = Ear::default();
-        Self { term: Term::new(Config { scrolling_history: HISTORY, ..Config::default() }, &Dim(size), ear.clone()), parser: Processor::new(), ear, alerts: Alerts::default(), size }
+        Self { term: Term::new(Config { scrolling_history: lines, ..Config::default() }, &Dim(size), ear.clone()), parser: Processor::new(), ear, alerts: Alerts::default(), size }
     }
     pub fn feed(&mut self, text: &str) -> Vec<Said> {
         self.parser.advance(&mut self.term, text.as_bytes());
@@ -162,7 +164,7 @@ mod tests {
     #[test]
     fn a_snapshot_draws_the_same_screen() {
         for text in ["plain\r\n\x1b[1;31mred\x1b[0m and \x1b[38;2;1;2;3;48;5;4mcolor\x1b[0m", &"a long line that wraps around twice, really 日本語 ok\r\n".repeat(9), "one\r\ntwo\x1b[?1049hsecond screen\x1b[3;4Hhere", "\x1b[2;3H\x1b[?25l\x1b[?2004h\x1b[7mpen", ""] {
-            let (mut a, mut b) = (Screen::new(SIZE), Screen::new(SIZE));
+            let (mut a, mut b) = (Screen::new(SIZE, FEW), Screen::new(SIZE, FEW));
             a.feed(text);
             let shot = a.snapshot();
             b.feed(&shot);
@@ -175,7 +177,7 @@ mod tests {
     }
     #[test]
     fn questions_are_answered_and_alerts_heard() {
-        let mut s = Screen::new(SIZE);
+        let mut s = Screen::new(SIZE, FEW);
         assert_eq!(s.feed("\x1b]11;?\x1b\\"), [Said::Answer("\x1b]11;rgb:1313/2020/2a2a\x1b\\".into())]);
         assert!(matches!(&s.feed("\x1b[6n")[..], [Said::Answer(a)] if a == "\x1b[1;1R"));
         assert_eq!(s.feed("\x1b]0;Title\x07"), [Said::Title("Title".into())]);

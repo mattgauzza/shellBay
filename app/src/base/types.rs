@@ -17,6 +17,22 @@ pub enum Status { NeedsYou, Working, Running, Quiet, Done, Idle, #[default] Ende
 #[serde(rename_all = "lowercase")]
 pub enum TitleBy { User, Agent, #[default] Default }
 
+/// Where a session runs when that is not this PC.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Remote {
+    /// As in the SSH settings, or name@address.
+    pub host: String,
+    /// On the server. Empty for its usual one.
+    pub folder: String,
+    /// The chat shellBay gave the agent there.
+    pub chat: Option<String>,
+    /// The port forward this session carries.
+    pub tunnel: Option<String>,
+    /// The connection dropped.
+    pub lost: bool,
+}
+
 /// Times are in milliseconds since 1970, as the window expects.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -34,6 +50,7 @@ pub struct Session {
     /// The question or error behind the status, when known.
     pub note: String,
     pub chat_id: Option<String>,
+    pub remote: Option<Remote>,
     pub created_at: i64,
     pub ended_at: Option<i64>,
     pub exit_code: Option<i64>,

@@ -29,15 +29,15 @@ fn library() -> io::Result<&'static Library> {
 
 /// Slows a program down while its output is not being taken.
 #[derive(Default)]
-pub struct Gate { state: Mutex<(usize, HashSet<String>)>, moved: Condvar }
-const PAUSE_AT: usize = 1_000_000;
+pub struct Gate { /** How much was passed on and not taken yet. Below zero when it is taken before it is counted, which can happen. */ state: Mutex<(isize, HashSet<String>)>, moved: Condvar }
+const PAUSE_AT: isize = 1_000_000;
 impl Gate {
     fn pass(&self, n: usize) {
         let mut s = self.state.lock().unwrap();
-        s.0 += n;
+        s.0 += n as isize;
         while s.0 > PAUSE_AT || !s.1.is_empty() { s = self.moved.wait(s).unwrap() }
     }
-    pub fn taken(&self, n: usize) { self.state.lock().unwrap().0 -= n; self.moved.notify_all() }
+    pub fn taken(&self, n: usize) { self.state.lock().unwrap().0 -= n as isize; self.moved.notify_all() }
     pub fn hold(&self, reason: &str, on: bool) {
         let mut s = self.state.lock().unwrap();
         if on { s.1.insert(reason.into()); } else { s.1.remove(reason); }
@@ -155,4 +155,12 @@ unsafe fn launch(console: Console, file: &Path, args: &[String], cwd: &str, env:
 #[test]
 fn arguments_survive_quoting() {
     assert_eq!(command_line(Path::new(r"C:\a b\x.exe"), &["".into(), r#"say "hi""#.into(), r"C:\dir x\".into(), "plain".into()]), r#""C:\a b\x.exe" "" "say \"hi\"" "C:\dir x\\" plain"#);
+}
+
+#[test]
+fn output_can_be_taken_before_it_is_counted() {
+    let g = Gate::default();
+    g.taken(10);
+    g.pass(10);
+    assert_eq!(g.state.lock().unwrap().0, 0);
 }

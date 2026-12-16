@@ -8,17 +8,21 @@ mod reports;
 mod saved;
 mod screen;
 pub mod status;
+mod tunnels;
 
 use crate::{base::{asked::{codex_asked, request}, home, now, text::clean_line, types::*, win, wire::{self, Heard, Peer}}, re};
 use pty::Pty;
 use reports::{Codex, Reports, last_words};
-use screen::{Said, Screen};
+use screen::{FEW, MANY, Said, Screen};
 use serde_json::{Value, json};
 use status::{Signal, State};
+use tunnels::Tunnels;
 use std::{collections::{HashMap, HashSet}, fs, io::Write, path::{Path, PathBuf}, sync::mpsc::{self, RecvTimeoutError, Sender}, time::{Duration, Instant}};
 
 const TICK: Duration = Duration::from_millis(500);
 const ALONE: Duration = Duration::from_secs(30);
+/// How often what a command prints is kept while it runs.
+const KEEP: i64 = 30_000;
 const BACKLOG_HOLD: usize = 4_000_000;
 
 pub struct Refused(pub String, pub &'static str);
@@ -33,6 +37,7 @@ enum Msg {
     Output { id: String, run: u64, text: String },
     Over { id: String, run: u64, code: i64 },
     Asked(String, String),
+    Tunnel { id: String, run: u64, said: tunnels::Said },
     Saved(bool),
     /// The history cannot run, and why.
     NoHistory(String),
@@ -49,12 +54,14 @@ struct Live {
     /// It is asking whether to trust the folder, which agents do before they report anything.
     trust: bool,
     heard: bool, sent_at: i64,
+    /// When it began, and when what it printed was last kept.
+    began: i64, kept: i64,
 }
 /// A session whose program is being started, with what was asked of it and what it printed meanwhile.
 struct Starting { run: u64, size: Size, waiting: Vec<(u64, Value)>, early: Vec<Msg> }
 
 struct Keeper {
-    home: PathBuf, me: Sender<Msg>, saver: Sender<Vec<Session>>, reports: Reports,
+    home: PathBuf, me: Sender<Msg>, saver: Sender<Vec<Session>>, reports: Reports, tunnels: Tunnels,
     peers: HashMap<u64, (Peer, HashSet<String>)>,
     /// shellBay's own helpers. They hear what windows hear, but do not keep the keeper alive.
     helpers: HashMap<u64, Peer>, no_history: Option<String>,
@@ -102,7 +109,7 @@ pub fn run() {
     let sessions = saved::read(&home);
     saved::tidy(&home, &sessions);
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -117,15 +124,23 @@ pub fn run() {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        if std::mem::take(&mut k.tunnels.changed) { k.tell(&json!({ "t": "tunnels", "tunnels": k.tunnels.list() })) }
         k.let_go();
         if ticked.elapsed() >= TICK { ticked = Instant::now(); k.safely(Keeper::watch) }
-        if !k.peers.is_empty() || !k.live.is_empty() || !k.starting.is_empty() { alone = Instant::now() } else if alone.elapsed() > ALONE { break }
+        if !k.peers.is_empty() || !k.live.is_empty() || !k.starting.is_empty() || k.tunnels.active() { alone = Instant::now() } else if alone.elapsed() > ALONE { break }
     }
     k.save();
     drop(k);
     let _ = saving.join();
     let _ = fs::remove_file(home.join("keeper.json"));
     pipes.shutdown_timeout(Duration::from_millis(200));
+}
+
+/// Writes down everything a session's screen still has, so that it outlives the program and the keeper.
+fn keeping(home: &Path, id: &str, screen: &mut Screen) -> impl FnOnce() + Send + 'static + use<> {
+    let s = saved::Screen { cols: screen.size.cols, rows: screen.size.rows, data: screen.snapshot(), text: screen.text() };
+    let (home, id) = (home.to_owned(), id.to_owned());
+    move || if let Err(e) = saved::keep_screen(&home, &id, &s) { log(&home, &format!("could not keep what was printed: {e}")) }
 }
 
 impl Keeper {
@@ -154,6 +169,7 @@ impl Keeper {
         match m {
             Msg::Pipe(Heard::Joined(p)) => {
                 p.send(&json!({ "t": "sessions", "sessions": self.sessions }));
+                p.send(&json!({ "t": "tunnels", "tunnels": self.tunnels.list() }));
                 if self.save_failed { p.send(&json!({ "t": "saving", "ok": false })) }
                 if let Some(why) = &self.no_history { p.send(&json!({ "t": "history", "ok": false, "text": why })) }
                 self.peers.insert(p.id, (p, HashSet::new()));
@@ -165,6 +181,7 @@ impl Keeper {
             Msg::Output { id, run, text } => self.output(&id, run, text),
             Msg::Over { id, run, code } => self.over(&id, run, code),
             Msg::Asked(id, text) => self.change(&id, true, |s| s.asked = text),
+            Msg::Tunnel { id, run, said } => self.tunnels.heard(&id, run, said),
             Msg::NoHistory(why) => { self.tell(&json!({ "t": "history", "ok": false, "text": why })); self.no_history = Some(why) }
             Msg::Saved(ok) => if ok == self.save_failed { self.save_failed = !ok; self.tell(&json!({ "t": "saving", "ok": ok })) },
         }
@@ -215,14 +232,19 @@ impl Keeper {
         self.runs += 1;
         let (run, me) = (self.runs, self.me.clone());
         self.starting.insert(id.into(), Starting { run, size, waiting: vec![], early: vec![] });
+        let forward = s.remote.as_ref().and_then(|r| self.tunnels.get(r.tunnel.as_deref()?).ok()).map(tunnels::forward);
         // Windows may check the program first, which can take seconds
         std::thread::spawn(move || {
             let made = (|| {
-                let p = launch::plan(s.agent, &s.command, s.chat_id.as_deref().filter(|_| resume), resume, hooks.map_err(|e| e.to_string())?)?;
+                let p = match &s.remote {
+                    Some(r) => launch::remote(r, &s.command, resume, forward.as_ref().map_or(&[], |f| f))?,
+                    None => launch::plan(s.agent, &s.command, s.chat_id.as_deref().filter(|_| resume), resume, hooks.map_err(|e| e.to_string())?)?,
+                };
+                let cwd = if s.remote.is_some() { home::user_folder().display().to_string() } else { s.cwd.clone() };
                 let mut env = launch::fresh_env();
                 env.extend(p.env.into_iter().chain([("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
                 let (a, b, x, y) = (me.clone(), me.clone(), s.id.clone(), s.id.clone());
-                let pty = Pty::start(&p.file, &p.args, &s.cwd, &env, size, move |text| { let _ = a.send(Msg::Output { id: x.clone(), run, text }); }, move |code| { let _ = b.send(Msg::Over { id: y, run, code }); }).map_err(|e| e.to_string())?;
+                let pty = Pty::start(&p.file, &p.args, &cwd, &env, size, move |text| { let _ = a.send(Msg::Output { id: x.clone(), run, text }); }, move |code| { let _ = b.send(Msg::Over { id: y, run, code }); }).map_err(|e| e.to_string())?;
                 Ok((pty, p.chat))
             })();
             let _ = me.send(Msg::Started { id: s.id, run, made });
@@ -238,12 +260,12 @@ impl Keeper {
             }
             Ok((pty, chat)) => {
                 let Some(s) = self.session(id) else { return pty.kill() };
-                let (agent, open) = (s.agent, s.open);
+                let (agent, open, far) = (s.agent, s.open, s.remote.is_some());
                 let mut state = State::new(agent, now());
-                state.chat = chat.clone();
+                if !far { state.chat = chat.clone() }
                 if self.quitting { pty.kill() }
-                self.live.insert(id.into(), Live { run, pty, screen: Screen::new(begun.size), state, codex: (agent == Agent::Codex).then(Codex::default), group: String::new(), last_output: now(), tail: String::new(), closing: (!open).then(|| Instant::now() + actions::UNDO), prompt_seen: false, answered: false, stop_at: 0, trust: false, heard: false, sent_at: 0 });
-                self.change(id, true, |s| s.chat_id = chat);
+                self.live.insert(id.into(), Live { run, pty, screen: Screen::new(begun.size, if agent.chats() { FEW } else { MANY }), state, codex: (agent == Agent::Codex).then(Codex::default), group: String::new(), last_output: now(), tail: String::new(), closing: (!open).then(|| Instant::now() + actions::UNDO), prompt_seen: false, answered: false, stop_at: 0, trust: false, heard: false, sent_at: 0, began: now(), kept: now() });
+                self.change(id, true, |s| if let Some(r) = &mut s.remote { r.chat = chat } else { s.chat_id = chat });
             }
         }
         for m in begun.early { self.take(m) }
@@ -256,7 +278,7 @@ impl Keeper {
         let said = l.screen.feed(&text);
         l.pty.gate.taken(text.len());
         l.group += &text;
-        if self.sessions.iter().any(|s| s.id == id && s.url.is_none() && !s.agent.chats()) {
+        if self.sessions.iter().any(|s| s.id == id && s.url.is_none() && s.remote.is_none() && !s.agent.chats()) {
             l.tail += &text;
             let mut cut = l.tail.len().saturating_sub(4000);
             while !l.tail.is_char_boundary(cut) { cut += 1 }
@@ -293,14 +315,20 @@ impl Keeper {
         self.reports.forget(id);
         // what a command printed is kept, because nothing else has it
         if self.session(id).is_some_and(|s| !s.agent.chats()) {
-            let s = saved::Screen { cols: l.screen.size.cols, rows: l.screen.size.rows, data: l.screen.snapshot(), text: l.screen.text() };
-            let (home, id) = (self.home.clone(), id.to_owned());
-            let write = move || if let Err(e) = saved::keep_screen(&home, &id, &s) { log(&home, &format!("could not keep what was printed: {e}")) };
+            let write = keeping(&self.home, id, &mut l.screen);
             if self.quitting { write() } else { std::thread::spawn(write); }
         }
         if self.session(id).is_some_and(|s| s.open) { self.last.insert(id.into(), (l.screen.snapshot(), l.screen.size)); }
         let cut = self.quitting; // it did not fail: shellBay ended it
-        self.change(id, true, |s| { s.status = Status::Ended; s.note = String::new(); s.ended_at = Some(now()); s.exit_code = (!cut).then_some(code); s.interrupted |= cut });
+        self.change(id, true, |s| {
+            (s.status, s.note, s.ended_at, s.exit_code) = (Status::Ended, String::new(), Some(now()), (!cut).then_some(code));
+            s.interrupted |= cut;
+            if let Some(r) = &mut s.remote {
+                r.lost = !cut && code == 255; // what ssh itself ends with
+                // the agent did not know the chat, so the next start begins a new one
+                if !r.lost && code != 0 && now() - l.began < 10_000 { s.started = false }
+            }
+        });
     }
 
     fn flush(&mut self) {
@@ -327,9 +355,11 @@ impl Keeper {
     /// Looks at every running session for what it does not report by itself. Called twice a second.
     fn watch(&mut self) {
         let at = now();
+        self.tunnels.tick();
         for id in self.live.keys().cloned().collect::<Vec<_>>() {
             let Some((agent, weak)) = self.session(&id).map(|s| (s.agent, s.weak)) else { continue };
             let Some(l) = self.live.get_mut(&id) else { continue };
+            if !agent.chats() && at - l.kept > KEEP && l.last_output > l.kept { l.kept = at; std::thread::spawn(keeping(&self.home, &id, &mut l.screen)); }
             if l.closing.is_some_and(|t| Instant::now() >= t) { l.closing = None; l.pty.kill() }
             let (output, mut then) = ((l.last_output > l.state.output_at).then_some(l.last_output), vec![]);
             let seen = if agent.chats() && (!l.heard || l.state.prompt.is_some() || l.stop_at > 0) { l.screen.visible() } else { String::new() };

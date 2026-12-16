@@ -1,4 +1,4 @@
-use crate::{base::{text::is_chat_id, types::Agent}, re};
+use crate::{base::{text::is_chat_id, types::{Agent, Remote}}, re};
 use fancy_regex::Regex;
 use std::{collections::BTreeMap, env, path::PathBuf, sync::OnceLock};
 
@@ -80,6 +80,41 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
     Ok(Plan { file, args: strings(&["-NoLogo", "-Command", &script]), env, chat: id })
 }
 
+/// Windows' own ssh. SHELLBAY_SSH is for the tests.
+pub fn ssh() -> Result<PathBuf, String> {
+    let file = env::var_os("SHELLBAY_SSH").map_or_else(|| PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join(r"System32\OpenSSH\ssh.exe"), PathBuf::from);
+    if file.is_file() { Ok(file) } else { Err("Windows’ OpenSSH client is not installed. It is under Optional features in Windows’ Settings.".into()) }
+}
+/// A name from the SSH settings, or name@address. Never something ssh would read as an option.
+pub fn host_ok(host: &str) -> bool { host.len() <= 255 && re!(r"^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*@)?[A-Za-z0-9_][A-Za-z0-9_.-]*$").is_match(host).unwrap_or(false) }
+
+/// For a server's shell, which takes everything between single quotes as it is.
+fn quoted(t: &str) -> String { format!("'{}'", t.replace('\'', r"'\''")) }
+
+/// A session on a server: its command runs there in the person's own shell, so that it is found as usual.
+pub fn remote(r: &Remote, command: &str, resume: bool, forward: &[String]) -> Result<Plan, String> {
+    if !host_ok(&r.host) { return Err("That is not the name of a server".into()) }
+    let agent = agent_of(command);
+    let named = own_chat(agent);
+    let mut chat = r.chat.clone().filter(|c| resume && is_chat_id(c));
+    let mut run = if chat.is_some() { named.replace_all(command, "").into_owned() } else { command.to_owned() };
+    match (agent, &chat) {
+        (Agent::Claude | Agent::Copilot, Some(c)) => run += &format!(" --resume={c}"),
+        (Agent::Claude | Agent::Copilot, None) if !named.is_match(command).unwrap_or(false) => { let c = uuid::Uuid::new_v4().to_string(); run += &format!(" --session-id={c}"); chat = Some(c) }
+        // its ID is only known on the server, so it shows its own list
+        (Agent::Codex, _) if resume => run = format!("{} resume", named.replace_all(command, "")),
+        _ => {}
+    }
+    let go = match r.folder.trim() { "" | "~" => String::new(), f => format!("cd {} && ", f.strip_prefix("~/").map_or_else(|| quoted(f), |rest| format!("~/{}", quoted(rest)))) };
+    let shell = r#"exec "${SHELL:-/bin/sh}""#;
+    let line = match (go.is_empty(), run.trim()) { (true, "") => None, (_, "") => Some(format!("{go}{shell} -l")), (_, c) => Some(format!("{go}{shell} -lic {}", quoted(c))) };
+    let mut args: Vec<String> = ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=ask"].map(String::from).into();
+    args.extend(forward.iter().cloned());
+    args.extend(["--".into(), r.host.clone()]);
+    args.extend(line);
+    Ok(Plan { file: ssh()?, args, env: vec![], chat })
+}
+
 /// The environment a newly opened terminal would get, even if shellBay has been running for weeks.
 pub fn fresh_env() -> Env {
     use winreg::{RegKey, enums::*, types::FromRegValue};
@@ -137,6 +172,21 @@ mod tests {
         assert!(own.chat.is_none() && own.args[2].starts_with("claude -c\n"));
         assert!(plan(Agent::Claude, "claude", Some("x; rm"), true, Hooks::default()).is_err());
         assert_eq!(plan(Agent::Codex, "codex resume --last", Some(ID), true, Hooks::default()).map(|p| sent(&p)[9..].to_vec()).unwrap(), ["resume", ID]);
+    }
+    #[test]
+    fn a_server_gets_one_quoted_command() {
+        let line = |folder: &str, command: &str, chat: Option<&str>| {
+            let r = Remote { host: "me@box".into(), folder: folder.into(), chat: chat.map(Into::into), ..Remote::default() };
+            let p = remote(&r, command, chat.is_some(), &[]).unwrap();
+            let at = p.args.iter().position(|a| a == "--").unwrap();
+            p.args[at + 1..].to_vec()
+        };
+        assert_eq!(line("", "", None), ["me@box"]);
+        assert_eq!(line("~/my app", "", None)[1], r#"cd ~/'my app' && exec "${SHELL:-/bin/sh}" -l"#);
+        assert_eq!(line("/x'; rm -rf /'", "echo 'hi'", None)[1], r#"cd '/x'\''; rm -rf /'\''' && exec "${SHELL:-/bin/sh}" -lic 'echo '\''hi'\'''"#);
+        assert_eq!(line("", "claude --resume old", Some(ID))[1], format!(r#"exec "${{SHELL:-/bin/sh}}" -lic 'claude --resume={ID}'"#));
+        assert!(line("", "claude", None)[1].contains("claude --session-id="));
+        for bad in ["-oProxyCommand=x", "a b", "", "a@-b", "a;b"] { assert!(!host_ok(bad), "{bad}") }
     }
     #[test]
     fn skipping_permissions_is_noticed() {
