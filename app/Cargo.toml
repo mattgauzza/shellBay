@@ -34,4 +34,4 @@ winreg = "0.56.0"
 zstd = "0.14.5"
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }

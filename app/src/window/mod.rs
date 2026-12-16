@@ -38,6 +38,8 @@ pub struct Shell {
     /// One of shellBay's own windows that is being dragged.
     moving: Mutex<Option<String>>,
     restart: Notify, quitting: AtomicBool,
+    /// The question before quitting is on screen.
+    asking: AtomicBool,
 }
 fn shell(app: &AppHandle) -> Arc<Shell> { app.state::<Arc<Shell>>().inner().clone() }
 fn text(v: Option<&Value>) -> &str { v.and_then(Value::as_str).unwrap_or("") }
@@ -53,7 +55,7 @@ pub fn run() {
     let app = tauri::Builder::default().invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), state: Mutex::new(("lost", String::new())),
+            windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -164,6 +166,12 @@ impl Shell {
     }
 
     fn quit(&self) {
+        if self.asking.swap(true, Relaxed) { return }
+        if self.sure() { self.end() }
+        self.asking.store(false, Relaxed);
+    }
+    /// Asks first when something would be cut off.
+    fn sure(&self) -> bool {
         let busy: Vec<Session> = self.list().into_iter().filter(|s| s.open && matches!(s.status, Status::Working | Status::NeedsYou | Status::Running | Status::Quiet)).collect();
         if !busy.is_empty() {
             let mut list = busy.iter().take(8).map(|s| format!("• {}", s.title)).collect::<Vec<_>>().join("\n");
@@ -171,8 +179,11 @@ impl Shell {
             let what = if busy.len() == 1 { "this session".into() } else { format!("these {} sessions", busy.len()) };
             let yes = "Quit and end them";
             let said = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title("shellBay").set_description(format!("Quit and end {what}?\n\n{list}\n\nClosing the window instead keeps them running.")).set_buttons(rfd::MessageButtons::OkCancelCustom(yes.into(), "Cancel".into())).show();
-            if !matches!(said, rfd::MessageDialogResult::Ok) && said != rfd::MessageDialogResult::Custom(yes.into()) { return }
+            return matches!(said, rfd::MessageDialogResult::Ok) || said == rfd::MessageDialogResult::Custom(yes.into());
         }
+        true
+    }
+    fn end(&self) {
         self.quitting.store(true, Relaxed);
         self.keeper.send(&json!({ "t": "quit" }));
         work::block_on(async { let _ = timeout(Duration::from_secs(8), self.keeper.closed()).await; });
