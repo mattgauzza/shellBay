@@ -1,7 +1,8 @@
 //! What the agents write in their logs.
-use super::{asked::typed, types::Agent};
+use super::{asked::{files_under, typed}, home::Homes, types::Agent};
 use crate::re;
 use serde_json::Value;
+use std::{fs, path::PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Who { You, Agent, Ran, File }
@@ -29,6 +30,16 @@ pub fn time(text: &str) -> i64 {
 pub fn queued(m: &Value) -> String {
     let a = &m["attachment"];
     if m["type"] == "attachment" && a["type"] == "queued_command" && a["commandMode"] == "prompt" { typed(a["prompt"].as_str().unwrap_or("")) } else { String::new() }
+}
+
+/// The log of one chat.
+pub fn log_of(agent: Agent, chat: &str, at: &Homes) -> Option<PathBuf> {
+    match agent {
+        Agent::Copilot => Some(at.copilot.join("session-state").join(chat).join("events.jsonl")).filter(|f| f.is_file()),
+        Agent::Claude => fs::read_dir(at.claude.join("projects")).ok()?.flatten().map(|d| d.path().join(format!("{chat}.jsonl"))).find(|f| f.is_file()),
+        Agent::Codex => { let mut out = vec![]; files_under(&at.codex.join("sessions"), &|n| n.ends_with(&format!("{chat}.jsonl")), &mut out); out.pop() }
+        _ => None,
+    }
 }
 
 fn s(v: &Value) -> &str { v.as_str().unwrap_or("") }

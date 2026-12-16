@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react'
 import type { FileRow, FilesView } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { isAgent } from './store.ts'
+import { Usage, type Busy } from './Usage.tsx'
 
 const EVERY_MS = 3000
 const Lines = ({ added, removed }: { added: number | null; removed: number | null }) => <span className="lines">{!!added && <ins>+{added}</ins>} {!!removed && <del>-{removed}</del>}</span>
 
 /** What the session on screen is working with. */
-export function FilesPanel({ session, onClose, onReview, onError }: { session: Session; onClose(): void; onReview(): void; onError(text: string): void }) {
-  const [view, setView] = useState<FilesView | null>(null), { id } = session
+export function FilesPanel({ session, busy, onClose, onReview, onError }: { session: Session; busy: Busy | null; onClose(): void; onReview(): void; onError(text: string): void }) {
+  const [view, setView] = useState<FilesView | null>(null), [tab, setTab] = useState(() => localStorage.getItem('panel') ?? 'files'), { id } = session
+  const turn = (t: string) => { setTab(t); localStorage.setItem('panel', t) }
   useEffect(() => {
     let off = false, timer: ReturnType<typeof setTimeout>
     const look = async () => {
@@ -43,7 +45,8 @@ export function FilesPanel({ session, onClose, onReview, onError }: { session: S
         <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view?.branch && <span>Branch: {view.branch}</span>}</div>
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
-      {!view ? <p className="opening"><i className="spin" />Looking at the files</p> : <>
+      <div className="views" role="group" aria-label="Show">{[['files', 'Files'], ['usage', 'Usage']].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
+      {tab === 'usage' ? <Usage session={session} busy={busy} /> : !view ? <p className="opening"><i className="spin" />Looking at the files</p> : <>
         {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}
         <div className="scroll">
           {view.shown.length > 0 && (

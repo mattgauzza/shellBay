@@ -7,12 +7,13 @@ mod db;
 mod folder;
 mod importer;
 mod moments;
+mod reading;
 mod search;
 mod settings;
 #[cfg(test)]
 mod tests;
 
-use crate::base::{home::{self, homes}, now, types::{Session, Status}, wire::{self, Heard, Peer}};
+use crate::base::{home::{self, homes}, now, text::is_chat_id, types::{Agent, Session, Status}, wire::{self, Heard, Peer}};
 use copies::{Copies, size_of};
 use db::{Done, open_db};
 use importer::Options;
@@ -224,6 +225,11 @@ impl Desk {
             "drop-collection" => { moments::drop_collection(db, id)?; changed(Value::Null) }
             "refresh" => { let _ = self.reader.send(Do::Refresh); Ok(Value::Null) }
             "reading" => Ok(self.at.progress.lock().unwrap().clone()),
+            "read" => {
+                let agent = serde_json::from_value::<Agent>(m["agent"].clone()).ok().filter(|a| a.chats()).ok_or("That is not a chat")?;
+                let chat = Some(text(m, "chatId")).filter(|c| is_chat_id(c)).ok_or("That is not a chat")?;
+                reading::page(db, &self.copies, agent, chat, number(&m["upto"]).map(|n| n.max(0) as u64))
+            }
             "put-back" => Ok(json!(self.copies.put_back(db, text(m, "chatId"))?)),
             "storage" => {
                 let file = |n: &str| fs::metadata(self.at.dir.join(n)).map_or(0, |m| m.len());

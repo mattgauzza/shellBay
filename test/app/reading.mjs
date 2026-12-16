@@ -1,0 +1,48 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { endKeeper, launch, newHome, until } from './drive.mjs'
+
+const shots = process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots')
+const ID = '00000001-0000-4000-8000-000000000000'
+
+test('A chat can be read as a page, with what it used, and a command keeps what it printed', async () => {
+  const home = newHome(), shop = path.join(home, 'shop'), folder = path.join(home, 'c', 'projects', 'a')
+  fs.mkdirSync(shop); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(shop, 'cart.ts'), 'x')
+  // a stand-in for Claude, so nothing here talks to the real one
+  const bin = path.join(home, 'bin'); fs.mkdirSync(bin); fs.writeFileSync(path.join(bin, 'claude.cmd'), '@echo off\r\necho pretend claude\r\nping -n 120 127.0.0.1 >nul\r\n')
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: path.join(home, 'c'), CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p'), SHELLBAY_HISTORY: '1' })
+  const at = new Date(Date.now() - 3_600_000).toISOString(), use = (n) => ({ id: `m${n}`, model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_creation_input_tokens: 990, cache_read_input_tokens: 41_000, output_tokens: 250 } })
+  const lines = [
+    { type: 'user', entrypoint: 'cli', cwd: shop, message: { content: 'Why is the total <b>off</b>?' } },
+    { type: 'assistant', message: { ...use(1), content: [{ type: 'tool_use', name: 'Bash', input: { command: 'npm test' } }, { type: 'tool_use', name: 'Read', input: { file_path: path.join(shop, 'cart.ts') } }] } },
+    { type: 'assistant', message: { ...use(2), content: [{ type: 'text', text: '## Rounding\n\nEach line was **rounded** first. See [cart.ts](cart.ts) and [the docs](https://example.com/a).\n\n![pixel](https://example.com/pixel.png)\n\n<img src="https://example.com/x.png" onerror="window.bad=1"><script>window.bad=1</script>\n\n| a | b |\n|---|---|\n| 1 | 2 |' }] } },
+    { type: 'ai-title', aiTitle: 'Cart total' }
+  ]
+  fs.writeFileSync(path.join(folder, `${ID}.jsonl`), lines.map((l) => JSON.stringify({ timestamp: at, ...l })).join('\n') + '\n')
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    const click = (text, within = 'body') => p.eval(`const b=[...document.querySelectorAll(${q(within + ' button')})].find(b=>b.innerText.trim()===${q(text)});if(!b)throw new Error('no button '+${q(text)});b.click()`)
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const id = await p.eval(`const s=await bay.ask('create',{command:${q(`& '${path.join(bin, 'claude.cmd')}'`)},chatId:${q(ID)},cwd:${q(shop)},title:'Cart total'});return s.id`)
+    await p.eval(`document.querySelector('[data-session]').click()`)
+    await until('how much it uses', async () => /% CPU, \d+ MB/.test(await p.eval(`return document.querySelector('.address').innerText`)), 30_000)
+    await click('Usage', '.files')
+    await until('its numbers', async () => /In its context\s*42K[\s\S]*Sent\s*2K[\s\S]*82K[\s\S]*500[\s\S]*claude-opus-5-5[\s\S]*Memory\s*\d+ MB/.test(await p.eval(`return document.querySelector('.files').innerText`)))
+    await p.shot(path.join(shots, 'usage.png'))
+    await click('Read', '.address')
+    await until('the page', async () => /Why is the total <b>off<\/b>\?[\s\S]*Ran 1 command, used 1 file[\s\S]*Rounding/.test(await p.eval(`return document.querySelector('.reading-view')?.innerText??''`)))
+    assert.deepEqual(await p.eval(`const r=document.querySelector('.reading-view');return [r.querySelectorAll('img,script').length,!!window.bad,r.querySelectorAll('td').length,[...r.querySelectorAll('button.link')].map(b=>b.innerText)]`), [0, false, 2, ['cart.ts']], 'nothing is loaded and nothing runs')
+    await p.shot(path.join(shots, 'reading.png'))
+    await click('Terminal', '.address')
+    await until('the terminal again', () => p.eval(`return !!document.querySelector('.term')&&!document.querySelector('.reading-view')`))
+
+    const cmd = await p.eval(`return (await bay.ask('create',{command:'1..300 | % { "line $_" }',cwd:${q(shop)}})).id`)
+    await until('it to end and be kept', () => p.eval(`return /line 1\\n[\\s\\S]*line 300$/.test(await bay.output(${q(cmd)})??'')`), 40_000)
+    assert.ok(fs.existsSync(path.join(home, 'screens', `${cmd}.zst`)))
+    assert.equal(await p.eval(`return await bay.output(${q(id)})`), null, 'what is running is not kept yet')
+    p.close()
+  } finally { app.killTree(); await endKeeper(home) }
+})

@@ -1,6 +1,6 @@
 //! Questions for Windows about processes.
 use std::{collections::HashMap, mem::zeroed};
-use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE}, System::{Diagnostics::ToolHelp::*, Threading::*}};
+use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE}, System::{Diagnostics::ToolHelp::*, ProcessStatus::*, Threading::*}};
 
 struct Process(HANDLE);
 impl Process {
@@ -25,9 +25,9 @@ pub fn end(pid: u32, began: u64) -> bool {
     p.began() == Some(began) && unsafe { TerminateProcess(p.0, 1) != 0 && WaitForSingleObject(p.0, 3000) == 0 }
 }
 
-/// Ends a process and everything it started that is still connected to it.
-pub fn end_tree(pid: u32) {
-    let Some(began) = started(pid) else { return };
+/// A process and everything it started that is still connected to it, with when each began.
+fn tree(pid: u32) -> Vec<(u32, u64)> {
+    let Some(began) = started(pid) else { return vec![] };
     let mut under: HashMap<u32, Vec<u32>> = HashMap::new();
     unsafe {
         let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -46,7 +46,27 @@ pub fn end_tree(pid: u32) {
         for &c in under.get(&parent).into_iter().flatten() { if let Some(b) = started(c) && b >= born && !tree.iter().any(|t| t.0 == c) { tree.push((c, b)) } }
         at += 1;
     }
-    for (p, b) in tree { end(p, b); }
+    tree
+}
+pub fn end_tree(pid: u32) { for (p, b) in tree(pid) { end(p, b); } }
+
+/// What a process and everything it started use. Processor time is in milliseconds, all cores together.
+#[derive(serde::Serialize)]
+pub struct Load { cpu: u64, memory: u64, processes: usize, cores: usize }
+pub fn load(pid: u32) -> Option<Load> {
+    let all = tree(pid);
+    let (mut cpu, mut memory) = (0, 0);
+    for (p, _) in &all {
+        let Some(h) = Process::open(*p, PROCESS_QUERY_LIMITED_INFORMATION) else { continue };
+        unsafe {
+            let (mut a, mut b, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) = zeroed();
+            let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+            if GetProcessTimes(h.0, &mut a, &mut b, &mut kernel, &mut user) != 0 { cpu += (n(kernel) + n(user)) / 10_000 }
+            let mut m: PROCESS_MEMORY_COUNTERS_EX = zeroed();
+            if K32GetProcessMemoryInfo(h.0, (&raw mut m).cast(), size_of_val(&m) as u32) != 0 { memory += m.PrivateUsage as u64 }
+        }
+    }
+    (!all.is_empty()).then(|| Load { cpu, memory, processes: all.len(), cores: std::thread::available_parallelism().map_or(1, |n| n.get()) })
 }
 
 /// The build number of Windows, which the terminal display wants to know.

@@ -64,11 +64,14 @@ impl Screen {
     pub fn resize(&mut self, size: Size) { self.size = size; self.term.resize(Dim(size)) }
 
     /// The visible text, without history.
-    pub fn visible(&mut self) -> String {
+    pub fn visible(&mut self) -> String { self.lines(0) }
+    /// Everything that is kept, as plain text.
+    pub fn text(&mut self) -> String { let top = self.term.grid().history_size(); self.lines(-(top as i32)).trim_end().into() }
+    fn lines(&mut self, from: i32) -> String {
         self.settle();
         let g = self.term.grid();
-        (0..g.screen_lines()).map(|y| {
-            let row = &g[Line(y as i32)];
+        (from..g.screen_lines() as i32).map(|y| {
+            let row = &g[Line(y)];
             let mut t = String::new();
             for x in 0..g.columns() { let c = &row[Column(x)]; if !c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) { t.push(c.c); t.extend(c.zerowidth().into_iter().flatten()) } }
             t.truncate(t.trim_end().len());

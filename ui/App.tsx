@@ -10,6 +10,7 @@ import { ALL, PAGES, type Page } from './pages.tsx'
 import { Palette, type Command } from './Palette.tsx'
 import { Prompts, type Open } from './Prompts.tsx'
 import { Review } from './Review.tsx'
+import { Reading } from './Reading.tsx'
 import { hostOf, Sidebar } from './Sidebar.tsx'
 import { closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
 import { Storage } from './Storage.tsx'
@@ -18,6 +19,7 @@ import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
 import { useRecent } from './useRecent.ts'
 import { copyText, pasteText, shown, Terminal } from './Terminal.tsx'
+import { busyText, useLoad } from './Usage.tsx'
 import { WindowButtons } from './WindowButtons.tsx'
 
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))
@@ -29,7 +31,7 @@ const UNDO_MS = 10_000
 const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 
 export function App({ info }: { info: Info }) {
-  const [reviewing, setReviewing] = useState<string | null>(null)
+  const [reviewing, setReviewing] = useState<string | null>(null), [reading, setReading] = useState<string | null>(null)
   const filesKey = info.popped ? 'files alone' : 'files'
   const { sessions: everything, popped, projects, link, linkText, saving, history, historyText, epoch } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
@@ -164,6 +166,7 @@ export function App({ info }: { info: Info }) {
     ] : []),
     { name: 'Reopen the last closed session', keys: 'Ctrl+Shift+T', run: () => run('reopen-last') },
     { name: narrow ? 'Show the list' : 'Collapse the list', keys: 'Ctrl+B', run: () => run('toggle-sidebar') },
+    ...(now && isAgent(now) && now.chatId ? [{ name: reading === now.id ? 'Show the terminal' : 'Read this chat as a page', run: () => { setPage(null); setReading(reading === now.id ? null : now.id) } }] : []),
     { name: files ? 'Hide files' : 'Show files', run: () => setFiles(!files) },
     { name: 'Change shortcuts', run: () => bay.openKeys() }
   ]
@@ -174,7 +177,7 @@ export function App({ info }: { info: Info }) {
     el.addEventListener('lostpointercapture', () => el.removeEventListener('pointermove', move), { once: true })
   }
 
-  const away = !!now && !alone && popped.includes(now.id), ended = !!now && now.endedAt !== null
+  const busy = useLoad(page ? null : now), away = !!now && !alone && popped.includes(now.id), ended = !!now && now.endedAt !== null
   return (
     <div className="app" style={{ gridTemplateColumns: alone ? '1fr' : `${narrow ? 56 : width}px minmax(0, 1fr)` }}>
       {!alone && (
@@ -196,6 +199,8 @@ export function App({ info }: { info: Info }) {
         {now && !page && (
           <div className="address">
             <span title={now.cwd}>{now.cwd}</span>
+            {busy && <em title={`The session and everything it started: ${busy.processes} ${busy.processes === 1 ? 'program' : 'programs'}`}>{busyText(busy)}</em>}
+            {isAgent(now) && now.chatId && !away && <button className="read" aria-pressed={reading === now.id} onClick={() => setReading(reading === now.id ? null : now.id)}>{reading === now.id ? 'Terminal' : 'Read'}</button>}
             {host && !ended && <button className="open" onClick={() => bay.openLink(now.url!)}>Open {host}</button>}
             {!away && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : 'Show files'}><svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
           </div>
@@ -216,7 +221,7 @@ export function App({ info }: { info: Info }) {
         {page ? null
           : away ? <div className="empty"><p>This session is in its own window.</p><button onClick={() => bay.popOut(now.id)}>Show it</button></div>
           : now && reviewing === now.id ? <Review session={now} onClose={() => setReviewing(null)} />
-          : now ? <div className="work"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />{files && <FilesPanel session={now} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className="work">{reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />}{files && <FilesPanel session={now} busy={busy} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch ? <div className="empty"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}

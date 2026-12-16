@@ -1,6 +1,6 @@
 //! What a session is working with: from the agent's log, and from git so that changes made by commands also show.
-use super::open::{resolve, shown, viewable};
-use crate::{base::{asked::files_under, home::{Homes, NO_WINDOW, homes}, logs::{Fact, Who, lines_of, patched}, text::is_chat_id, types::Agent}, re};
+use super::{open::{resolve, shown, viewable}, usage::Used};
+use crate::{base::{home::{Homes, NO_WINDOW, homes}, logs::{Fact, Who, lines_of, log_of, patched}, text::is_chat_id, types::Agent}, re};
 use serde::Serialize;
 use serde_json::Value;
 use std::{collections::{HashMap, HashSet}, fs::{self, File}, io::{Read, Seek, SeekFrom}, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex}};
@@ -23,7 +23,7 @@ pub struct View { root: String, branch: Option<String>, changed: usize, added: u
 struct Use { file: PathBuf, edit: bool, at: u64 }
 struct Pointed { file: PathBuf, sure: bool, at: u64 }
 #[derive(Default)]
-struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64 }
+struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64, used: Used }
 struct Change { file: PathBuf, added: Option<u64>, removed: Option<u64>, fresh: bool }
 struct Repo { root: PathBuf, branch: String, changes: Vec<Change> }
 
@@ -125,6 +125,9 @@ impl Watch {
         }
     }
 
+    /// What the chat has used, when its agent writes that down.
+    pub fn used(&self, q: &Asked) -> Option<Used> { let l = self.read(q, &homes())?; let u = l.lock().unwrap().used.clone(); (u.at > 0).then(|| u.fresh()) }
+
     /// Reads what was added to the chat's log since the last look.
     fn read(&self, q: &Asked, at: &Homes) -> Option<Arc<Mutex<Log>>> {
         let chat = q.chat.as_deref().filter(|c| is_chat_id(c) && q.agent.chats())?;
@@ -132,7 +135,7 @@ impl Watch {
         let there = self.logs.lock().unwrap().get(&name).cloned();
         let log = match there {
             Some(l) => l,
-            None => { let file = find(q.agent, chat, at)?; self.logs.lock().unwrap().entry(name).or_insert_with(|| Arc::new(Mutex::new(Log { file, ..Log::default() }))).clone() }
+            None => { let file = log_of(q.agent, chat, at)?; self.logs.lock().unwrap().entry(name).or_insert_with(|| Arc::new(Mutex::new(Log { file, ..Log::default() }))).clone() }
         };
         let mut l = log.lock().unwrap();
         l.catch_up(q.agent, Path::new(&q.cwd));
@@ -145,7 +148,7 @@ impl Log {
         let mut f = File::open(&self.file).ok()?;
         let size = f.metadata().ok()?.len();
         if size < self.offset { *self = Log { file: std::mem::take(&mut self.file), ..Log::default() } }
-        if size - self.offset > MOST_READ { self.offset = size - MOST_READ; self.rest.clear() }
+        if size - self.offset > MOST_READ { self.offset = size - MOST_READ; self.rest.clear(); self.used.part = agent == Agent::Claude }
         f.seek(SeekFrom::Start(self.offset)).ok()?;
         while self.offset < size {
             let mut b = std::mem::take(&mut self.rest);
@@ -158,6 +161,7 @@ impl Log {
         Some(())
     }
     fn line(&mut self, agent: Agent, line: &str, cwd: &Path) {
+        self.used.line(agent, line);
         for (file, sure) in pointed(agent, line, cwd) {
             self.count += 1;
             let (k, at) = (key(&file), self.count);
@@ -180,16 +184,6 @@ fn inside(root: &Path, folder: &Path) -> Option<String> {
     let (r, mut f) = (root.components(), folder.components());
     for c in r { if !f.next()?.as_os_str().eq_ignore_ascii_case(c.as_os_str()) { return None } }
     Some(f.as_path().display().to_string().replace('\\', "/"))
-}
-
-/// The log of one chat.
-pub fn find(agent: Agent, chat: &str, at: &Homes) -> Option<PathBuf> {
-    match agent {
-        Agent::Copilot => Some(at.copilot.join("session-state").join(chat).join("events.jsonl")).filter(|f| f.is_file()),
-        Agent::Claude => fs::read_dir(at.claude.join("projects")).ok()?.flatten().map(|d| d.path().join(format!("{chat}.jsonl"))).find(|f| f.is_file()),
-        Agent::Codex => { let mut out = vec![]; files_under(&at.codex.join("sessions"), &|n| n.ends_with(&format!("{chat}.jsonl")), &mut out); out.pop() }
-        _ => None,
-    }
 }
 
 fn repo(cwd: &Path) -> Option<Repo> {

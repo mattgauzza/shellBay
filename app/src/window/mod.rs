@@ -5,6 +5,7 @@ mod link;
 mod open;
 mod recent;
 mod tray;
+mod usage;
 mod windows;
 
 use crate::base::{home::{self, NO_WINDOW}, start::{ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
@@ -22,7 +23,7 @@ const WAIT: Duration = Duration::from_secs(10);
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
 const ASKS: [&str; 10] = ["create", "reopen", "close", "undo", "rename", "move", "seen", "forget", "attach", "detach"];
-const HISTORY: [&str; 16] = ["days", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
+const HISTORY: [&str; 17] = ["days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 const INSTALL: [(&str, &str); 3] = [("claude", "https://code.claude.com/docs"), ("codex", "https://github.com/openai/codex"), ("copilot", "https://github.com/github/copilot-cli")];
 
 pub struct Shell {
@@ -274,6 +275,12 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }
         "filesExist" => slow(move || args[1].as_array().into_iter().flatten().take(50).map(|n| s.target(args.first(), Some(n)).is_some_and(|f| f.is_file())).collect::<Vec<_>>()).await,
         "files" => slow(move || { let q = s.session(&id)?; Some(s.files.look(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd })) }).await,
+        "used" => slow(move || { let q = s.session(&id)?; s.files.used(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd }) }).await,
+        "load" => {
+            let pid = s.keeper.ask("process", json!({ "id": id }), WAIT).await?;
+            slow(move || win::load(pid.as_u64()? as u32)).await
+        }
+        "output" => s.keeper.ask("output", json!({ "id": id }), WAIT).await,
         "view" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| open::view(&f, args[2] == true)).err()).await,
         "review" => work::spawn_blocking(move || files::review(&s.session(&id).ok_or("That session is gone")?.cwd)).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
         "paste" => slow(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()).await,

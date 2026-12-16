@@ -100,6 +100,7 @@ pub fn run() {
         })
     };
     let sessions = saved::read(&home);
+    saved::tidy(&home, &sessions);
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
     let mut k = Keeper { home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
@@ -290,6 +291,13 @@ impl Keeper {
         if self.live.get(id).is_none_or(|l| l.run != run) { return }
         let Some(mut l) = self.live.remove(id) else { return };
         self.reports.forget(id);
+        // what a command printed is kept, because nothing else has it
+        if self.session(id).is_some_and(|s| !s.agent.chats()) {
+            let s = saved::Screen { cols: l.screen.size.cols, rows: l.screen.size.rows, data: l.screen.snapshot(), text: l.screen.text() };
+            let (home, id) = (self.home.clone(), id.to_owned());
+            let write = move || if let Err(e) = saved::keep_screen(&home, &id, &s) { log(&home, &format!("could not keep what was printed: {e}")) };
+            if self.quitting { write() } else { std::thread::spawn(write); }
+        }
         if self.session(id).is_some_and(|s| s.open) { self.last.insert(id.into(), (l.screen.snapshot(), l.screen.size)); }
         let cut = self.quitting; // it did not fail: shellBay ended it
         self.change(id, true, |s| { s.status = Status::Ended; s.note = String::new(); s.ended_at = Some(now()); s.exit_code = (!cut).then_some(code); s.interrupted |= cut });

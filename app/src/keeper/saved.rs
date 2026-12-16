@@ -1,4 +1,5 @@
 use crate::base::{home::write_whole, now, types::{Session, Status}};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, path::{Path, PathBuf}};
 
@@ -29,4 +30,23 @@ pub fn write(home: &Path, all: &[Session]) -> std::io::Result<()> {
     let text = json!({ "version": 1, "sessions": all.iter().filter(|s| s.open).chain(closed).collect::<Vec<_>>() }).to_string();
     let _ = fs::copy(&file, home.join("sessions.previous.json"));
     write_whole(&file, &text)
+}
+
+/// What a command had printed when it ended.
+#[derive(Serialize, Deserialize)]
+pub struct Screen { pub cols: u16, pub rows: u16, pub data: String, pub text: String }
+fn screens(home: &Path) -> PathBuf { home.join("screens") }
+fn place(home: &Path, id: &str) -> PathBuf { screens(home).join(format!("{id}.zst")) }
+pub fn keep_screen(home: &Path, id: &str, s: &Screen) -> std::io::Result<()> {
+    fs::create_dir_all(screens(home))?;
+    fs::write(place(home, id), zstd::encode_all(serde_json::to_vec(s)?.as_slice(), 3)?)
+}
+pub fn screen(home: &Path, id: &str) -> Option<Screen> {
+    uuid::Uuid::parse_str(id).ok()?; // it becomes a file name
+    serde_json::from_slice(&zstd::decode_all(fs::File::open(place(home, id)).ok()?).ok()?).ok()
+}
+pub fn drop_screen(home: &Path, id: &str) { if uuid::Uuid::parse_str(id).is_ok() { let _ = fs::remove_file(place(home, id)); } }
+/// Removes what belongs to sessions that are not in the list anymore.
+pub fn tidy(home: &Path, all: &[Session]) {
+    for f in fs::read_dir(screens(home)).into_iter().flatten().flatten().map(|e| e.path()) { if !f.file_stem().is_some_and(|n| all.iter().any(|s| n == s.id.as_str())) { let _ = fs::remove_file(f); } }
 }

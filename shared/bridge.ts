@@ -19,7 +19,7 @@ export type HistoryFilter = { agent: 'claude' | 'codex' | 'copilot' | 'command' 
 export type Moment = { id: number; at: number; items: Hit[] }
 export type Collection = { id: number; name: string; items: Hit[] }
 /** What a window may ask the history. */
-export const HISTORY = ['days', 'search', 'refresh', 'moments', 'collections', 'save-collection', 'rename-collection', 'add-to-collection', 'drop-from-collection', 'drop-collection', 'storage', 'keep', 'clean', 'save-project', 'move', 'delete'] as const
+export const HISTORY = ['days', 'read', 'search', 'refresh', 'moments', 'collections', 'save-collection', 'rename-collection', 'add-to-collection', 'drop-from-collection', 'drop-collection', 'storage', 'keep', 'clean', 'save-project', 'move', 'delete'] as const
 /** What the history keeps. Sizes are in bytes. */
 export type Stored = {
   folder: string; database: number; copies: number; chats: number; began: number
@@ -51,6 +51,18 @@ export type FilesView = {
   /** False when the agent does not record what it reads. */
   readsKnown: boolean
 }
+/** Numbers an agent wrote down about a chat, in tokens. */
+export type Used = {
+  context: number | null; fits: number | null
+  sent: number; /** Read from the agent's cache. */ again: number; written: number
+  limits: { minutes: number; used: number; resets: number | null }[]
+  model: string | null; at: number
+  /** The beginning of a very long chat was not counted. */
+  part: boolean
+}
+/** What a session and everything it started use. Processor time is in milliseconds since each began. */
+export type Load = { cpu: number; memory: number; processes: number; cores: number }
+export type Said = { who: 'you' | 'agent' | 'ran' | 'file'; text: string; at: number }
 export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
 export type Info = { home: string; folder: string; build: number; keys: Record<string, string>; popped: string | null; project: string | null }
 export type Event =
@@ -95,6 +107,10 @@ export type Bay = {
   files(id: string): Promise<FilesView | null>
   /** What changed since the last commit, file by file. */
   review(id: string): Promise<Compared[]>
+  used(id: string): Promise<Used | null>
+  load(id: string): Promise<Load | null>
+  /** What a command had printed when it ended. */
+  output(id: string): Promise<string | null>
   openLink(url: string): void
   openKeys(): void
   installPage(agent: string): void

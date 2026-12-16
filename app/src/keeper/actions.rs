@@ -1,5 +1,5 @@
 //! What windows may ask the keeper to do.
-use super::{Answer, Keeper, Refused, elsewhere::claudes, launch::{agent_of, skips_permissions}, refuse, status::{self, Signal}};
+use super::{Answer, Keeper, Refused, elsewhere::claudes, launch::{agent_of, skips_permissions}, refuse, saved, status::{self, Signal}};
 use crate::{base::{asked::request, now, project::project_of, text::{clean_line, is_chat_id}, types::*, win}, re};
 use serde_json::{Value, json};
 use std::{path::Path, time::{Duration, Instant}};
@@ -24,6 +24,8 @@ impl Keeper {
         match what {
             "quit" => { self.quit(); return Ok(Value::Null) }
             "create" => return self.create(m),
+            "process" => return Ok(json!(self.live.get(&id).map(|l| l.pty.pid))),
+            "output" => return Ok(json!(saved::screen(&self.home, &id).map(|s| s.text))),
             "helper" => { if let Some((p, _)) = self.peers.remove(&peer) { self.helpers.insert(peer, p); } return Ok(Value::Null) }
             // what was sent to an agent while it worked
             "asked" => { let asked = request(text(m, "text")); if self.helpers.contains_key(&peer) && !asked.is_empty() { self.change(&id, true, |s| s.asked = asked) } return Ok(Value::Null) }
@@ -59,6 +61,7 @@ impl Keeper {
                 if let Some(l) = self.live.remove(&id) { l.pty.kill(); self.reports.forget(&id) }
                 self.sessions.retain(|s| s.id != id);
                 self.last.remove(&id);
+                saved::drop_screen(&self.home, &id);
                 self.save();
                 self.tell(&json!({ "t": "gone", "id": id }));
             }
@@ -134,6 +137,7 @@ impl Keeper {
     fn attach(&mut self, peer: u64, id: &str, m: &Value) {
         self.flush(); // what came before belongs to the snapshot
         self.resize(id, m);
+        if !self.live.contains_key(id) && !self.last.contains_key(id) && let Some(s) = saved::screen(&self.home, id) { self.last.insert(id.into(), (s.data, Size { cols: s.cols, rows: s.rows })); }
         let Some((p, shows)) = self.peers.get_mut(&peer) else { return };
         let (data, size) = match (self.live.get_mut(id), self.last.get(id)) {
             (Some(l), _) => { shows.insert(id.into()); (l.screen.snapshot(), l.screen.size) }

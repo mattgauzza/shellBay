@@ -96,4 +96,4 @@ const NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', shell: 'Po
 export const agentName = (s: { agent: Session['agent'] }) => NAMES[s.agent]
 /** The agent's name, or the command itself. */
 export const whatRuns = (s: Session) => (s.agent === 'command' && s.command !== s.title ? s.command : agentName(s))
-export const isAgent = (s: Session) => s.agent !== 'shell' && s.agent !== 'command'
+export const isAgent = (s: { agent: Session['agent'] }) => s.agent !== 'shell' && s.agent !== 'command'

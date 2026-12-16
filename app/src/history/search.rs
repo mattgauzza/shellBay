@@ -28,6 +28,22 @@ pub fn days(db: &Connection, f: &Filter) -> Done<Vec<Value>> {
 /// What was typed, as words that must all be there. Quotes keep any sign from being read as an instruction.
 fn words(text: &str) -> Vec<String> { text.split_whitespace().map(|w| w.replace('"', " ").trim().to_owned()).filter(|w| w.chars().any(char::is_alphanumeric)).collect() }
 
+/// The words around the first one that was looked for. SQLite can do this too, but goes through every match again for each line.
+fn around(text: &str, looked: &[String]) -> String {
+    const BEFORE: usize = 6;
+    const WORDS: usize = 18;
+    const LONGEST: usize = 400;
+    let start = |w: &str| w.split(|c: char| !c.is_alphanumeric()).find(|p| !p.is_empty()).unwrap_or("").to_lowercase();
+    let first: Vec<String> = looked.iter().map(|w| start(w)).collect();
+    let hit = |w: &str| w.split(|c: char| !c.is_alphanumeric()).any(|p| !p.is_empty() && { let p = p.to_lowercase(); first.iter().any(|f| p.starts_with(f.as_str())) });
+    let from = text.split_whitespace().position(hit).unwrap_or(0).saturating_sub(BEFORE);
+    let mut rest = text.split_whitespace().skip(from);
+    let cut = rest.by_ref().take(WORDS).collect::<Vec<_>>().join(" ");
+    let long = cut.chars().count() > LONGEST;
+    let cut = if long { cut.chars().take(LONGEST).collect() } else { cut };
+    format!("{}{cut}{}", if from > 0 { "…" } else { "" }, if long || rest.next().is_some() { "…" } else { "" })
+}
+
 pub fn search(db: &Connection, text: &str, f: &Filter) -> Done<Vec<Value>> {
     let w = words(text);
     if w.is_empty() { return Ok(vec![]) }
@@ -48,9 +64,10 @@ pub fn search(db: &Connection, text: &str, f: &Filter) -> Done<Vec<Value>> {
         let mut with = base;
         with.push((":query", &query));
         // CROSS JOIN keeps this order. Left to choose, SQLite goes through every match again for each chat, which takes minutes.
-        let said = rows(db, &format!("SELECT {COLUMNS}, snippet(said, 0, '', '', '…', 18) AS line, p.who
+        let mut said = rows(db, &format!("SELECT {COLUMNS}, said.text AS line, p.who
             FROM (SELECT {part} AS part FROM said JOIN part p ON p.id = said.rowid JOIN chat c ON c.id = p.chat WHERE said MATCH :query AND {only} {group} ORDER BY c.last DESC LIMIT :limit) m
-            CROSS JOIN part p ON p.id = m.part CROSS JOIN chat c ON c.id = p.chat CROSS JOIN said ON said.rowid = p.id WHERE said MATCH :query ORDER BY c.last DESC, p.at DESC"), &with)?;
+            CROSS JOIN part p ON p.id = m.part CROSS JOIN chat c ON c.id = p.chat CROSS JOIN said ON said.rowid = p.id ORDER BY c.last DESC, p.at DESC"), &with)?;
+        for r in &mut said { let cut = around(r["line"].as_str().unwrap_or(""), &w); r["line"] = cut.into(); }
         if f.every { return Ok(said) }
         let key = |r: &Value| format!("{}{}", r["agent"], r["chatId"]);
         let there: HashSet<String> = found.iter().map(key).collect();
@@ -64,4 +81,14 @@ pub fn search(db: &Connection, text: &str, f: &Filter) -> Done<Vec<Value>> {
 /// The projects there are chats of, the largest first.
 pub fn projects(db: &Connection) -> Done<Value> {
     Ok(json!(rows(db, "SELECT max(project) AS name, max(root) AS root, count(*) AS chats, max(last) AS at FROM chat WHERE root <> '' AND auto = 0 GROUP BY lower(root) ORDER BY chats DESC LIMIT 300", &[])?))
+}
+
+#[test]
+fn a_line_shows_the_words_around_the_match() {
+    let w = |t: &str| words(t);
+    let long = format!("{} Half-cents added up {}", "a ".repeat(50), "b ".repeat(50));
+    let cut = around(&long, &w("cents"));
+    assert!(cut.starts_with("…a a a a a a Half-cents added up b") && cut.ends_with("b…"), "{cut}");
+    assert_eq!(around("Crème brûlée", &w("brulee")), "Crème brûlée", "one that is not found shows the beginning");
+    assert_eq!(around(&"x".repeat(5000), &w("x")).chars().count(), 401);
 }
