@@ -28,7 +28,8 @@ fn name(f: &Path) -> &str { f.file_name().and_then(|n| n.to_str()).unwrap_or("")
 fn chat_files(at: &Homes) -> Vec<ChatFile> {
     let mut out = vec![];
     let mut add = |agent, id: &str, file: PathBuf| if is_chat_id(id) && let Some(changed) = changed(&file) { out.push(ChatFile { agent, chat_id: id.into(), file, changed }) };
-    for f in dirs(&at.claude.join("projects")).iter().flat_map(|d| dirs(d)) { if let Some(id) = name(&f).strip_suffix(".jsonl") { add(Agent::Claude, &id.to_owned(), f) } }
+    let mut seen = HashSet::new(); // a chat that was copied to another account counts once
+    for f in at.claudes().flat_map(|c| dirs(&c.join("projects"))).flat_map(|d| dirs(&d)) { if let Some(id) = name(&f).strip_suffix(".jsonl") && seen.insert(id.to_owned()) { add(Agent::Claude, &id.to_owned(), f) } }
     let mut codex = vec![];
     files_under(&at.codex.join("sessions"), &|n: &str| n.ends_with(".jsonl"), &mut codex);
     for f in codex { let n = name(&f).trim_end_matches(".jsonl").to_owned(); if let Some(id) = n.len().checked_sub(36).and_then(|i| n.get(i..)) { add(Agent::Codex, id, f) } }

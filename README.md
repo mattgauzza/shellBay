@@ -33,6 +33,11 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 
 ## What it does
 
+**Home**
+
+- Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for.
+- "Bring them in" moves Claude chats from other terminals into shellBay, and closes the windows that leaves empty.
+
 **Sessions**
 
 - They are grouped by project, with what each is doing: needs you, working, running, quiet, done. The top of the window has a tab for each session in the chosen project.
@@ -44,8 +49,9 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 **After a power cut or a Windows update**
 
 - shellBay lists what was open, by project, with the last thing you asked and which ones were still working. Untick what you don't need and reopen the rest.
-- That includes Claude, Codex and Copilot running in terminals outside shellBay, as long as shellBay was running too. It can open when Windows starts.
+- That includes terminals outside shellBay, with or without an agent in them, as long as shellBay was running too. It can open when Windows starts.
 - Reopening continues the chat. It doesn't start the work again by itself, so tell the agent to go on.
+- A plain terminal opens again in its folder, with the command that ran in it typed in. Press Enter to run it. Windows only knows the folder PowerShell started in, so after a `cd` it can be the wrong one. Passwords and keys in a command are left out of what is kept.
 - Claude says which chat it has open. For Codex and Copilot it's the latest chat in that folder, which can be the wrong one if you run two there.
 
 **Beside the terminal**
@@ -53,6 +59,11 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 - Files: the branch, changed lines, documents and pictures the agent made or wants you to look at, and the files it is editing and reading. A click opens a file with the program Windows uses for it. A right-click chooses the program. Review shows the changes inside shellBay.
 - Agents: the agents a Claude or Codex chat started, each under the one that started it, with what it is doing. A click shows what it said and did. The ones still working are also under their session in the list. Copilot doesn't write these down.
 - Usage: what the chat holds and has used, what is left of your plan where the agent writes that down, and the processor and memory the session uses.
+
+**More than one Claude account**
+
+- New session has a list of accounts and can add one. Each has its own sign-in, settings and chats, in a folder such as `.claude-work` beside `.claude`.
+- Accounts you set up yourself with `CLAUDE_CONFIG_DIR` are found when their folder is named that way. A chat always continues in the account it belongs to.
 
 **History**
 

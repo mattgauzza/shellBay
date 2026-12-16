@@ -11,8 +11,8 @@ fn chat(r: &Row) -> rusqlite::Result<Chat> { Ok(Chat { id: r.get(0)?, agent: r.g
 
 pub struct Copies {
     pub dir: PathBuf,
-    /// Claude's own folder, the only place a chat is put back.
-    pub claude: PathBuf,
+    /// Claude's own folders, the only places a chat is put back.
+    pub claudes: Vec<PathBuf>,
 }
 impl Copies {
     pub fn path(&self, agent: &str, id: &str) -> Done<PathBuf> {
@@ -63,7 +63,7 @@ impl Copies {
     pub fn put_back(&self, db: &Connection, id: &str) -> Done<&'static str> {
         let Some(c) = db.query_row(&format!("SELECT {COLUMNS} FROM chat WHERE agent = 'claude' AND chat_id = ? AND file <> ''"), [id], chat).optional()? else { return Ok("unknown") };
         if c.file.exists() { return Ok("here") }
-        let inside = c.file.starts_with(self.claude.join("projects")) && !c.file.components().any(|p| p == Component::ParentDir);
+        let inside = self.claudes.iter().any(|d| c.file.starts_with(d.join("projects"))) && !c.file.components().any(|p| p == Component::ParentDir);
         if c.copied == 0 || !inside { return Ok("gone") }
         let part = c.file.with_extension(format!("jsonl.shellbay-{}", std::process::id()));
         let made = (|| -> Done<()> {

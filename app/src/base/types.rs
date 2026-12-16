@@ -50,6 +50,8 @@ pub struct Session {
     /// The question or error behind the status, when known.
     pub note: String,
     pub chat_id: Option<String>,
+    /// Another Claude account than the usual one.
+    pub account: Option<String>,
     pub remote: Option<Remote>,
     pub created_at: i64,
     pub ended_at: Option<i64>,

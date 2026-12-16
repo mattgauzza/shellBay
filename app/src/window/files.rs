@@ -307,7 +307,7 @@ mod tests {
         let say = |t: &str| format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{t}"}},{{"type":"tool_use","name":"Edit","input":{{"file_path":"{w}\\src\\a.ts"}}}},{{"type":"tool_use","name":"Read","input":{{"file_path":"{w}\\r.ts"}}}}]}}}}"#) + "\n";
         let log = logs.join(format!("{chat}.jsonl"));
         fs::write(&log, say(&format!("See {w}\\\\my shot.png and notes.md and gone.png"))).unwrap();
-        let (at, watch) = (Homes { claude: dir.join("claude"), codex: dir.join("x"), copilot: dir.join("x") }, Watch::default());
+        let (at, watch) = (Homes { more: vec![], claude: dir.join("claude"), codex: dir.join("x"), copilot: dir.join("x") }, Watch::default());
         let q = Asked { agent: Agent::Claude, chat: Some(chat.into()), cwd: work.display().to_string() };
         let names = |r: &[Row]| r.iter().map(|r| format!("{}/{}", r.folder, r.name)).collect::<Vec<_>>();
         let v = watch.look_in(&q, &at);

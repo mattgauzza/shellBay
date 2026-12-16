@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import type { OutsideTerminal, RecentChat } from '../shared/bridge.ts'
+import type { RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
-import { busyText, percentOf, size } from './Usage.tsx'
+import { titleOf, useOutside } from './useOutside.ts'
+import { busyText, size } from './Usage.tsx'
 
-const EVERY_MS = 3000
 type Props = {
   hidden: boolean
   sessions: Session[]
@@ -18,29 +17,10 @@ type Props = {
   onNew(folder: string): void
   onError(text: string): void
 }
-type Seen = OutsideTerminal & { percent: number | null }
 
 /** Every terminal that is running, here and outside shellBay. */
 export function Live({ hidden, sessions, chats, opening, onPick, onResume, onWhich, onNew, onError }: Props) {
-  const [outside, setOutside] = useState<Seen[] | null>(null), before = useRef({ at: 0, cpu: new Map<number, number>() })
-  useEffect(() => {
-    if (hidden) return
-    let off = false, timer: ReturnType<typeof setTimeout>
-    const look = async () => {
-      if (document.visibilityState === 'visible') {
-        const at = performance.now(), all = await bay.outside().catch(() => null)
-        if (off) return
-        if (all) {
-          const was = before.current
-          setOutside(all.map((t) => ({ ...t, percent: t.load && was.cpu.has(t.pid) ? percentOf(t.load.cpu - was.cpu.get(t.pid)!, at - was.at, t.load.cores) : null })))
-          before.current = { at, cpu: new Map(all.flatMap((t) => (t.load ? [[t.pid, t.load.cpu]] : []))) }
-        }
-      }
-      timer = setTimeout(look, EVERY_MS)
-    }
-    void look()
-    return () => { off = true; clearTimeout(timer) }
-  }, [hidden])
+  const outside = useOutside(hidden)
   const running = sessions.filter((s) => s.open && s.endedAt === null)
   const show = (pid: number) => void bay.showWindow(pid).then((ok) => { if (!ok) onError('Its window could not be brought forward') }, (e) => onError(e.message))
   return (
@@ -61,7 +41,7 @@ export function Live({ hidden, sessions, chats, opening, onPick, onResume, onWhi
         <h2>Outside shellBay</h2>
         {!outside && <p className="opening"><i className="spin" />Looking</p>}
         {outside?.map((t) => {
-          const c = t.chat ? chats.find((x) => x.chatId === t.chat) : undefined, title = c?.title || t.title.replace(/^[^\p{L}\p{N}"'([/~.]+/u, '') || t.name // terminals put a moving sign in front
+          const c = t.chat ? chats.find((x) => x.chatId === t.chat) : undefined, title = c?.title || t.runs || titleOf(t)
           return (
             <div key={t.pid} className="row">
               <i className={`dot ${t.working ? 'working' : 'idle'}`} />

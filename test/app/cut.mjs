@@ -30,6 +30,8 @@ test('what was open in other terminals when the PC went off is offered again', a
     app = await launch(home)
     const p = await app.page()
     await until('the offer', async () => /Reopen the 4 sessions you had open/.test(await p.text()))
+    await until('Home to ask', async () => /Reopen what you had open\?[\s\S]*4 sessions in 2 projects[\s\S]*Reopen all/.test(await p.eval(`return document.querySelector('.home')?.innerText ?? ''`)))
+    await p.shot(path.join(shots, 'home-cut.png'))
     await p.eval(`document.querySelector('.reopen').click()`)
     const box = () => p.eval(`return document.querySelector('dialog')?.innerText??''`)
     await until('the list', async () => /4 sessions in 2 projects stopped[\s\S]*1 was still working[\s\S]*shop[\s\S]*Nightly import[\s\S]*Was working[\s\S]*site[\s\S]*New footer/.test(await box()))
@@ -42,4 +44,24 @@ test('what was open in other terminals when the PC went off is offered again', a
     await until('it to be forgotten', () => kept().cut?.length === 0)
     p.close()
   } finally { for (const r of runs) r.kill(); app.killTree(); await endKeeper(home) }
+})
+
+test('a plain terminal comes back in its folder, with its command typed in and not run', async () => {
+  const home = newHome(), shop = path.join(home, 'shop'), ran = path.join(home, 'ran.txt')
+  fs.mkdirSync(shop)
+  for (const d of ['c', 'x', 'p']) fs.mkdirSync(path.join(home, d))
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: path.join(home, 'c'), CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p') })
+  fs.writeFileSync(path.join(home, 'outside.json'), JSON.stringify({ open: [{ agent: 'shell', chatId: 'shell-4000000-5', working: true, pid: 4_000_000, began: 5, shell: ['PowerShell', shop, `Set-Content ${ran} yes`] }], cut: [] }))
+  const app = await launch(home)
+  try {
+    const p = await app.page(), screen = () => p.eval(`const t=window.shellbayTerminal,b=t?.buffer.active;let s='';if(b)for(let i=0;i<b.length;i++)s+=b.getLine(i).translateToString(true);return s`)
+    await until('the question', async () => /1 session in 1 project/.test(await p.text()))
+    await p.eval(`[...document.querySelectorAll('.home button')].find(b=>b.innerText==='Reopen all').click()`)
+    await until('the command', async () => /shop> ?Set-Content/.test(await screen())).catch(async (e) => { throw new Error(`${e.message}: ${await screen()}`) })
+    await sleep(1500)
+    if (fs.existsSync(ran)) throw new Error('it ran')
+    await p.key('Enter')
+    await until('it to run when asked', () => fs.existsSync(ran))
+    p.close()
+  } finally { app.killTree(); await endKeeper(home) }
 })

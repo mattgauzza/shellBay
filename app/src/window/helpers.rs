@@ -123,7 +123,7 @@ impl Helpers {
 fn helpers_are_found_with_who_started_them() {
     let dir = std::env::temp_dir().join(format!("shellbay-test-helpers-{}", std::process::id()));
     let id = |n: u32| format!("11111111-2222-4333-8444-{n:012}");
-    let at = Homes { claude: dir.join("c"), codex: dir.join("x"), copilot: dir.join("p") };
+    let at = Homes { more: vec![], claude: dir.join("c"), codex: dir.join("x"), copilot: dir.join("p") };
     let (p, day) = (at.claude.join("projects").join("a"), at.codex.join("sessions").join("2026").join("12").join("16"));
     let sub = p.join(id(1)).join("subagents");
     fs::create_dir_all(&sub).unwrap(); fs::create_dir_all(&day).unwrap();

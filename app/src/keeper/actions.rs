@@ -1,5 +1,5 @@
 //! What windows may ask the keeper to do.
-use super::{Answer, Keeper, Msg, Refused, elsewhere::{claudes, let_go}, launch::{agent_of, host_ok, skips_permissions}, refuse, saved, status::{self, Signal}, tunnels::Tunnel};
+use super::{Answer, Keeper, Msg, Refused, elsewhere::{account_of, claudes, let_go}, launch::{agent_of, host_ok, skips_permissions}, refuse, saved, status::{self, Signal}, tunnels::Tunnel};
 use crate::{base::{asked::request, now, project::project_of, text::{clean_line, is_chat_id}, types::*}, re};
 use serde_json::{Value, json};
 use std::{path::Path, time::{Duration, Instant}};
@@ -141,7 +141,12 @@ impl Keeper {
             self.claim("", agent, chat, m["take"] == true)?;
             let title = clean_line(text(m, "title"), 80);
             if !title.is_empty() { s.title = title }
+            if agent == Agent::Claude { s.account = account_of(chat) }
             (s.chat_id, s.started, s.title_by, s.asked) = (Some(chat.into()), true, TitleBy::Agent, request(text(m, "asked")));
+        }
+        else if agent == Agent::Claude && let Some(name) = m["account"].as_str() {
+            if crate::base::home::homes().of_account(name).is_none() { return refuse("That Claude account is not on this PC") }
+            s.account = Some(name.into());
         }
         let id = s.id.clone();
         self.tell(&json!({ "t": "session", "session": s }));

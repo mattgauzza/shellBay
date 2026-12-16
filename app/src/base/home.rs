@@ -14,10 +14,57 @@ pub fn home() -> PathBuf {
 pub fn user_folder() -> PathBuf { env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from) }
 
 /// Where each agent keeps its own files. shellBay only reads there.
-pub struct Homes { pub claude: PathBuf, pub codex: PathBuf, pub copilot: PathBuf }
+pub struct Homes { pub claude: PathBuf, /** Claude's folders for other accounts. */ pub more: Vec<PathBuf>, pub codex: PathBuf, pub copilot: PathBuf }
 pub fn homes() -> Homes {
     let own = |name: &str, folder: &str| env::var_os(name).filter(|v| !v.is_empty()).map_or_else(|| user_folder().join(folder), PathBuf::from);
-    Homes { claude: own("CLAUDE_CONFIG_DIR", ".claude"), codex: own("CODEX_HOME", ".codex"), copilot: own("COPILOT_HOME", ".copilot") }
+    let claude = own("CLAUDE_CONFIG_DIR", ".claude");
+    Homes { more: accounts(&claude), claude, codex: own("CODEX_HOME", ".codex"), copilot: own("COPILOT_HOME", ".copilot") }
+}
+/// A second Claude account has a folder of its own, set with CLAUDE_CONFIG_DIR. It is found when it is beside the first and named after it, such as .claude-work.
+fn accounts(claude: &Path) -> Vec<PathBuf> {
+    let (Some(beside), Some(name)) = (claude.parent(), claude.file_name().and_then(|n| n.to_str())) else { return vec![] };
+    let first = stem(name);
+    let mut out: Vec<PathBuf> = fs::read_dir(beside).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p != claude && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| stem(n).eq_ignore_ascii_case(first)) && p.join("projects").is_dir()).collect();
+    out.sort();
+    out
+}
+fn stem(name: &str) -> &str { name.split_once(['-', '_']).map_or(name, |n| n.0) }
+impl Homes {
+    /// Claude's folders, the usual one first.
+    pub fn claudes(&self) -> impl Iterator<Item = &PathBuf> { std::iter::once(&self.claude).chain(&self.more) }
+    pub fn names(&self) -> Vec<String> { self.more.iter().filter_map(|d| Some(self.account(d)?.1)).collect() }
+    pub fn of_account(&self, name: &str) -> Option<&PathBuf> { self.more.iter().find(|d| self.account(d).is_some_and(|a| a.1 == name)) }
+    /// Makes the folder for another account. Claude asks to sign in when it first runs there.
+    pub fn add_account(&self, name: &str) -> Result<(), String> {
+        if !crate::re!(r"^[a-z0-9][a-z0-9-]{0,29}$").is_match(name).unwrap_or(false) { return Err("Use small letters, numbers and hyphens for the name".into()) }
+        let first = self.claude.file_name().and_then(|n| n.to_str()).map_or(".claude", stem);
+        let dir = self.claude.with_file_name(format!("{first}-{name}"));
+        if dir.join("projects").is_dir() { return Err("There is an account with this name already".into()) }
+        fs::create_dir_all(dir.join("projects")).map_err(|e| format!("Its folder could not be made: {e}"))
+    }
+    /// The folder of another account that a file is in, and what that account is called.
+    pub fn account(&self, file: &Path) -> Option<(&PathBuf, String)> {
+        let dir = self.more.iter().find(|d| file.starts_with(d))?;
+        let name = dir.file_name()?.to_str()?;
+        Some((dir, name.split_once(['-', '_']).map_or("main", |n| n.1).into()))
+    }
+}
+
+#[test]
+fn other_claude_accounts_are_found_beside_the_first() {
+    let dir = env::temp_dir().join(format!("shellbay-test-accounts-{}", std::process::id()));
+    for d in [".claude", ".claude-personal", ".claudette", ".claude-data"] { fs::create_dir_all(dir.join(d)).unwrap() }
+    for d in [".claude", ".claude-personal", ".claudette"] { fs::create_dir_all(dir.join(d).join("projects")).unwrap() }
+    let of = |n: &str| { let claude = dir.join(n); Homes { more: accounts(&claude), claude, codex: dir.join("x"), copilot: dir.join("x") } };
+    assert_eq!(of(".claude").more, [dir.join(".claude-personal")]);
+    assert_eq!(of(".claude").account(&dir.join(".claude-personal").join("projects").join("a")).unwrap().1, "personal");
+    assert!(of(".claude").account(&dir.join(".claude").join("projects")).is_none());
+    assert_eq!(of(".claude-personal").more, [dir.join(".claude")], "also when the second one is in use");
+    of(".claude").add_account("work").unwrap();
+    assert_eq!(of(".claude").names(), ["personal", "work"]);
+    assert!(["work", "..", "a/b", "", "A"].iter().all(|n| of(".claude").add_account(n).is_err()));
+    fs::remove_dir_all(dir).unwrap();
 }
 
 fn user() -> String { env::var("USERNAME").unwrap_or_default() }

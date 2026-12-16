@@ -17,7 +17,7 @@ test('search, closing, undo, renaming and moving to its own window', async () =>
     const list = () => p.eval(`return [...document.querySelectorAll('[data-session]')].map(e=>e.dataset.session)`)
     await until('both', async () => (await list()).length === 2)
     await p.eval(`document.querySelector('[data-session="${one}"]').click()`)
-    await p.key('Ctrl+k'); await until('search', () => p.eval(`return !!document.querySelector('[role=dialog]')`))
+    await p.key('Ctrl+k'); await until('search', () => p.eval(`return !!document.querySelector('.search:not([hidden])')`))
     await p.type('second'); await sleep(150); await p.shot(path.join(shots, 'search.png')); await p.key('Enter')
     await until('the second session', () => p.eval(`return document.querySelector('[aria-current=true]')?.dataset.session==='${two}'`))
     await p.key('Ctrl+Shift+W'); await until('one left', async () => (await list()).length === 1)

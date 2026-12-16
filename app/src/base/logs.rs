@@ -36,7 +36,7 @@ pub fn queued(m: &Value) -> String {
 pub fn log_of(agent: Agent, chat: &str, at: &Homes) -> Option<PathBuf> {
     match agent {
         Agent::Copilot => Some(at.copilot.join("session-state").join(chat).join("events.jsonl")).filter(|f| f.is_file()),
-        Agent::Claude => fs::read_dir(at.claude.join("projects")).ok()?.flatten().map(|d| d.path().join(format!("{chat}.jsonl"))).find(|f| f.is_file()),
+        Agent::Claude => at.claudes().flat_map(|c| fs::read_dir(c.join("projects")).into_iter().flatten().flatten()).map(|d| d.path().join(format!("{chat}.jsonl"))).find(|f| f.is_file()),
         Agent::Codex => { let mut out = vec![]; files_under(&at.codex.join("sessions"), &|n| n.ends_with(&format!("{chat}.jsonl")), &mut out); out.pop() }
         _ => None,
     }

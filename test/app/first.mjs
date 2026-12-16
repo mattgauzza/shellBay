@@ -76,13 +76,14 @@ test('the window says what it is doing, lists recent chats, and keeps a scroll b
 })
 
 test('a session whose folder is gone, or that skips permission checks, asks instead of failing', async () => {
-  const home = newHome(), app = await launch(home)
+  const home = newHome(); histories(home)
+  const app = await launch(home)
   try {
     const p = await app.page()
     await until('the window', async () => /Start a session/.test(await p.text()))
     const gone = path.join(home, 'gone'); fs.mkdirSync(gone)
     const s = await p.eval(`return (await bay.ask('create',{command:'node -v',cwd:${JSON.stringify(gone)}})).id`)
-    await until('it to end', async () => /This session has ended/.test(await p.text()))
+    await until('it to end', async () => /This session has ended/.test(await p.text())).catch(async (e) => { throw new Error(`${e.message} ### ${await p.text()}`) })
     fs.rmdirSync(gone)
     assert.equal(await p.eval(`return await bay.ask('reopen',{id:'${s}'}).then(()=>'no error',e=>e.code)`), 'no-folder')
     p.close()

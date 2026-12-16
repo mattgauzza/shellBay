@@ -27,9 +27,11 @@ pub fn booted() -> i64 { super::now() - unsafe { windows_sys::Win32::System::Sys
 pub fn shutting_down() -> bool { use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN}; unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 } }
 
 /// Ends one process, if it is the one that began at that time, and waits a moment for it to be gone.
-pub fn end(pid: u32, began: u64) -> bool {
+pub fn end(pid: u32, began: u64) -> bool { end_as(pid, began, 1) }
+/// The same, with the code it ends with. A terminal closes by itself after a zero.
+pub fn end_as(pid: u32, began: u64, code: u32) -> bool {
     let Some(p) = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE) else { return false };
-    p.began() == Some(began) && unsafe { TerminateProcess(p.0, 1) != 0 && WaitForSingleObject(p.0, 3000) == 0 }
+    p.began() == Some(began) && unsafe { TerminateProcess(p.0, code) != 0 && WaitForSingleObject(p.0, 3000) == 0 }
 }
 
 /// Every process there is, with what started it.
@@ -66,6 +68,8 @@ impl Processes {
         }
         out
     }
+    /// What a process started itself and still runs.
+    pub fn under(&self, pid: u32) -> Vec<u32> { self.tree(pid).into_iter().map(|p| p.0).filter(|p| *p != pid).collect() }
     /// A process and everything it started that is still connected to it, with when each began.
     fn tree(&self, pid: u32) -> Vec<(u32, u64)> { self.tree_without(pid, &HashSet::new()) }
     /// The same, leaving out some processes and everything under them.
@@ -126,19 +130,20 @@ pub fn load_in(pid: u32, all: &Processes) -> Option<Load> {
 #[link(name = "ntdll")]
 unsafe extern "system" { fn NtQueryInformationProcess(process: HANDLE, what: i32, out: *mut c_void, size: u32, got: *mut u32) -> i32; }
 /// The folder a process is in, from its own memory, which is only read. None when Windows does not allow it.
-pub fn folder_of(pid: u32) -> Option<String> {
-    // where a 64-bit process keeps its start settings, and where those keep the folder: its length, then its text
+pub fn folder_of(pid: u32) -> Option<String> { setting(pid, 0x38).map(|f| if f.len() > 3 { f.trim_end_matches('\\').into() } else { f }) }
+/// The command a process was started with, read the same way.
+pub fn command_of(pid: u32) -> Option<String> { setting(pid, 0x70) }
+/// One of the texts a 64-bit process was started with. "at" is where its start settings keep it: its length, then where it is.
+fn setting(pid: u32, at: usize) -> Option<String> {
     const SETTINGS: usize = 0x20;
-    const FOLDER: usize = 0x38;
     let p = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)?;
     let read = |at: usize, to: &mut [usize]| unsafe { ReadProcessMemory(p.0, at as *const c_void, to.as_mut_ptr().cast(), size_of_val(to), null_mut()) != 0 };
     let (mut basic, mut settings, mut folder) = ([0usize; 6], [0usize; 1], [0usize; 2]);
     unsafe { if NtQueryInformationProcess(p.0, 0, basic.as_mut_ptr().cast(), size_of_val(&basic) as u32, null_mut()) < 0 || basic[1] == 0 { return None } }
-    if !read(basic[1] + SETTINGS, &mut settings) || !read(settings[0] + FOLDER, &mut folder) { return None }
+    if !read(basic[1] + SETTINGS, &mut settings) || !read(settings[0] + at, &mut folder) { return None }
     let mut text = vec![0u16; (folder[0] & 0xffff) / 2];
     if text.is_empty() || unsafe { ReadProcessMemory(p.0, folder[1] as *const c_void, text.as_mut_ptr().cast(), text.len() * 2, null_mut()) } == 0 { return None }
-    let full = String::from_utf16_lossy(&text);
-    Some(if full.len() > 3 { full.trim_end_matches('\\').into() } else { full })
+    Some(String::from_utf16_lossy(&text))
 }
 
 /// The build number of Windows, which the terminal display wants to know.

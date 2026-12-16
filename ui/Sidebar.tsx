@@ -19,7 +19,6 @@ type Props = {
   /** Shows the project's sessions as tabs. */
   onPickProject(root: string): void
   onNew(folder?: string): void
-  onSearch(): void
   /** A page that is on screen instead of a session. */
   page: Page | null
   onPage(p: Page): void
@@ -30,6 +29,8 @@ type Props = {
   /** How many sessions were cut off, here and in other terminals. */
   cut: number
   onCut(): void
+  /** Moves the chats in other terminals here. */
+  onGather(): void
   /** Chats that are not in shellBay yet. Null while they are being read. */
   recent: RecentChat[] | null
   update: State['update']
@@ -124,7 +125,6 @@ export function Sidebar(p: Props) {
 
   const menu: { name: string; keys?: string; icon: ReactNode; on?: boolean; go(): void }[] = [
     { name: 'New session', keys: 'Ctrl+Shift+N', icon: icon(<path d="M8 2.5v11M2.5 8h11" />), go: () => p.onNew() },
-    { name: 'Search', keys: 'Ctrl+K', icon: icon(<><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3.5 3.5" /></>), go: p.onSearch },
     ...ALL.map((x) => ({ name: PAGES[x].name, keys: PAGES[x].keys, icon: PAGES[x].icon, on: p.page === x, go: () => p.onPage(x) }))
   ]
   const toggle = p.narrow ? 'Show the list' : 'Collapse the list'
@@ -175,7 +175,7 @@ export function Sidebar(p: Props) {
         )}
         {!p.narrow && p.outside.length > 0 && (
           <section className="closed outside">
-            <header><h2>Open outside this app</h2></header>
+            <header><h2>Open outside this app</h2><button className="gather" title="Move these chats into shellBay" onClick={p.onGather}>Bring in</button></header>
             {p.outside.map(chat)}
           </section>
         )}

@@ -304,6 +304,14 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }).await,
         "elsewhere" => slow(recent::elsewhere).await,
         "outside" => slow(move || outside::list(s.keeper_pid())).await,
+        "accounts" => slow(|| home::homes().names()).await,
+        "addAccount" => slow(move || home::homes().add_account(&id).map(|_| home::homes().names())).await.and_then(|v| v.get("Ok").cloned().ok_or_else(|| json!({ "message": v["Err"] }))),
+        "shells" => slow(move || outside::shells(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>(), s.keeper_pid())).await,
+        "closeEmpty" => slow(move || {
+            std::thread::sleep(Duration::from_millis(500)); // a shell needs a moment to notice that its program ended
+            let of: Vec<_> = args[0].as_array().into_iter().flatten().filter_map(|x| Some((x["pid"].as_u64()? as u32, x["began"].as_str()?.parse().ok()?))).collect();
+            outside::close_empty(&of, s.keeper_pid())
+        }).await,
         "showWindow" => slow(move || args[0].as_u64().is_some_and(|p| outside::show(p as u32, s.keeper_pid()))).await,
         "servers" => slow(servers::hosts).await,
         "serverLook" => slow(move || servers::look(&id)).await,

@@ -56,8 +56,8 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     if (after) setPicked(after.id)
     tryTo(bay.ask('close', { id: s.id }).then(() => setToast({ text: `Closed ${s.title}`, undo: () => undo(s) })))
   }
-  const create = async (command: string, cwd: string, server?: string) => {
-    const s: Session = await bay.ask('create', { command, cwd, ...(server !== undefined && { server }) })
+  const create = async (command: string, cwd: string, server?: string, account?: string) => {
+    const s: Session = await bay.ask('create', { command, cwd, ...(account && { account }), ...(server !== undefined && { server }) })
     if (server === undefined) lastFolder.current = cwd
     if (project && projectKey(s) !== project) setToast({ text: `${s.title} is in the main window, because it is another project` })
     setPicked(s.id)
@@ -102,12 +102,28 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     for (const w of all) {
       setBusyWith(w.id)
       const s = w.session ?? current().sessions.find((x) => x.chatId === w.id), c = w.chat
-      const asked = s ? bay.ask('reopen', { id: s.id }) : bay.ask('create', { command: c!.agent, cwd: c!.cwd, chatId: c!.chatId, title: c!.title, asked: c!.asked })
+      const asked = s ? bay.ask('reopen', { id: s.id })
+        // a shell opens in its folder. What ran in it is typed in and not run: that could do harm
+        : c!.agent === 'shell' ? bay.ask('create', { command: '', cwd: c!.cwd }).then((r: Session) => { if (c!.asked) bay.write(r.id, (c!.asked.startsWith('"') ? '& ' : '') + c!.asked); return r })
+        : bay.ask('create', { command: c!.agent, cwd: c!.cwd, chatId: c!.chatId, title: c!.title, asked: c!.asked })
       await asked.then((r: Session) => { first ??= r.id }, (e) => failed.push(`${w.title} (${WHY[e.code] ?? e.message})`))
     }
     setBusyWith(null)
     if (first) setPicked(first)
     setToast({ text: failed.length ? `Reopened ${all.length - failed.length}. Not opened: ${failed.join(', ')}` : `Reopened ${all.length}` })
   }
-  return { openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, create, rename }
+  /** Moves chats here from other terminals. One that cannot be moved stays where it is. */
+  const gather = async (chats: RecentChat[], tidy: boolean) => {
+    const failed: string[] = [], moved = new Set<string>(), shells = tidy ? await bay.shells(chats.map((c) => c.chatId)).catch(() => []) : []
+    let first: string | null = null
+    for (const c of chats) {
+      setBusyWith(c.chatId)
+      await bay.ask('create', { command: c.agent, cwd: c.cwd, chatId: c.chatId, title: c.title, asked: c.asked, take: true }).then((s: Session) => { first ??= s.id; moved.add(c.chatId) }, (e) => failed.push(`${c.title} (${WHY[e.code] ?? e.message})`))
+    }
+    setBusyWith(null)
+    if (first) setPicked(first)
+    const empty = shells.filter((x) => moved.has(x.chat)), closed = empty.length ? await bay.closeEmpty(empty).catch(() => 0) : 0
+    setToast({ text: `Brought in ${moved.size}${closed ? ` and closed ${closed} ${closed === 1 ? 'window' : 'windows'}` : ''}.${failed.length ? ` Not moved: ${failed.join(', ')}` : ''}` })
+  }
+  return { gather, openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, create, rename }
 }

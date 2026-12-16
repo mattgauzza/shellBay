@@ -14,10 +14,10 @@ impl Drop for Place { fn drop(&mut self) { let db = std::mem::replace(&mut self.
 impl Deref for Place { type Target = Connection; fn deref(&self) -> &Connection { &self.db } }
 fn place() -> Place {
     let dir = std::env::temp_dir().join(format!("shellbay-test-{}", uuid::Uuid::new_v4()));
-    let at = Homes { claude: dir.join("c"), codex: dir.join("x"), copilot: dir.join("p") };
+    let at = Homes { more: vec![], claude: dir.join("c"), codex: dir.join("x"), copilot: dir.join("p") };
     fs::create_dir_all(at.claude.join("projects").join("a")).unwrap();
     let db = open_db(&dir.join("history.db")).unwrap().0;
-    Place { copies: Copies { dir: dir.join("copies"), claude: at.claude.clone() }, dir, at, db }
+    Place { copies: Copies { dir: dir.join("copies"), claudes: vec![at.claude.clone()] }, dir, at, db }
 }
 fn put(f: &Path, text: &str) { fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::OpenOptions::new().create(true).append(true).open(f).unwrap().write_all(text.as_bytes()).unwrap() }
 /// One line of a log, some minutes before now.

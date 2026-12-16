@@ -302,7 +302,7 @@ fn start(home: &Path) -> Done<()> {
     keeper.send(&json!({ "t": "helper" }));
 
     let at = Arc::new(Shared { home: home.into(), dir: dir.clone(), windows: Mutex::default(), open: Mutex::default(), waiting: Mutex::default(), progress: Mutex::default(), jobs: AtomicUsize::new(0), over: AtomicBool::new(false) });
-    let copies = || Copies { dir: dir.join("copies"), claude: homes().claude };
+    let copies = || Copies { dir: dir.join("copies"), claudes: homes().claudes().cloned().collect() };
     let (reader, to_do) = mpsc::channel();
     let (done, is_done) = mpsc::channel();
     let r = Reader { db: first, copies: copies(), at: at.clone(), keeper };

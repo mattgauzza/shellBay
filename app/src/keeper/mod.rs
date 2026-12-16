@@ -258,6 +258,10 @@ impl Keeper {
                 };
                 let cwd = if s.remote.is_some() { home::user_folder().display().to_string() } else { s.cwd.clone() };
                 let mut env = launch::fresh_env();
+                if let Some(name) = &s.account {
+                    let dir = home::homes().of_account(name).cloned().ok_or_else(|| format!("The Claude account \"{name}\" is not on this PC anymore"))?;
+                    env.insert("CLAUDE_CONFIG_DIR".into(), dir.display().to_string());
+                }
                 env.extend(p.env.into_iter().chain([("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
                 let (a, b, x, y) = (me.clone(), me.clone(), s.id.clone(), s.id.clone());
                 let pty = Pty::start(&p.file, &p.args, &cwd, &env, size, move |text| { let _ = a.send(Msg::Output { id: x.clone(), run, text }); }, move |code| { let _ = b.send(Msg::Over { id: y, run, code }); }).map_err(|e| e.to_string())?;
