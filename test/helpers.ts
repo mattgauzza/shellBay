@@ -17,10 +17,16 @@ export async function until<T>(what: string, ok: () => T | Promise<T>, ms = 20_0
 }
 
 /** A stand-in for the app: connects to a real keeper and follows what it says. */
-export async function client(home: string, watch: (m: any) => void = () => {}) {
+export async function client(home: string, watch: (m: any) => void = () => {}): ReturnType<typeof joined> {
+  // a keeper that is ending can still take a connection, and then closes it. The app connects again too.
+  for (let tries = 0; ; tries++) { try { return await joined(home, watch) } catch (e) { if (e !== CLOSED || tries === 5) throw e } }
+}
+const CLOSED = new Error('the keeper closed the connection before it sent its list')
+async function joined(home: string, watch: (m: any) => void) {
   const peer = await ensureKeeper(home), sessions = new Map<string, Session>(), text = new Map<string, string>()
   const waiting = new Map<number, { done(v: any): void; fail(e: Error): void }>()
-  let n = 0, listed = false
+  let n = 0, listed = false, closed = false
+  peer.onClose(() => { closed = true })
   peer.onMessage((m) => {
     watch(m)
     if (m.re) { const w = waiting.get(m.re); waiting.delete(m.re); if (m.error) w?.fail(Object.assign(new Error(m.error), { code: m.code })); else w?.done(m.result) }
@@ -30,7 +36,8 @@ export async function client(home: string, watch: (m: any) => void = () => {}) {
     if (m.t === 'snapshot') text.set(m.id, m.data)
     if (m.t === 'data') text.set(m.id, (text.get(m.id) ?? '') + m.data)
   })
-  await until('the session list', () => listed)
+  await until('the session list', () => listed || closed)
+  if (!listed) throw CLOSED
   const ask = (t: string, o: object = {}) => new Promise<any>((done, fail) => { waiting.set(++n, { done, fail }); peer.send({ t, re: n, ...o }) })
   return {
     peer, sessions, text, ask,
