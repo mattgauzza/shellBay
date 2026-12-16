@@ -1,0 +1,28 @@
+name: CI
+
+# Every push and pull request: typecheck, and the tests that need no window.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['site/**', '**.md']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run ui
+      - run: npm test

@@ -1,8 +1,37 @@
+<div align="center">
+
+<img src="resources/shellbay-slate.svg" width="112" alt="">
+
 # shellBay
 
-![shellBay](resources/shellbay-slate.svg)
+**One window for your command line agents. See which one needs you, close the window without ending them and search everything they said.**
 
-A Windows app that runs command-line agents (Claude, Codex, Copilot) and any other command in one window, and keeps them running when you close it. Written in Rust, with the window drawn by Windows' own WebView2.
+![platform](https://img.shields.io/badge/platform-Windows%2011-3d5566)
+![agents](https://img.shields.io/badge/agents-Claude%20·%20Codex%20·%20Copilot-d97757)
+![built with](https://img.shields.io/badge/built%20with-Rust-8a5a44)
+![license](https://img.shields.io/badge/license-MIT-3fa33f)
+
+[Install](#install) · [What it does](#what-it-does) · [Shortcuts](#shortcuts) · [Work on it](#work-on-it) · [Tour](https://mattgauzza.github.io/shellBay/)
+
+![shellBay with sessions grouped by project. A Claude session is asking to run the tests and is marked Needs you, and the files it is editing are on the right.](site/media/app.png)
+
+</div>
+
+shellBay is a Windows app that runs command-line agents (Claude, Codex, Copilot) and any other command, and keeps them running when you close it. It is written in Rust, with the window drawn by Windows' own WebView2.
+
+## Why I built it
+
+I wanted one window for all my command line agents, grouped by project, where I can see what each one is doing.
+
+I also wanted history that works like it does in Chrome. I use Session Buddy for my browser tabs and I wanted the same thing for terminals, where I can search for an old session and open it again. I went looking for a small free app that does this and ended up building my own.
+
+## Install
+
+Download the installer from the [Releases page](https://github.com/mattgauzza/shellBay/releases/latest) and run it. It installs for your user only and doesn't ask for an administrator. The installer isn't code signed, so Windows may show "Windows protected your PC". Choose More info, then Run anyway.
+
+shellBay looks for a newer version on GitHub when it starts and every half hour. When one is ready, a button at the bottom of the list installs it. Your sessions keep running while it does.
+
+## What it does
 
 **Sessions**
 
@@ -14,7 +43,7 @@ A Windows app that runs command-line agents (Claude, Codex, Copilot) and any oth
 
 **Beside the terminal**
 
-- Files: the branch, changed lines, what the agent wants you to look at, and the files it is editing and reading. A click opens a file with the program Windows uses for it. A right-click chooses the program. Review shows the changes inside shellBay.
+- Files: the branch, changed lines, documents and pictures the agent made or wants you to look at, and the files it is editing and reading. A click opens a file with the program Windows uses for it. A right-click chooses the program. Review shows the changes inside shellBay.
 - Usage: what the chat holds and has used, what is left of your plan where the agent writes that down, and the processor and memory the session uses.
 
 **History**
@@ -28,7 +57,7 @@ A Windows app that runs command-line agents (Claude, Codex, Copilot) and any oth
 
 **Servers** runs sessions and port forwards over Windows' own `ssh`, with the servers in your SSH settings. shellBay keeps no passwords or keys. Port forwards listen on this PC only, and connect again by themselves.
 
-shellBay sends nothing over the internet itself.
+There is no account and no analytics. The only thing shellBay itself asks the internet for is a newer version of itself. Removing shellBay ends its sessions and leaves your history in place.
 
 ## Shortcuts
 
@@ -57,20 +86,26 @@ Needs Node 24, Rust with the MSVC tools, and Windows 11.
 npm install
 npm test             # the parts without a window
 npm run test:app     # the real window, with real key presses
-npm run build        # app/target/release/shellbay.exe
+npm run build        # app/target/release/shellbay.exe, with no installer
 npm run installer    # the installer, in app/target/release/bundle/nsis
 ```
 
 `npm run test:app` uses the debug build. Set `SHELLBAY_EXE` to try another one.
 
-Set `SHELLBAY_HOME` to a temporary folder to try things without touching your own sessions, and `SHELLBAY_HISTORY=0` to leave your chats unread. Your sessions live in `%LOCALAPPDATA%\shellBay Rust\data`. This is apart from the earlier Electron version, so both can be installed and run at once.
+Set `SHELLBAY_HOME` to a temporary folder to try things without touching your own sessions, and `SHELLBAY_HISTORY=0` to leave your chats unread. Your own sessions and history are in `%LOCALAPPDATA%\shellBay data`.
 
 One program has three parts, each a process of its own:
 
 | Part | Where | What it does |
 |---|---|---|
-| Keeper | `app/src/keeper` | Owns the terminals and port forwards. Has no window. |
+| Keeper | `app/src/keeper` | Owns the terminals and port forwards. Has no window. An installed one runs from a copy in the data folder, so an update can replace the program while sessions go on. |
 | History | `app/src/history` | Reads, searches and keeps past chats. If it fails, sessions go on. |
 | Window | `app/src/window`, `ui` | Shows them, and can be closed or crash freely. |
 
 They talk over private pipes (`app/src/base/wire.rs`).
+
+`node scripts/shots.mjs` takes the pictures for this page and the landing page in `site/`, with made-up projects.
+
+## License
+
+[MIT](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists what comes from others. Contributions are welcome, and [CONTRIBUTING.md](CONTRIBUTING.md) says how. If shellBay is useful to you, you can [chip in on Ko-fi](https://ko-fi.com/mattgauzza).

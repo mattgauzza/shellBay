@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "shellBay",
   "mainBinaryName": "shellbay-app",
-  "version": "0.2.0",
+  "version": "../package.json",
   "identifier": "com.gauzza.shellbay",
   "build": {
     "frontendDist": "../dist"

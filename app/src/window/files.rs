@@ -135,10 +135,12 @@ impl Watch {
             let (c, folder) = (by.get(&key(file)), file.parent().unwrap_or(file));
             Row { file: file.display().to_string(), name: name(file), folder: inside(root, folder).unwrap_or_else(|| folder.display().to_string()), added: c.and_then(|c| c.added), removed: c.and_then(|c| c.removed) }
         };
-        let others: Vec<&Change> = changes.iter().filter(|c| !wrote.contains(&key(&c.file))).collect();
+        let shown: Vec<&Path> = points.iter().filter(|p| p.file.is_file()).take(MOST_SHOWN).map(|p| p.file.as_path()).collect();
+        let listed: HashSet<String> = wrote.into_iter().chain(shown.iter().map(|f| key(f))).collect();
+        let others: Vec<&Change> = changes.iter().filter(|c| !listed.contains(&key(&c.file))).collect();
         View {
             root: root.display().to_string(), branch: repo.as_ref().map(|r| r.branch.clone()), changed: changes.len(), added: changes.iter().filter_map(|c| c.added).sum(), removed: changes.iter().filter_map(|c| c.removed).sum(),
-            shown: points.iter().filter(|p| p.file.is_file()).take(MOST_SHOWN).map(|p| row(&p.file)).collect(),
+            shown: shown.iter().map(|f| row(f)).collect(),
             edited: uses.iter().filter(|u| u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
             read: uses.iter().filter(|u| !u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
             others: others.iter().take(MOST_ROWS).map(|c| row(&c.file)).collect(), more: others.len().saturating_sub(MOST_ROWS), reads_known: matches!(q.agent, Agent::Claude | Agent::Copilot),
@@ -211,7 +213,10 @@ fn inside(root: &Path, folder: &Path) -> Option<String> {
 
 fn repo(cwd: &Path) -> Option<Repo> {
     let top = String::from_utf8(git(cwd, &["rev-parse", "--show-toplevel"])?).ok()?;
-    let root = std::path::absolute(top.trim()).ok()?;
+    // git follows links and mapped drives to the real folder. The agent's log names files by the way it was started.
+    let up = String::from_utf8(git(cwd, &["rev-parse", "--show-cdup"])?).ok()?;
+    let near = resolve(cwd, up.trim());
+    let root = if near.join(".git").exists() { near } else { std::path::absolute(top.trim()).ok()? };
     let filters = filters(&root)?;
     let (branch, stats, fresh) = std::thread::scope(|s| {
         let b = s.spawn(|| git(&root, &["branch", "--show-current"]));
@@ -307,7 +312,7 @@ mod tests {
         let names = |r: &[Row]| r.iter().map(|r| format!("{}/{}", r.folder, r.name)).collect::<Vec<_>>();
         let v = watch.look_in(&q, &at);
         assert_eq!((names(&v.shown), names(&v.edited), names(&v.read)), (vec!["/my shot.png".into()], vec!["src/a.ts".into()], vec!["/r.ts".into()]));
-        assert_eq!((v.changed, v.edited[0].added, names(&v.others)), (3, Some(2), vec!["/my shot.png".to_owned(), "/notes.md".into()]));
+        assert_eq!((v.changed, v.edited[0].added, names(&v.others)), (3, Some(2), vec!["/notes.md".to_owned()]));
         fs::write(&log, fs::read_to_string(&log).unwrap() + &say("Read [the notes](notes.md)")).unwrap();
         assert_eq!(names(&watch.look_in(&q, &at).shown), ["/notes.md", "/my shot.png"]);
         // made with a command, so the log does not say the agent wrote it
@@ -316,6 +321,13 @@ mod tests {
         File::options().write(true).open(work.join("old.csv")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)).unwrap();
         fs::write(&log, fs::read_to_string(&log).unwrap() + &say("The draft is `draft.csv`, made from old.csv").replacen('{', r#"{"timestamp":"2026-01-01T00:00:00.000Z","#, 1)).unwrap();
         assert_eq!(names(&watch.look_in(&q, &at).shown), ["/draft.csv", "/notes.md", "/my shot.png"]);
+        // the same folder through a link
+        let link = dir.join("link");
+        assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&work).output().unwrap().status.success());
+        fs::write(&log, fs::read_to_string(&log).unwrap().replace(&w, &link.display().to_string().replace('\\', "\\\\"))).unwrap();
+        let v = Watch::default().look_in(&Asked { cwd: link.join("src").display().to_string(), ..q.clone() }, &at);
+        assert_eq!((names(&v.edited), v.edited[0].added), (vec!["src/a.ts".into()], Some(2)));
+        fs::remove_dir(link).unwrap();
         let r = review(&q.cwd).unwrap();
         assert!(r.iter().any(|c| c.name == "a.ts" && c.text == "@@ -0,0 +1,2 @@\n+one\n+two\n"));
         fs::remove_dir_all(dir).unwrap();

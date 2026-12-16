@@ -1,0 +1,49 @@
+name: Release
+
+# Pushing a tag like v0.2.0 builds the installer and attaches it, with the file installed copies read to update themselves,
+# to that GitHub release. It stays a draft until both are there. It can also be run by hand for an existing tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, e.g. v0.2.0
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: rustup update stable --no-self-update
+      - run: npm ci --no-audit --no-fund
+      - name: Build the installer and sign the update
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: npm run installer -- --config app/release.json
+      - name: Write the file installed copies read
+        run: node scripts/latest.mjs "$TAG"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "shellBay ${TAG#v}" --generate-notes --draft --verify-tag
+          gh release upload "$TAG" app/target/release/bundle/nsis/*-setup.exe app/target/release/bundle/nsis/latest.json --clobber
+          # Building an older release again must not make it the latest one.
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then gh release edit "$TAG" --draft=false --latest; fi

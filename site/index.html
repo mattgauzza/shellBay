@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-KF5TNRYGZK"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag() { dataLayer.push(arguments); }
+  gtag('js', new Date());
+  gtag('config', 'G-KF5TNRYGZK', { allow_google_signals: false, allow_ad_personalization_signals: false });
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shellBay: one window for your command line agents</title>
+<meta name="description" content="A free, open source Windows app that runs Claude Code, Codex, GitHub Copilot CLI and any other command in one window. It shows which one needs you and keeps them running when you close it.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1a2933">
+<meta property="og:type" content="website">
+<meta property="og:title" content="shellBay">
+<meta property="og:description" content="One window for your command line agents. See which one needs you, close the window without ending them and search everything they said. Free and open source for Windows.">
+<meta property="og:url" content="https://mattgauzza.github.io/shellBay/">
+<meta property="og:image" content="https://mattgauzza.github.io/shellBay/media/og-image.png">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:image:alt" content="shellBay with a Claude session that needs an answer">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://mattgauzza.github.io/shellBay/media/og-image.png">
+<link rel="canonical" href="https://mattgauzza.github.io/shellBay/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="font.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#top">Skip to the page</a>
+
+<aside aria-label="On this page">
+  <a class="brand" href="#top"><img src="favicon.svg" width="28" height="28" alt="">shellBay</a>
+  <div class="menu">
+    <a data-download href="https://github.com/mattgauzza/shellBay/releases/latest"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Download</a>
+    <a href="https://github.com/mattgauzza/shellBay"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5.5 4.5-3 3.5 3 3.5M10.5 4.5l3 3.5-3 3.5"/></svg>Source code</a>
+    <a href="https://ko-fi.com/mattgauzza"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.5C3.5 10.4 2 8.4 2 6.1A3 3 0 0 1 8 5a3 3 0 0 1 6 1.1c0 2.3-1.5 4.3-6 7.4Z"/></svg>Support it</a>
+  </div>
+  <nav>
+    <h2>shellBay</h2>
+    <a href="#top"><i></i><b>One window</b><em></em></a>
+    <a href="#needs-you"><i></i><b>Which one needs you</b><em></em></a>
+    <a href="#running"><i></i><b>Sessions that keep running</b><em></em></a>
+    <a href="#history"><i></i><b>History you can search</b><em></em></a>
+    <a href="#files"><i></i><b>Files and changes</b><em></em></a>
+    <a href="#servers"><i></i><b>Servers</b><em></em></a>
+    <h2>about</h2>
+    <a href="#why"><i></i><b>The reason I built it</b><em></em></a>
+    <a href="#install"><i></i><b>Install</b><em></em></a>
+  </nav>
+</aside>
+
+<main>
+  <section id="top" class="hero">
+    <img class="icon" src="icon.svg" width="104" height="104" alt="The shellBay icon, a map of a bay with a prompt in the water">
+    <h1>Run all your command line agents in one window</h1>
+    <p class="lead">shellBay runs Claude, Codex, Copilot and any other command side by side. It shows which one needs you and keeps them going when you close the window.</p>
+    <p class="get">
+      <a class="button" data-download href="https://github.com/mattgauzza/shellBay/releases/latest">Download for Windows</a>
+      <span data-version>Free and open source, for Windows 11</span>
+    </p>
+    <img class="shot" src="media/app.png" width="2720" height="1680" alt="shellBay with sessions grouped by project on the left. A Claude session is asking to run the tests and is marked Needs you. The files it is editing are on the right." fetchpriority="high">
+  </section>
+
+  <section id="needs-you">
+    <h2>See which one needs you</h2>
+    <p>Sessions are grouped by project. Each one says if it's working, done or waiting on you, and what it's asking for is right there in the list.</p>
+    <p>You get a Windows notification when one stops to ask. <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>A</kbd> jumps to the next one that's waiting.</p>
+    <div class="crop list"><img src="media/app.png" width="2720" height="1680" loading="lazy" alt="The session list. Fix cart rounding needs you, to allow npm test. Sort notes by season is working. Cache the forecasts is done."></div>
+  </section>
+
+  <section id="running">
+    <h2>Close the window and they keep going</h2>
+    <p>The terminals run in a separate part of the app with no window. You can close shellBay, open it again later and everything is where you left it. Updating shellBay doesn't end them either.</p>
+    <p>If you close a session by mistake, press Undo. After that it's still in the list and opens with the same chat.</p>
+  </section>
+
+  <section id="history">
+    <h2>Search everything your agents said</h2>
+    <p>History has every Claude, Codex and Copilot chat on your PC, including the ones you ran somewhere else. Search for something that was said, click the chat and it picks up where it ended.</p>
+    <p>The timeline shows what you had open at any moment and can open all of it again. You can also save a set of sessions under a name.</p>
+    <img class="shot" src="media/history.png" width="2720" height="1680" loading="lazy" alt="History with a search for the word rounded. Three chats match, each with the sentence the word was in.">
+  </section>
+
+  <section id="files">
+    <h2>Open what the agent made</h2>
+    <p>When an agent mentions a document or picture it made, it's listed at the top of the panel beside the terminal. Click it and it opens in whatever program you use for that kind of file.</p>
+    <p>Below that are the files it's editing and reading. Review shows every changed line.</p>
+    <img class="shot" src="media/review.png" width="2720" height="1680" loading="lazy" alt="Review, with the changed files on the left and the old and new lines of total.ts on the right.">
+  </section>
+
+  <section id="servers">
+    <h2>Run them on a server too</h2>
+    <p>shellBay uses the servers already in your SSH settings. A session can run there like any other, and port forwards reconnect by themselves. Windows' own SSH does the connecting, so shellBay never sees your passwords or keys.</p>
+  </section>
+
+  <section id="why" class="letter">
+    <h2>The reason I built it</h2>
+    <p>I wanted one window for all my command line agents, grouped by project, where I can see what each one is doing.</p>
+    <p>I also wanted history that works like it does in Chrome. I use Session Buddy for my browser tabs and I wanted the same thing for terminals, where I can search for an old session and open it again.</p>
+    <p>I went looking for a small free app that does this and ended up building my own.</p>
+    <p class="sign">Matt</p>
+    <p class="also">I also make <a href="https://mattgauzza.github.io/gauzzaDocs/">gauzzaDocs</a>, an editor your agents can work in, and <a href="https://github.com/mattgauzza/quickMail">Qmail</a>, an email app. If shellBay is useful to you, you can <a href="https://ko-fi.com/mattgauzza">chip in on Ko-fi</a>.</p>
+  </section>
+
+  <section id="install">
+    <h2>Install</h2>
+    <ol>
+      <li><a data-download href="https://github.com/mattgauzza/shellBay/releases/latest">Download the installer</a> and run it. It installs for you only and doesn't ask for an administrator.</li>
+      <li>The installer isn't code signed yet, so Windows may say "Windows protected your PC". Choose More info, then Run anyway.</li>
+      <li>Press New session and pick a folder and an agent. You need Claude Code, Codex or Copilot installed already to run them.</li>
+    </ol>
+    <p>shellBay updates itself from GitHub. There's no account, and your chats stay on your PC.</p>
+    <p>It's written in Rust. The code is <a href="https://github.com/mattgauzza/shellBay">on GitHub</a> under the MIT license, and <a href="https://github.com/mattgauzza/shellBay/issues">issues</a> and pull requests are welcome.</p>
+  </section>
+
+  <footer>The projects and chats in the pictures are made up. This page counts visits with Google Analytics, with its ad features off. The app has no analytics.</footer>
+</main>
+<script src="site.js"></script>
+</body>
+</html>

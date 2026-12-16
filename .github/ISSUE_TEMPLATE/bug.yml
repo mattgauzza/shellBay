@@ -1,0 +1,28 @@
+name: Something is wrong
+description: A session, the window or the history does not do what it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please leave out anything private, such as what was said in a chat.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you got. Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: shellBay's version (Windows' Settings, Installed apps), Windows' version and the agent with its version
+      placeholder: shellBay 0.2.0, Windows 11 24H2, Claude Code 2.1.349
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "The end of keeper.log, if there is one, in %LOCALAPPDATA%\\shellBay data. Check it for anything private first."
+      render: text
