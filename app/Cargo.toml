@@ -2,7 +2,7 @@
 name = "shellbay"
 version = "0.2.5"
 edition = "2024"
-description = "Runs command-line agents in one window and keeps them"
+description = "Run all your command line tools & agents in one window"
 
 [profile.release]
 lto = true

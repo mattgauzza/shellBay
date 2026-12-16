@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { endKeeper, launch, newHome, sleep, until } from '../test/app/drive.mjs'
 
-const DRIVE = 'W:', out = path.resolve('site/media'), home = newHome(), disk = path.join(home, 'disk')
+const DRIVE = 'W:', out = path.resolve('site/media'), home = newHome(), later = newHome(), disk = path.join(home, 'disk')
 if (fs.existsSync(`${DRIVE}/`)) throw new Error(`${DRIVE} is in use`)
 fs.mkdirSync(disk); execFileSync('subst', [DRIVE, disk])
 const at = (...p) => path.join(`${DRIVE}\\`, ...p), id = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`, HOUR = 3_600_000, DAY = 24 * HOUR
@@ -54,7 +54,7 @@ chat(4, 'Rain chance is never 100%', api, now - 2 * DAY, 'Why is rain never 100%
 chat(5, 'Move prices to whole cents', shop, now - 4 * DAY, 'Should prices be whole cents?', 'Yes. Sums of rounded prices drift by a cent on long orders.')
 chat(6, 'Tide table for March', notes, now - 5 * DAY, 'Make a tide table for March', 'The table is in tides/march.md.')
 
-const app = await launch(home)
+let app = await launch(home)
 try {
   const p = await app.page(), size = (width, height) => p.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
   const click = (text, within = 'body') => p.eval(`const b=[...document.querySelector(${JSON.stringify(within)}).querySelectorAll('button,[role=tab]')].find(b=>b.innerText.trim().startsWith(${JSON.stringify(text)}));if(!b)throw new Error('no '+${JSON.stringify(text)});b.click()`)
@@ -84,4 +84,22 @@ try {
   await p.eval(`const i=document.querySelector('.history input[type=search]');i.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'rounded');i.dispatchEvent(new Event('input',{bubbles:true}))`)
   await until('the matches', () => p.eval(`return document.querySelectorAll('.history mark').length>=3`)); await shot('history.png')
   p.close()
-} finally { app.killTree(); await endKeeper(home); execFileSync('subst', [DRIVE, '/D']) }
+
+  // the morning after the power went out
+  app.killTree(); await endKeeper(home)
+  const garden = at('garden-planner'); put(path.join(garden, 'README.md'), '# Garden\n')
+  const last = [[11, 'Import last year\'s orders', shop, 'Import last year\'s orders and check the totals', 1], [12, 'Checkout on small phones', shop, 'The pay button is cut off on small phones'], [13, 'Retry failed forecasts', api, 'Retry when the forecast service is down', 1], [14, 'Rename the wind fields', api, 'Use the same names for wind everywhere'], [15, 'Sort photos by species', notes, 'Sort all the photos by species', 1], [16, 'Migration dates', notes, 'When did the swallows leave each year?'], [17, 'Frost warnings', garden, 'Warn me two days before a frost']]
+  for (const [n, title, cwd, text] of last) chat(n, title, cwd, now - n * 60_000, text, 'On it.')
+  put(path.join(later, 'outside.json'), JSON.stringify({ cut: [], open: [...last.map(([n, , , , busy]) => ({ agent: 'claude', chatId: id(n), working: !!busy, pid: 4_000_000 + n, began: 5 })), { agent: 'shell', chatId: 'shell-4000099-5', working: false, pid: 4_000_099, began: 5, shell: ['PowerShell', garden, 'npm run dev'] }] }))
+  app = await launch(later)
+  const q = await app.page()
+  await q.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 1000, deviceScaleFactor: 2, mobile: false })
+  await until('the offer', async () => /you had open/.test(await q.text()))
+  await q.eval(`document.querySelector('.reopen').click()`)
+  await until('the list', async () => /8 sessions in 4 projects/.test(await q.eval(`return document.querySelector('dialog')?.innerText ?? ''`))).catch(async (e) => { throw new Error(`${e.message}: ${await q.text()}`) })
+  await q.eval(`document.activeElement?.blur()`); await sleep(900)
+  // only the dialog: what is open on this computer can be seen behind it
+  const b = await q.eval(`const r=document.querySelector('dialog').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}`)
+  put(path.join(out, 'left-off.png'), Buffer.from((await q.send('Page.captureScreenshot', { format: 'png', clip: { ...b, scale: 1 } })).data, 'base64'))
+  q.close()
+} finally { app.killTree(); await endKeeper(home); await endKeeper(later); execFileSync('subst', [DRIVE, '/D']) }

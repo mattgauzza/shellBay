@@ -4,7 +4,9 @@
 
 # shellBay
 
-**One window for your command line agents. See which one needs you, close the window without ending them and search everything they said.**
+**Run all your command line tools & agents in one window. See which one needs you, search everything they said and pick up where you left off after a restart.**
+
+![shellBay with sessions grouped by project. A Claude session is asking to run the tests and is marked Needs you, and the files it is editing are on the right.](site/media/app.png)
 
 ![platform](https://img.shields.io/badge/platform-Windows%2011-3d5566)
 ![agents](https://img.shields.io/badge/agents-Claude%20·%20Codex%20·%20Copilot-d97757)
@@ -12,8 +14,6 @@
 ![license](https://img.shields.io/badge/license-MIT-3fa33f)
 
 [Install](#install) · [What it does](#what-it-does) · [Shortcuts](#shortcuts) · [Work on it](#work-on-it) · [Tour](https://mattgauzza.github.io/shellBay/)
-
-![shellBay with sessions grouped by project. A Claude session is asking to run the tests and is marked Needs you, and the files it is editing are on the right.](site/media/app.png)
 
 </div>
 

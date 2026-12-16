@@ -47,8 +47,10 @@ section > h2 { margin-bottom: 14px; font-size: clamp(26px, 3vw, 36px); line-heig
 .shot { display: block; width: 100%; height: auto; margin-top: 32px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line) }
 #top .shot { margin-top: 0 }
 .crop { margin-top: 32px; overflow: hidden; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); background: var(--side) }
+.crop.left-off { width: min(100%, 680px) }
+.crop.left-off img { display: block; width: 100%; height: auto }
 /* the session list alone, cut out of the whole picture */
-.crop.list { width: min(100%, 440px); aspect-ratio: 520 / 690 }
+.crop.list { width: min(100%, 440px); aspect-ratio: 520 / 748 }
 .crop.list img { display: block; width: 469%; height: auto; transform: translate(0, -35%) }
 kbd { padding: 2px 7px; border: 1px solid var(--edge); border-radius: 5px; background: var(--side); font: 14px 'Cascadia Mono', Consolas, monospace }
 ol { padding-left: 1.3em }

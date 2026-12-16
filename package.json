@@ -3,7 +3,7 @@
   "version": "0.2.5",
   "private": true,
   "type": "module",
-  "description": "Runs command-line agents in one window and keeps them",
+  "description": "Run all your command line tools & agents in one window",
   "license": "MIT",
   "author": "GauzzaLLC",
   "homepage": "https://mattgauzza.github.io/shellBay/",
