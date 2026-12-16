@@ -1,6 +1,7 @@
 //! The part a person sees. It holds no sessions: those are the keeper's, so closing or losing it ends nothing.
 mod drag;
 mod files;
+pub mod helpers;
 mod left;
 mod link;
 mod open;
@@ -51,6 +52,7 @@ pub struct Shell {
     keeper_runs: Mutex<String>,
     /// Agents in terminals outside shellBay.
     left: left::Left,
+    helpers: helpers::Helpers,
 }
 fn shell(app: &AppHandle) -> Arc<Shell> { app.state::<Arc<Shell>>().inner().clone() }
 fn text(v: Option<&Value>) -> &str { v.and_then(Value::as_str).unwrap_or("") }
@@ -66,7 +68,7 @@ pub fn run() {
     let app = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            left: left::Left::read(&at), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
+            left: left::Left::read(&at), helpers: helpers::Helpers::default(), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -335,6 +337,10 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }
         "filesExist" => slow(move || args[1].as_array().into_iter().flatten().take(50).map(|n| s.target(args.first(), Some(n)).is_some_and(|f| f.is_file())).collect::<Vec<_>>()).await,
         "files" => slow(move || { let q = s.here(&id)?; Some(s.files.look(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd })) }).await,
+        "helpers" => slow(move || {
+            let ids: Vec<_> = args[0].as_array().into_iter().flatten().filter_map(Value::as_str).take(60).map(str::to_owned).collect();
+            ids.into_iter().filter_map(|id| { let q = s.here(&id)?; let all = s.helpers.of(q.agent, q.chat_id.as_deref()?); (!all.is_empty()).then_some((id, all)) }).collect::<HashMap<_, _>>()
+        }).await,
         "used" => slow(move || { let q = s.here(&id)?; s.files.used(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd }) }).await,
         "load" => {
             let pid = s.keeper.ask("process", json!({ "id": id }), WAIT).await?;

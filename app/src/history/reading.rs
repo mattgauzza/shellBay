@@ -25,6 +25,21 @@ pub fn page(db: &Connection, copies: &Copies, agent: Agent, chat: &str, upto: Op
     back(agent, upto.unwrap_or(end).min(end), |from, to| Ok(all[from as usize..to as usize].to_vec()))
 }
 
+/// The same for an agent that a Claude chat started.
+pub fn helper(chat: &str, id: &str, upto: Option<u64>) -> Done<Value> {
+    let mut f = File::open(crate::window::helpers::claude_log(chat, id, &homes()).ok_or("What this agent did is not there anymore")?)?;
+    let size = f.metadata()?.len();
+    back(Agent::Claude, upto.unwrap_or(size).min(size), |from, to| {
+        let mut b = vec![];
+        f.seek(SeekFrom::Start(from))?; f.by_ref().take(to - from).read_to_end(&mut b)?;
+        // here its task counts as something that was asked. The length must stay the same.
+        let mark = b"\"isSidechain\":true";
+        let mut i = 0;
+        while let Some(n) = b[i..].windows(mark.len()).position(|w| w == mark) { b[i + n..i + n + mark.len()].copy_from_slice(b"\"isSidechain\":null"); i += n + mark.len() }
+        Ok(b)
+    })
+}
+
 /// Goes back from the end until there is enough to show.
 fn back(agent: Agent, end: u64, mut read: impl FnMut(u64, u64) -> Done<Vec<u8>>) -> Done<Value> {
     let (mut step, mut from) = (PAGE, end);

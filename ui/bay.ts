@@ -56,6 +56,7 @@ const bay: Bay = {
   view: (id, file, choose) => ask('view', id, file, choose),
   files: (id) => ask('files', id),
   review: (id) => ask('review', id),
+  helpers: (ids) => ask('helpers', ids),
   used: (id) => ask('used', id),
   load: (id) => ask('load', id),
   output: (id) => ask('output', id),

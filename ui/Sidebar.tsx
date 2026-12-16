@@ -1,8 +1,9 @@
 import { ALL, icon, PAGES, type Page } from './pages.tsx'
 import { useState, type DragEvent, type ReactNode } from 'react'
-import type { RecentChat } from '../shared/bridge.ts'
+import type { Helper, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, closedOnes, grouped, statusText, whatRuns, type State } from './store.ts'
+import { Working } from './Agents.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { letGoOutside } from './Tabs.tsx'
 
@@ -41,6 +42,10 @@ type Props = {
   /** The chat or session that is being opened right now. */
   opening: string | null
   onClose(s: Session): void
+  /** The agents each session started. */
+  helpers: Record<string, Helper[]> | null
+  helper: string | null
+  onHelper(s: Session, h: Helper | null): void
   onPopOut(id: string): void
   onMove(id: string, before: string | null): void
 }
@@ -106,6 +111,7 @@ export function Sidebar(p: Props) {
           <button className="icon" tabIndex={-1} onClick={() => p.onClose(s)} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
         </span>
       )}
+      {!p.narrow && p.helpers?.[s.id] && <Working all={p.helpers[s.id]} now={p.helper} onOpen={(h) => p.onHelper(s, h)} onAll={() => p.onHelper(s, null)} />}
       </div>
     )
   }

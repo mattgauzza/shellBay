@@ -9,6 +9,8 @@ const EVERY_MS = 3000
 type Page = { said: Said[]; from: number }
 type Props = {
   agent: Session['agent']; chatId: string; title: string
+  /** One of the agents this chat started, instead of the chat itself. */
+  helper?: string
   /** It may still grow, so it is read again. */
   live: boolean
   /** Opens a file it names. Without it, file names are plain text. */
@@ -37,14 +39,14 @@ function gathered(said: Said[]): (Said | Said[])[] {
 }
 
 /** A chat as a page to read. Nothing in it runs, and nothing is loaded from the internet. */
-export function Reading({ agent, chatId, title, live, onFile, children }: Props) {
+export function Reading({ agent, chatId, helper, title, live, onFile, children }: Props) {
   const [last, setLast] = useState<Page | null>(null), [earlier, setEarlier] = useState<Page[]>([]), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false)
   const box = useRef<HTMLDivElement>(null), atEnd = useRef(true), tall = useRef(0), text = useRef('')
   useEffect(() => {
     let off = false, timer: ReturnType<typeof setTimeout>
     const look = async () => {
       try {
-        const p: Page = await bay.history('read', { agent, chatId })
+        const p: Page = await bay.history('read', { agent, chatId, helper })
         if (off) return
         const now = JSON.stringify(p)
         if (now !== text.current) { text.current = now; setLast(p) }
@@ -54,14 +56,14 @@ export function Reading({ agent, chatId, title, live, onFile, children }: Props)
     }
     void look()
     return () => { off = true; clearTimeout(timer) }
-  }, [agent, chatId, live])
+  }, [agent, chatId, helper, live])
   // the part that is read again can move forward. What it left behind is read once more when asked for.
   const before = earlier.length && last && earlier.at(-1)!.from < last.from ? earlier : []
   const first = before[0]?.from ?? last?.from ?? 0
   const more = async () => {
     setBusy(true)
     tall.current = box.current?.scrollHeight ?? 0
-    try { const p: Page = await bay.history('read', { agent, chatId, upto: first }); setEarlier([p, ...before]) } catch (e: any) { setWrong(e.message) }
+    try { const p: Page = await bay.history('read', { agent, chatId, helper, upto: first }); setEarlier([p, ...before]) } catch (e: any) { setWrong(e.message) }
     setBusy(false)
   }
   useLayoutEffect(() => {
@@ -85,7 +87,7 @@ export function Reading({ agent, chatId, title, live, onFile, children }: Props)
           {last && !last.said.length && !before.length && <p>Nothing was said yet.</p>}
           {gathered([...before.flatMap((p) => p.said), ...(last?.said ?? [])]).map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} /> : (
             <article key={i} className={x.who}>
-              <h3>{x.who === 'you' ? 'You' : agentName({ agent })}{x.at > 0 && <time>{stamp.format(x.at)}</time>}</h3>
+              <h3>{x.who === 'you' ? (helper ? 'Its task' : 'You') : agentName({ agent })}{x.at > 0 && <time>{stamp.format(x.at)}</time>}</h3>
               {x.who === 'you' ? <p className="asis">{x.text}</p> : <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={{ a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture') }}>{x.text}</Markdown>}
             </article>
           ))}

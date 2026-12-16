@@ -65,6 +65,14 @@ export type Load = { cpu: number; memory: number; processes: number; cores: numb
 export type Said = { who: 'you' | 'agent' | 'ran' | 'file'; text: string; at: number }
 /** A port on this PC that leads to one on a server. */
 export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
+/** An agent that a chat started. */
+export type Helper = {
+  id: string; /** The one that started it. Null when the chat itself did. */ parent: string | null
+  title: string; kind: string; model: string
+  /** "stopped" never said that it was done. */
+  state: 'working' | 'done' | 'stopped'
+  began: number; at: number; /** The last thing it said or ran. */ doing: string
+}
 /** How a server is doing. Sizes are in bytes, as used and whole. */
 export type ServerLook = {
   /** "sign-in" is there but wants a password. "new" was never connected to from this PC. */
@@ -141,6 +149,8 @@ export type Bay = {
   files(id: string): Promise<FilesView | null>
   /** What changed since the last commit, file by file. */
   review(id: string): Promise<Compared[]>
+  /** The agents each of these sessions started. One without any is left out. */
+  helpers(ids: string[]): Promise<Record<string, Helper[]>>
   used(id: string): Promise<Used | null>
   load(id: string): Promise<Load | null>
   /** What a command had printed when it ended. */
