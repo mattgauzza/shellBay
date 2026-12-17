@@ -40,6 +40,8 @@ fn execute(what: &OsStr) -> bool {
     let (verb, what) = (wide("open"), wide(what));
     unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), what.as_ptr(), null(), null(), SW_SHOWNORMAL) as isize > 32 }
 }
+/// Shows a folder in Explorer.
+pub fn folder(dir: &Path) { if dir.is_dir() && on_this_pc(dir) { execute(dir.as_os_str()); } }
 pub fn browse(url: &str) { if let Some(u) = web_address(url) { execute(OsStr::new(&u)); } }
 
 fn ending(file: &Path) -> Vec<u16> { wide(format!(".{}", file.extension().unwrap_or_default().to_string_lossy())) }

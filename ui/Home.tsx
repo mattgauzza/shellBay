@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Hit, Moment, OutsideTerminal, RecentChat } from '../shared/bridge.ts'
 import type { Was } from './Cut.tsx'
-import { ago, ELSEWHERE } from './Sidebar.tsx'
-import { agentName, statusText, whatRuns } from './store.ts'
-import { titleOf } from './useOutside.ts'
+import { Elsewhere, Here } from './Rows.tsx'
+import { ago } from './Sidebar.tsx'
 import { SHORT, type Place } from './useProjects.ts'
 
 type Props = {
@@ -13,12 +12,14 @@ type Props = {
   opening: string | null
   onPick(id: string): void; onWatch(c: RecentChat): void; onShow(t: OutsideTerminal): void; onOpen(c: Hit): void; onOpenAll(all: Hit[]): void
   onMore(root: string): void; onGather(): void; onNew(folder?: string): void
+  /** Shows the page of a project. */
+  onProject(root: string): void; onFindProject(): void
 }
 const RECENT = 9
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** What is going on, project by project: what stopped, what runs here and in other terminals, and what was done lately. */
-export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick, onWatch, onShow, onOpen, onOpenAll, onMore, onGather, onNew }: Props) {
+export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick, onWatch, onShow, onOpen, onOpenAll, onMore, onGather, onNew, onProject, onFindProject }: Props) {
   const open = places.filter((p) => p.sessions.length || p.outside.length || p.windows.length), lately = places.filter((p) => !open.includes(p)).slice(0, RECENT)
   const here = places.some((p) => p.sessions.length), outside = places.flatMap((p) => p.outside), needy = places.flatMap((p) => p.sessions).filter((s) => s.status === 'needs-you').length
   const projects = new Set(cut.map((w) => w.root.toLowerCase())).size, busy = cut.filter((w) => w.working).length
@@ -48,30 +49,15 @@ export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick,
         </section>
       )}
       <section>
-        {open.length ? <header><h2>Open now{needy > 0 && <em>{needy} {needy === 1 ? 'needs' : 'need'} you</em>}</h2>{outside.some((c) => !c.auto) && <button onClick={onGather}>Bring them in</button>}<button className={here ? '' : 'main'} onClick={() => onNew()}>New session</button></header>
-          : <div className="start"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><button className="main" onClick={() => onNew()}>New session</button></div>}
+        {open.length ? <header><h2>Open now{needy > 0 && <em>{needy} {needy === 1 ? 'needs' : 'need'} you</em>}</h2>{outside.some((c) => !c.auto) && <button onClick={onGather}>Bring them in</button>}<button onClick={onFindProject}>Open a project</button><button className={here ? '' : 'main'} onClick={() => onNew()}>New session</button></header>
+          : <div className="start"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><div className="two"><button onClick={onFindProject}>Open a project</button><button className="main" onClick={() => onNew()}>New session</button></div></div>}
         <div className="cards">
           {open.map((p) => (
             <div key={p.key} className="card">
-              <h3 title={p.root}>{p.name}</h3>
-              {p.sessions.map((s) => (
-                <button key={s.id} className="one" title={s.cwd} onClick={() => onPick(s.id)}>
-                  <i className={`dot ${s.status}`} /><b>{s.title}</b><em className={s.status}>{statusText(s)}</em>
-                  <span>{s.status === 'needs-you' && s.note ? s.note : s.asked || whatRuns(s)}</span>
-                </button>
-              ))}
+              <h3 title={p.root}><button onClick={() => onProject(p.root)}>{p.name}</button></h3>
+              {p.sessions.map((s) => <Here key={s.id} s={s} onPick={onPick} />)}
               {p.outside.length + p.windows.length > 0 && <h4>In other terminals</h4>}
-              {p.outside.map((c) => (
-                <button key={c.chatId} className="one" title={`Look at it, in ${c.cwd}`} onClick={() => onWatch(c)}>
-                  <i className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} /><b>{c.title}</b><em className={c.elsewhere}>{c.elsewhere && ELSEWHERE[c.elsewhere]}</em>
-                  <span>{c.auto ? 'Started by a script or schedule' : c.asked || agentName(c)}</span>
-                </button>
-              ))}
-              {p.windows.map((t) => (
-                <button key={t.pid} className="one" title="Show its window" onClick={() => onShow(t)}>
-                  <i className={`dot ${t.runs ? 'running' : 'idle'}`} /><b>{t.runs || titleOf(t)}</b><em>{t.agent ? agentName({ agent: t.agent }) : t.name}</em>
-                </button>
-              ))}
+              <Elsewhere of={p} onWatch={onWatch} onShow={onShow} />
             </div>
           ))}
         </div>
@@ -82,7 +68,7 @@ export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick,
           <div className="cards">
             {lately.map((p) => (
               <div key={p.key} className="card">
-                <h3 title={p.root}>{p.name}<button className="link" onClick={() => onMore(p.root)} aria-label={`More from ${p.name}`}>More</button></h3>
+                <h3 title={p.root}><button onClick={() => onProject(p.root)}>{p.name}</button><button className="link" onClick={() => onMore(p.root)} aria-label={`More from ${p.name}`}>More</button></h3>
                 {p.past.slice(0, SHORT).map((c) => <button key={c.chatId} className="one past-one" title={c.asked ? `Last asked: ${c.asked.slice(0, 300)}` : c.cwd} onClick={() => onOpen(c)}><b>{c.title || 'Untitled'}</b><em>{opening === c.chatId ? 'Opening' : ago(c.at)}</em></button>)}
               </div>
             ))}

@@ -15,7 +15,7 @@ export type Session = {
   /** The question or error behind the status, when known. */
   note: string
   chatId: string | null
-  /** Another Claude account than the usual one. */
+  /** Another Claude account than the default one. */
   account?: string | null
   /** Where it runs, when that is not this PC. */
   remote?: { host: string; folder: string; chat: string | null; tunnel: string | null; /** The connection dropped. */ lost: boolean } | null

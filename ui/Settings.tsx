@@ -5,6 +5,7 @@ const RESTORE = 'restore'
 /** Whether chats and shells that were open come back when shellBay starts. */
 export const restores = () => localStorage.getItem(RESTORE) !== '0'
 
+const LOOKING = 'Looking for a newer version.'
 type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number): void; update: { version: string } | null; onStorage(): void; onSupport(): void }
 
 const Line = ({ name, why, children }: { name: string; why?: string; children: ReactNode }) => <label className="option"><span><b>{name}</b>{why && <span>{why}</span>}</span>{children}</label>
@@ -12,7 +13,7 @@ const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => 
 
 export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport }: Props) {
   // null in a copy that is not installed
-  const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores)
+  const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [looked, setLooked] = useState('')
   useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}) }, [hidden])
   return (
     <div className="page settings" hidden={hidden}>
@@ -41,7 +42,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
       <section>
         <h2>About</h2>
         <div className="options">
-          <div className="option"><span><b>Version {info.version}</b><span>{update ? `Version ${update.version} is ready. Your sessions keep running.` : 'New versions are offered at the top of the window.'}</span></span>{update && <button className="main" onClick={() => bay.installUpdate()}>Update</button>}</div>
+          <div className="option"><span><b>Version {info.version}</b><span>{update ? `Version ${update.version} is ready. Your sessions keep running.` : looked || 'New versions are offered at the top of the window.'}</span></span>{update ? <button className="main" onClick={() => bay.installUpdate()}>Update</button> : <button disabled={looked === LOOKING} onClick={() => { setLooked(LOOKING); void bay.checkUpdate().then((v) => setLooked(v ? '' : 'This is the latest version.'), (e) => setLooked(`It could not look for updates. ${e.message}`)) }}>Check now</button>}</div>
           <div className="option"><span><b>Source code</b><span>shellBay is free and open source.</span></span><button onClick={() => bay.openLink('https://github.com/mattgauzza/shellBay')}>Open GitHub</button></div>
           <div className="option"><span><b>Support shellBay</b></span><button onClick={onSupport}>Donate</button></div>
         </div>

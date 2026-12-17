@@ -14,12 +14,12 @@ type Part = { key: string; name: string; root: string; rows: Row[]; at: number; 
 type Props = {
   hidden: boolean; places: Place[]; commands: Command[]
   onPick(id: string): void; onWatch(c: RecentChat): void; onShow(t: OutsideTerminal): void; onOpen(c: Hit): void
-  onMore(root: string): void; onClose(): void
+  onMore(root: string): void; onProject(root: string): void; onClose(): void
 }
 const MOST = 8, EVERYTHING = { agent: null, auto: false }
 
 /** Every project with what runs and ran in it. Typing finds sessions, past chats, what was said in them, and things to do. */
-export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOpen, onMore, onClose }: Props) {
+export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOpen, onMore, onProject, onClose }: Props) {
   const [text, setText] = useState(''), [at, setAt] = useState(0), box = useRef<HTMLInputElement>(null)
   // what was typed stays, and typing replaces it
   useEffect(() => { if (!hidden) { box.current?.focus(); box.current?.select() } }, [hidden])
@@ -66,7 +66,7 @@ export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOp
       <div id="found" role="listbox" aria-label="Results">
         {sorted.map((p) => (
           <div key={p.key} role="group" aria-label={p.name} className="part">
-            <h3>{p.name}<span>{p.root}</span></h3>
+            <h3>{p.root ? <button tabIndex={-1} onClick={() => onProject(p.root)}>{p.name}</button> : p.name}<span>{p.root}</span></h3>
             {p.rows.map((r) => {
               const i = ++n
               return (

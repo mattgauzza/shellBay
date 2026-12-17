@@ -58,7 +58,7 @@ export function NewSession({ folder, known, kind: first, server: there, installe
         {kind === 'Claude' && !remote && (
           <label className="field">Account
             <select value={account} onChange={(e) => { setAccount(e.target.value); setError('') }}>
-              <option value="">Usual account</option>{accounts.map((a) => <option key={a}>{a}</option>)}<option value={ADD}>Add another account</option>
+              <option value="">Default account</option>{accounts.map((a) => <option key={a}>{a}</option>)}<option value={ADD}>Add another account</option>
             </select>
           </label>
         )}

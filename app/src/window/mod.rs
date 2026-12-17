@@ -1,4 +1,5 @@
 //! The part a person sees. It holds no sessions: those are the keeper's, so closing or losing it ends nothing.
+mod about;
 mod drag;
 mod files;
 pub mod helpers;
@@ -246,7 +247,9 @@ impl Shell {
     }
     /// A session on this PC. The files of one on a server are not here.
     fn here(&self, id: &str) -> Option<Session> { self.session(id).filter(|s| s.remote.is_none()) }
-    fn target(&self, id: Option<&Value>, name: Option<&Value>) -> Option<PathBuf> { open::target_of(&self.here(text(id))?.cwd, name?.as_str()?) }
+    /// The folder of a session, or a project's folder itself.
+    fn folder_at(&self, of: &str) -> Option<PathBuf> { self.here(of).map(|s| s.cwd.into()).or_else(|| explorer::folder_of(of)) }
+    fn target(&self, id: Option<&Value>, name: Option<&Value>) -> Option<PathBuf> { open::target_of(&self.folder_at(text(id))?.display().to_string(), name?.as_str()?) }
     fn keeper_pid(&self) -> Option<u32> { serde_json::from_str::<Value>(&fs::read_to_string(self.home.join("keeper.json")).ok()?).ok()?["pid"].as_u64().map(|p| p as u32) }
 
     // ---- small settings
@@ -291,6 +294,7 @@ impl Shell {
         let (a, b) = (args.first(), args.get(1));
         match name {
             "openFile" => if let Some(f) = self.target(a, b).filter(|f| f.is_file()) { open::look_at(&f) },
+            "openFolder" => if let Some(f) = explorer::folder_of(text(a)) { open::folder(&f) },
             "openKeys" => {
                 let file = self.home.join("shortcuts.json");
                 if !file.exists() && let Some(d) = a.filter(|d| d.is_object()) { let _ = fs::write(&file, serde_json::to_string_pretty(d).unwrap_or_default()); }
@@ -392,7 +396,10 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }
         "output" => s.keeper.ask("output", json!({ "id": id }), WAIT).await,
         "view" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| open::view(&f, args[2] == true)).err()).await,
-        "review" => work::spawn_blocking(move || files::review(&s.here(&id).ok_or("That session is gone")?.cwd)).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
+        "review" => work::spawn_blocking(move || files::review(&s.folder_at(&id).ok_or("That folder is gone")?.display().to_string())).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
+        "checkUpdate" => update::look(&s).await.map(|v| json!(v)).map_err(|e| json!({ "message": e })),
+        "about" => slow(move || explorer::folder_of(&id).map(|f| about::about(&f, &s.home))).await,
+        "note" => slow(move || about::note(&s.home, &id, args[1].as_str().unwrap_or("")).is_ok()).await,
         "paste" => slow(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()).await,
         _ => no(),
     }

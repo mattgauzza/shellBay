@@ -50,7 +50,7 @@ test('a second Claude account is seen, continued in its own folder, and can be a
     await until('the dialog', async () => /New session/.test(await at('dialog')))
     await p.eval(`[...document.querySelectorAll('dialog input[name=kind]')][0].click()`)
     await until('the choice', async () => /Account/.test(await at('dialog')))
-    await until('both', async () => /Usual account[\s\S]*personal[\s\S]*work[\s\S]*Add another account/.test(await p.eval(`return [...document.querySelectorAll('dialog option')].map(o=>o.textContent).join(' ')`)))
+    await until('both', async () => /Default account[\s\S]*personal[\s\S]*work[\s\S]*Add another account/.test(await p.eval(`return [...document.querySelectorAll('dialog option')].map(o=>o.textContent).join(' ')`)))
     await p.shot(path.join(shots, 'accounts.png'))
     await p.eval(`[...document.querySelectorAll('dialog button')].find(b=>b.innerText==='Cancel').click()`)
     await click('.menu button', 'Home')

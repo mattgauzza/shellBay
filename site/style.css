@@ -33,7 +33,7 @@ nav [aria-current] i { border-color: var(--blue); background: var(--blue) }
 nav [aria-current] em { color: var(--blue) }
 nav [aria-current] em::before { content: 'Reading' }
 
-main { min-width: 0; padding: 72px clamp(24px, 6vw, 88px) 64px }
+main { min-width: 0; padding: 72px var(--gap) 0; --gap: clamp(24px, 6vw, 88px) }
 section { max-width: 1080px; margin: 0 auto 120px }
 section > p, section > ol { max-width: 62ch }
 section > p + p { margin-top: 14px }
@@ -42,7 +42,8 @@ section > h2 { margin-bottom: 14px; font-size: clamp(26px, 3vw, 36px); line-heig
 .icon { display: block; margin-bottom: 28px; border-radius: 22px; box-shadow: 0 0 0 1px var(--line) }
 .lead { margin-top: 22px; font-size: 21px; color: #cfdbe3 }
 .get { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; margin: 30px 0 48px; color: var(--soft); font-size: 16px }
-.button { padding: 12px 22px; border-radius: 8px; background: var(--text); color: var(--deep); font-weight: 650; text-decoration: none }
+.button { display: inline-flex; align-items: center; gap: 10px; padding: 12px 22px; border-radius: 8px; background: var(--text); color: var(--deep); font-weight: 650; text-decoration: none }
+.button svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
 .button:hover { background: #fff }
 .shot { display: block; width: 100%; height: auto; margin-top: 32px; border-radius: 10px; box-shadow: 0 0 0 1px var(--line) }
 #top .shot { margin-top: 0 }
@@ -59,7 +60,9 @@ ol + p { margin-top: 22px }
 .letter { padding: clamp(28px, 5vw, 56px); border-radius: 10px; background: var(--page) }
 .sign { font-weight: 650 }
 .letter > .also { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--soft); font-size: 16px }
-footer { max-width: 1080px; margin: 0 auto; padding-top: 22px; border-top: 1px solid var(--line); color: var(--soft); font-size: 15px }
+/* the bay from the app, as wide as the page. What is below stands on its land */
+.sea { display: block; width: calc(100% + 2 * var(--gap)); height: clamp(300px, 46vw, 600px); margin: 0 calc(-1 * var(--gap)) }
+footer { margin: 0 calc(-1 * var(--gap)); padding: 8px max(var(--gap), calc(50% - 540px)) 48px; background: var(--side); color: var(--soft); font-size: 15px }
 
 @media (max-width: 900px) {
   body { display: block; font-size: 17px }

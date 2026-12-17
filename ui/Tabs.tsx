@@ -17,6 +17,10 @@ type Props = {
   pages: Page[]
   page: Page | null
   onPage(p: Page): void
+  /** The project that has a page now. */
+  project: string | null
+  /** Shows the page of a project. */
+  onProject(root: string): void
   onClosePage(p: Page): void
 }
 
@@ -51,6 +55,7 @@ export function Tabs(p: Props) {
     const key = projectKey(p.sessions.find((s) => s.id === dragged)!), rest = p.sessions.filter((s) => s.id !== dragged && projectKey(s) === key), i = rest.findIndex((s) => s.id === drop.id)
     p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
   }
+  const called = (x: Page) => (x === 'project' && p.project) || PAGES[x].name
   const name = p.sessions.find((s) => s.id === p.now)?.project, several = new Set(p.sessions.map(projectKey)).size > 1
   return (
     <>
@@ -58,7 +63,7 @@ export function Tabs(p: Props) {
       <div className="tabs" onScroll={look} role="tablist" aria-label="Tabs" ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
         {p.sessions.map((s, i) => (
           <Fragment key={s.id}>
-          {several && (i === 0 || projectKey(p.sessions[i - 1]) !== projectKey(s)) && <span className={`of ${s.project === name ? 'on' : ''}`} title={s.projectRoot}>{s.project}</span>}
+          {several && (i === 0 || projectKey(p.sessions[i - 1]) !== projectKey(s)) && <button className={`of ${s.project === name ? 'on' : ''}`} tabIndex={-1} title={`Show the project ${s.projectRoot}`} onClick={() => p.onProject(s.projectRoot)}>{s.project}</button>}
           <div role="presentation" className={`tab ${s.id === p.now ? 'on' : ''} ${dragged === s.id ? 'dragged' : ''} ${drop?.id === s.id && dragged !== s.id ? (drop.after ? 'after' : 'before') : ''}`}
             draggable={!p.alone} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); setDragged(s.id) }}
             onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popOut(s.id, at); setDragged(null); setDrop(null) }}
@@ -70,8 +75,8 @@ export function Tabs(p: Props) {
         ))}
         {p.pages.map((x) => (
           <div key={x} role="presentation" className={`tab ${p.page === x ? 'on' : ''}`} onAuxClick={(e) => { if (e.button === 1) p.onClosePage(x) }}>
-            <button role="tab" aria-selected={p.page === x} onClick={() => p.onPage(x)}>{PAGES[x].icon}{PAGES[x].name}</button>
-            <button className="icon" tabIndex={-1} aria-label={`Close ${PAGES[x].name}`} title="Close" onClick={() => p.onClosePage(x)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>
+            <button role="tab" aria-selected={p.page === x} onClick={() => p.onPage(x)}>{PAGES[x].icon}{called(x)}</button>
+            <button className="icon" tabIndex={-1} aria-label={`Close ${called(x)}`} title="Close" onClick={() => p.onClosePage(x)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>
           </div>
         ))}
       </div>

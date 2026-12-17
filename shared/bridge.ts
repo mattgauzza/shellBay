@@ -85,6 +85,15 @@ export type ServerLook = {
 export type CutChat = Omit<RecentChat, 'agent'> & { agent: RecentChat['agent'] | 'shell'; working: boolean; /** In the Claude app. */ app: boolean }
 /** A folder with sessions or chats. */
 export type Project = { name: string; root: string }
+/** What the page of a project shows besides its sessions. */
+export type About = {
+  folder: string; root: string; name: string
+  /** Null outside a git repository. */
+  git: { branch: string; changed: number; added: number; removed: number; commits: { text: string; at: number }[] } | null
+  /** From package.json. */
+  scripts: { name: string; command: string; what: string }[]
+  note: string
+}
 export type Shell = { chat: string; pid: number; began: string }
 /** A terminal that is open outside shellBay. */
 export type OutsideTerminal = {
@@ -133,7 +142,7 @@ export type Bay = {
   /** The shells these chats were started from, for closing them once they are empty. */
   shells(chats: string[]): Promise<Shell[]>
   closeEmpty(shells: Shell[]): Promise<number>
-  /** Claude accounts besides the usual one. */
+  /** Claude accounts besides the default one. */
   accounts(): Promise<string[]>
   addAccount(name: string): Promise<string[]>
   /** Brings the window of an outside terminal forward. */
@@ -159,13 +168,18 @@ export type Bay = {
   projects(): Promise<Project[]>
   /** The last few chats of each project, the project with the latest first. */
   latest(o: { projects: number; each: number }): Promise<Hit[]>
+  /** Null when the folder is gone. */
+  about(folder: string): Promise<About | null>
+  /** Keeps the person's note about a project. False when it could not be saved. */
+  note(root: string, text: string): Promise<boolean>
+  openFolder(folder: string): void
   pickFolder(at: string): Promise<string | null>
   filesExist(id: string, names: string[]): Promise<boolean[]>
   openFile(id: string, name: string): void
   /** Opens a picture or document with what Windows uses for it, or asks which program to use. */
   view(id: string, file: string, ask?: boolean): Promise<string | null>
   files(id: string): Promise<FilesView | null>
-  /** What changed since the last commit, file by file. */
+  /** What changed since the last commit, file by file. Takes a session's ID or a folder. */
   review(id: string): Promise<Compared[]>
   /** The agents each of these sessions started. One without any is left out. */
   helpers(ids: string[]): Promise<Record<string, Helper[]>>
@@ -177,6 +191,8 @@ export type Bay = {
   openKeys(): void
   installPage(agent: string): void
   restartKeeper(): void
+  /** Looks for a newer version now. Gives the one that is ready, or null when this is the latest. */
+  checkUpdate(): Promise<string | null>
   /** Puts the newer version in place and opens it. Sessions go on. */
   installUpdate(): void
   copy(text: string): void

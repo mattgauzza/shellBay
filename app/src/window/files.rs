@@ -239,6 +239,18 @@ fn repo(cwd: &Path) -> Option<Repo> {
 }
 
 #[derive(Serialize)]
+pub struct Commit { text: String, at: i64 }
+/// How a project stands: what is not committed yet, and what was committed last.
+#[derive(Serialize)]
+pub struct Standing { branch: String, changed: usize, added: u64, removed: u64, commits: Vec<Commit> }
+pub fn standing(cwd: &Path) -> Option<Standing> {
+    let r = repo(cwd)?;
+    let last = lossy(git(&r.root, &["log", "-5", "--no-show-signature", "--format=%ct%x09%s"]));
+    let commits = last.lines().filter_map(|l| { let (at, text) = l.split_once('\t')?; Some(Commit { text: text.chars().take(300).collect(), at: at.parse::<i64>().ok()? * 1000 }) }).collect();
+    Some(Standing { changed: r.changes.len(), added: r.changes.iter().filter_map(|c| c.added).sum(), removed: r.changes.iter().filter_map(|c| c.removed).sum(), branch: r.branch, commits })
+}
+
+#[derive(Serialize)]
 pub struct Compared {
     file: String, name: String, folder: String, added: Option<u64>, removed: Option<u64>,
     /// Lines in git's way of writing a comparison. Empty when the file is not text.

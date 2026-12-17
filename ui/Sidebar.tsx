@@ -21,7 +21,7 @@ type Props = {
   narrow: boolean
   renaming: string | null
   onPick(id: string): void
-  /** Shows the project's sessions as tabs. */
+  /** Shows the page of a project. */
   onPickProject(root: string): void
   onNew(folder?: string): void
   /** A page that is on screen instead of a session. */
@@ -43,6 +43,8 @@ type Props = {
   /** Shows a chat that is open elsewhere, without moving it. */
   onWatch(c: RecentChat): void
   watched: string | null
+  /** The project whose page is on screen, in lowercase. */
+  shown: string | null
   /** The chat or session that is being opened right now. */
   opening: string | null
   onClose(s: Session): void
@@ -164,13 +166,13 @@ export function Sidebar(p: Props) {
       {!p.narrow && movable > 0 && <button className="gather" title="Move these chats into shellBay" onClick={p.onGather}>Bring in {movable} from other terminals</button>}
       <nav>
         {(p.narrow ? p.places.filter((g) => g.sessions.length) : shown).map((g) => {
-          const shut = !p.narrow && folded.includes(g.key), on = g.sessions.some((s) => s.id === p.now)
+          const shut = !p.narrow && folded.includes(g.key), on = p.shown === g.key || g.sessions.some((s) => s.id === p.now)
           return (
             <section key={g.key} className={opened(g) ? 'place' : 'place quiet'} data-project={g.name}>
               {p.narrow ? <hr /> : (
                 <header title={g.root} draggable={!!p.apart && g.sessions.length > 0} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root) }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popProject(g.root, at) }}>
                   <button className="icon fold" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} what is in ${g.name}`} onClick={() => fold(g.key)}><svg viewBox="0 0 16 16" aria-hidden><path d="m6 4.5 4 3.5-4 3.5" /></svg></button>
-                  <h2><button className={`project ${on ? 'on' : ''}`} onClick={() => (g.sessions.length ? p.onPickProject(g.root) : fold(g.key))}>{g.name}</button></h2>
+                  <h2><button className={`project ${on ? 'on' : ''}`} aria-current={p.shown === g.key ? 'page' : undefined} title={`Show everything in ${g.name}`} onClick={() => (g.root ? p.onPickProject(g.root) : fold(g.key))}>{g.name}</button></h2>
                   {shut && <span className="dots">{g.sessions.map((s) => <i key={s.id} className={`dot ${s.status}`} />)}{g.outside.map((c) => <i key={c.chatId} className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} />)}</span>}
                   {p.apart && g.sessions.length > 0 && <button className="icon out" onClick={() => bay.popProject(g.root)} aria-label={`Move ${g.name} to its own window`} title={`Move ${g.name} to its own window`}>{OUT}</button>}
                   {g.root && <button className="icon" onClick={() => p.onNew(g.root)} aria-label={`New session in ${g.name}`} title={`New session in ${g.name}`}>+</button>}

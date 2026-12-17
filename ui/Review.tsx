@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Compared } from '../shared/bridge.ts'
-import type { Session } from '../shared/types.ts'
 
 type Line = { kind: 'in' | 'out' | 'same' | 'at'; before: number | null; after: number | null; text: string }
 /** Git's way of writing a comparison, as lines with their numbers. */
@@ -16,13 +15,13 @@ export function linesOf(text: string): Line[] {
 }
 
 /** Everything that changed since the last commit, inside shellBay. */
-export function Review({ session, onClose }: { session: Session; onClose(): void }) {
+export function Review({ of, back, onClose }: { /** A session's ID, or a folder. */ of: string; back: string; onClose(): void }) {
   const [files, setFiles] = useState<Compared[] | null>(null), [wrong, setWrong] = useState(''), [at, setAt] = useState(0), body = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let off = false
-    bay.review(session.id).then((f) => { if (!off) setFiles(f) }, (e) => { if (!off) setWrong(e.message) })
+    bay.review(of).then((f) => { if (!off) setFiles(f) }, (e) => { if (!off) setWrong(e.message) })
     return () => { off = true }
-  }, [session.id])
+  }, [of])
   useEffect(() => { body.current?.focus() }, [files])
   const f = files?.[Math.min(at, files.length - 1)]
   const key = (e: React.KeyboardEvent) => {
@@ -44,8 +43,8 @@ export function Review({ session, onClose }: { session: Session; onClose(): void
       <div className="change">
         <header>
           <b>{f ? f.name : 'Review'}</b><span>{f?.folder}</span>
-          {f && <button onClick={() => bay.openFile(session.id, f.file)}>Open file</button>}
-          <button onClick={onClose}>Back to the session</button>
+          {f && <button onClick={() => bay.openFile(of, f.file)}>Open file</button>}
+          <button onClick={onClose}>{back}</button>
         </header>
         <div className="scroll" tabIndex={0} ref={body} key={f?.file}>
           {wrong ? <p>{wrong}</p> : !files ? <p className="opening"><i className="spin" />Comparing</p> : !f ? <p>Nothing has changed.</p> : !f.text ? <p>This file cannot be shown as text.</p> : (

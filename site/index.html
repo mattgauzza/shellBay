@@ -60,7 +60,7 @@
     <h1>Run all your command line tools &amp; agents in one window</h1>
     <p class="lead">shellBay runs Claude, Codex, Copilot and any other command side by side. It shows which one needs you and keeps them going when you close the window.</p>
     <p class="get">
-      <a class="button" data-download href="https://github.com/mattgauzza/shellBay/releases/latest">Download for Windows</a>
+      <a class="button" data-download href="https://github.com/mattgauzza/shellBay/releases/latest"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8.5M4.200 7 8 10.800 11.800 7M2.500 13.800h11"/></svg>Download for Windows</a>
       <span data-version>Free and open source, for Windows 11</span>
     </p>
     <img class="shot" src="media/app.png" width="2720" height="1680" alt="shellBay with sessions grouped by project on the left. A Claude session is asking to run the tests and is marked Needs you. The files it is editing are on the right." fetchpriority="high">
@@ -126,8 +126,16 @@
     <p>It's written in Rust. The code is <a href="https://github.com/mattgauzza/shellBay">on GitHub</a> under the MIT license, and <a href="https://github.com/mattgauzza/shellBay/issues">issues</a> and pull requests are welcome.</p>
   </section>
 
+  <canvas class="sea" aria-hidden="true"></canvas>
   <footer>The projects and chats in the pictures are made up. This page counts visits with Google Analytics, with its ad features off. The app has no analytics.</footer>
 </main>
 <script src="site.js"></script>
+<script type="module">
+  import { sea } from './sea.js'
+  // it only moves while it is on screen
+  const bay = document.querySelector('.sea')
+  let stop
+  new IntersectionObserver(([e]) => { stop?.(); stop = e.isIntersecting ? sea(bay, Infinity) : undefined }).observe(bay)
+</script>
 </body>
 </html>

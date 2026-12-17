@@ -149,11 +149,12 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .picker li.new { position: sticky; bottom: -4px; margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 5px 5px; background: var(--term) }
 .picker li.new[aria-selected=true] { background: var(--on) }
 .tabs { min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none }
-.tab { -webkit-app-region: no-drag; position: relative; flex: 0 1 auto; width: 220px; min-width: 96px; height: 34px; display: flex; align-items: center; border-radius: 8px 8px 0 0; color: var(--soft) }
+.tab { -webkit-app-region: no-drag; position: relative; flex: 0 1 auto; width: 220px; min-width: 136px; height: 34px; display: flex; align-items: center; border-radius: 8px 8px 0 0; color: var(--soft) }
 .tab:hover { background: #223542 }
 /* the project the tabs after it belong to */
-.tabs .of { flex: none; align-self: center; max-width: 130px; padding: 0 4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 12px }
-.tabs .of:not(:first-child) { margin-left: 8px; border-left: 1px solid var(--edge) }
+.tabs .of { -webkit-app-region: no-drag; flex: none; min-height: 24px; border: 0; background: none; align-self: center; max-width: 130px; padding: 0 4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 12px }
+.tabs .of:not(:first-child) { border-radius: 0; margin-left: 8px; border-left: 1px solid var(--edge) }
+.tabs .of:hover { color: var(--text) }
 .tabs .of.on { color: var(--text); font-weight: 600 }
 .tab.on { background: var(--on); color: var(--text) }
 .tab [role=tab] { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -522,3 +523,34 @@ input[role=switch]:disabled { opacity: .45 }
 .one em.needs-you { color: var(--amber) }
 .one em.working { color: var(--blue) }
 .one > span { grid-column: 2 / -1; color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+/* a project's own page */
+.card h3 > button:first-child, .part h3 > button { min-height: 0; padding: 0; border: 0; background: none; font-weight: inherit; text-align: left }
+.card h3 > button:first-child:hover, .part h3 > button:hover { text-decoration: underline }
+.home .start .two { display: flex; gap: 8px }
+.project-page > header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; max-width: 1180px; margin: 18px 0 14px }
+.project-page h1 { flex: 1; min-width: 160px; margin: 0; padding: 0; font-size: 22px; font-weight: 600; overflow-wrap: anywhere }
+.project-page > header p { order: 1; width: 100%; margin: 0; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; user-select: text }
+.project-page > header p span { margin-left: 16px }
+.project-page section { max-width: none; margin: 0 0 24px }
+.project-page section > h2 { margin: 0 0 8px; padding: 0; color: var(--text) }
+.project-page section > h2, .project-page section > header { min-height: 34px; align-content: center }
+.project-page section > header { margin-bottom: 8px; flex-wrap: wrap }
+.project-page section > header input { flex: 0 1 240px; min-width: 120px; height: 32px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 16px; background: var(--term) }
+.project-page .starts { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 1180px; padding: 14px 16px; border-radius: 10px; background: var(--on) }
+.project-page .starts h2 { margin: 0 8px 0 0; padding: 0; color: var(--text) }
+.project-page .starts > button { align-self: center }
+.halves { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 0 24px; align-items: start; max-width: 1180px }
+.project-page .card { padding: 8px }
+.project-page .none { margin: 0; padding: 8px; color: var(--soft) }
+.with { display: flex; align-items: center; gap: 8px }
+.with > button:last-child:not(.one) { flex: none }
+.one.was { grid-template-columns: minmax(0, 1fr) auto }
+.one.was > span { grid-column: 1 / -1 }
+.link.further { margin: 8px 16px 4px 8px }
+.note-box { display: block; width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--term); color: var(--text); font: inherit; line-height: 1.5; resize: vertical; field-sizing: content; max-height: 50vh }
+.commit { display: flex; gap: 10px; margin: 0; padding: 5px 8px; font-size: 13px }
+.commit span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.commit em { color: var(--soft); font-style: normal }
+@container (max-width: 760px) { .halves { grid-template-columns: minmax(0, 1fr) } }
+main { container-type: inline-size }

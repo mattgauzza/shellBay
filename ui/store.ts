@@ -103,7 +103,7 @@ export function statusText(s: Session): string {
   return WORDS[s.status]
 }
 const NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', shell: 'PowerShell', command: 'Command' }
-/** With the account, when it is not the usual one. */
+/** With the account, when it is not the default one. */
 export const agentName = (s: { agent: Session['agent']; account?: string | null }) => NAMES[s.agent] + (s.account ? ` ${s.account}` : '')
 /** The agent's name, or the command itself. */
 export const whatRuns = (s: Session) => s.remote ? `${s.command && s.command !== s.title ? `${s.command} on` : 'On'} ${s.remote.host}` : (s.agent === 'command' && s.command !== s.title ? s.command : agentName(s))

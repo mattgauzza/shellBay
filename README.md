@@ -37,12 +37,13 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 
 - Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for. Below that are the projects you worked in lately.
 - "Bring them in" moves Claude chats from other terminals into shellBay, and closes the windows that leaves empty.
-- Right-click a folder in Explorer and choose "Open Project in shellBay". In Windows 11 it's under "Show more options". You can turn it off in Settings.
+- Right-click a folder in Explorer and choose "Open Project in shellBay" to go to that page. In Windows 11 it's under "Show more options". You can turn it off in Settings.
 - The bell at the top lists what asked for you, finished or failed while you were looking at something else.
 
 **Sessions**
 
 - The list is by project, with the latest at the top. Each has what's open in shellBay, what's open in other terminals and the last few chats. More shows the rest of that project in History, and View more at the bottom shows every project.
+- Click a project's name for its own page. It has what's open, every previous session in it and buttons to start a new one. It also has the commands from package.json, what isn't committed yet, the last commits and a note you can write to yourself.
 - Each session says what it is doing: needs you, working, running, quiet, done. The top of the window has a tab for each open session, project by project.
 - Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
 - New session finds a project as you type its name. "New project" picks another folder.
