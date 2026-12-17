@@ -34,11 +34,6 @@ type Props = {
   onToggle(): void
   onStartRename(id: string): void
   onRename(id: string, title: string | null): void
-  /** How many sessions were cut off, here and in other terminals. */
-  cut: number
-  onCut(): void
-  /** Moves the chats in other terminals here. */
-  onGather(): void
   /** Goes on with something from before. */
   onOpen(c: Hit): void
   /** Shows the history of one project. */
@@ -95,7 +90,7 @@ export function Sidebar(p: Props) {
   const owned = Map.groupBy([...p.programs.values()].flat(), startedBy), left = (g: Place) => (p.programs.get(g.key) ?? []).filter((x) => !startedBy(x))
   const nameOf = (chat: string) => here.find((s) => s.chatId === chat)?.title ?? there.find((c) => c.chatId === chat)?.title
   const opened = (g: Place) => left(g).length > 0 || g.sessions.length > 0 || g.outside.length > 0 || working(g).length > 0
-  const flat = here, shown = p.places.filter((g, i) => opened(g) || (i < LISTED && g.past.length > 0)), movable = there.filter((c) => !c.auto).length
+  const flat = here, shown = p.places.filter((g, i) => opened(g) || (i < LISTED && g.past.length > 0))
   const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '[]') } catch { return [] } })
   const fold = (key: string) => setFolded((l) => { const now = l.includes(key) ? l.filter((k) => k !== key) : [...l, key]; localStorage.setItem(FOLDED, JSON.stringify(now)); return now })
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
@@ -201,8 +196,6 @@ export function Sidebar(p: Props) {
         {!p.narrow && <button className="icon wide turn-menu" aria-expanded={!bare} aria-label={bare ? 'Show the menu' : 'Make the menu small'} title={bare ? 'Show the menu' : 'Make the menu small'} onClick={() => fold(MENU)}>{icon(<path d={bare ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} />)}</button>}
       </div>
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
-      {!p.narrow && p.cut > 0 && <button className="reopen" disabled={!!p.opening} onClick={p.onCut}>Reopen the {p.cut === 1 ? 'session' : `${p.cut} sessions`} you had open</button>}
-      {!p.narrow && movable > 0 && <button className="gather" title="Move these chats into shellBay" onClick={p.onGather}>Bring in {movable} from other terminals</button>}
       <nav ref={nav}>
         {!p.narrow && p.pairs.length > 0 && <Links pairs={p.pairs} list={nav} />}
         {(p.narrow ? p.places.filter((g) => g.sessions.length) : shown).map((g) => {

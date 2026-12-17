@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import { spawn } from 'node:child_process'
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
@@ -29,10 +30,15 @@ test('what was open in other terminals when the PC went off is offered again', a
     await sleep(500)
     app = await launch(home)
     const p = await app.page()
-    await until('the offer', async () => /Reopen the 4 sessions you had open/.test(await p.text()))
     await until('Home to ask', async () => /Reopen what you had open\?[\s\S]*4 sessions in 2 projects[\s\S]*Reopen all/.test(await p.eval(`return document.querySelector('.home')?.innerText ?? ''`)))
     await p.shot(path.join(shots, 'home-cut.png'))
-    await p.eval(`document.querySelector('.reopen').click()`)
+    // the page of a project offers only its own, and the list on the side none
+    assert.ok(!/you had open/.test(await p.eval(`return document.querySelector('aside').innerText`)))
+    await p.eval(`[...document.querySelectorAll('.home .card h3 button')].find(b=>b.innerText==='site').click()`)
+    await until('its own offer', async () => /Reopen what you had open here\?\s*\d sessions? stopped/.test(await p.eval(`return document.querySelector('.project-page')?.innerText ?? ''`)))
+    await p.shot(path.join(shots, 'project-cut.png'))
+    await p.eval(`[...document.querySelectorAll('aside button')].find(b=>b.innerText.trim()==='Home').click()`)
+    await p.eval(`[...document.querySelectorAll('.home .was-open button')].find(b=>b.innerText==='Choose').click()`)
     const box = () => p.eval(`return document.querySelector('dialog')?.innerText??''`)
     await until('the list', async () => /4 sessions in 2 projects stopped[\s\S]*1 was still working[\s\S]*shop[\s\S]*Nightly import[\s\S]*Was working[\s\S]*site[\s\S]*New footer/.test(await box()))
     await p.shot(path.join(shots, 'cut.png'))
@@ -56,7 +62,7 @@ test('a plain terminal comes back in its folder, with its command typed in and n
   try {
     const p = await app.page(), screen = () => p.eval(`const t=window.shellbayTerminal,b=t?.buffer.active;let s='';if(b)for(let i=0;i<b.length;i++)s+=b.getLine(i).translateToString(true);return s`)
     await until('the question', async () => /1 session in 1 project/.test(await p.text()))
-    await p.eval(`[...document.querySelectorAll('.home button')].find(b=>b.innerText==='Reopen all').click()`)
+    await p.eval(`[...document.querySelectorAll('.home button')].find(b=>b.innerText==='Reopen it').click()`)
     await until('the command', async () => /shop> ?Set-Content/.test(await screen())).catch(async (e) => { throw new Error(`${e.message}: ${await screen()}`) })
     await sleep(1500)
     if (fs.existsSync(ran)) throw new Error('it ran')

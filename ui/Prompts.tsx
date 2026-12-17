@@ -5,7 +5,7 @@ import { ELSEWHERE } from './Sidebar.tsx'
 import { agentName } from './store.ts'
 
 /** What is open over the window. */
-export type Open = { t: 'gather' } | { t: 'cut' } | { t: 'new'; folder: string; kind?: string; server?: string } | { t: 'permissions'; session: Session } | { t: 'take'; title: string; go(): void } | { t: 'which'; title: string; folder?: string | null } | { t: 'close'; session: Session } | { t: 'close-all'; name: string; sessions: Session[] } | null
+export type Open = { t: 'gather'; root?: string } | { t: 'cut'; root?: string } | { t: 'new'; folder: string; kind?: string; server?: string } | { t: 'permissions'; session: Session } | { t: 'take'; title: string; go(): void } | { t: 'which'; title: string; folder?: string | null } | { t: 'close'; session: Session } | { t: 'close-all'; name: string; sessions: Session[] } | null
 type Props = { open: Open; set(o: Open): void; chats: RecentChat[]; onResume(c: RecentChat): void; onClose(s: Session): void; onCloseAll(name: string, sessions: Session[]): void; onReopen(s: Session): void; onShell(): void }
 
 /** The questions asked before something that cannot simply be taken back. */

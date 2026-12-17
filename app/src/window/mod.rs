@@ -366,7 +366,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "servers" => slow(servers::hosts).await,
         "serverLook" => slow(move || servers::look(&id)).await,
         "cut" => slow(move || s.left.cut()).await,
-        "dropCut" => slow(move || s.left.forget()).await,
+        "dropCut" => slow(move || s.left.forget(&args[0].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect::<Vec<_>>())).await,
         "inExplorer" => slow(move || { if let Some(on) = args[0].as_bool() { explorer::set(on) } explorer::on() }).await,
         "withWindows" => slow(move || { if let Some(on) = args[0].as_bool() { with_windows::set(on) } with_windows::on() }).await,
         "recent" => {

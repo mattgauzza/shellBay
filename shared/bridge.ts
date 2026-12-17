@@ -64,7 +64,7 @@ export type Used = {
 }
 /** What a session and everything it started use. Processor time is in milliseconds since each began. */
 export type Load = { cpu: number; memory: number; processes: number; cores: number }
-export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other'; /** The agent that sent it, for "other". */ from?: string; text: string; at: number }
+export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other'; /** The agent that sent it, for "other". */ from?: string; text: string; at: number; /** For a command: the tool that ran it, what it is for, and what it printed. */ tool?: string; about?: string; printed?: string }
 /** A port on this PC that leads to one on a server. */
 export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
 /** An agent that a chat started. */
@@ -177,7 +177,7 @@ export type Bay = {
   serverLook(host: string): Promise<ServerLook>
   /** What was open in outside terminals when the PC went off. */
   cut(): Promise<CutChat[]>
-  dropCut(): Promise<void>
+  dropCut(chats: string[]): Promise<void>
   /** Whether shellBay opens when Windows starts, after changing it if asked. Null for a copy that is not installed. */
   /** The entry in the menu of a folder. Null in a copy that is not installed. */
   inExplorer(on?: boolean): Promise<boolean | null>

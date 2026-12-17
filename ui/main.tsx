@@ -17,4 +17,8 @@ class Guard extends Component<{ children: ReactNode }, { error: Error | null }> 
   }
 }
 
+// the mark around what has the keyboard is for those who move with Tab. A click or typing does not show it
+addEventListener('keydown', (e) => { if (e.key === 'Tab' && !(e.target as Element).closest?.('.xterm')) document.documentElement.dataset.keys = '' }, true)
+addEventListener('pointerdown', () => { delete document.documentElement.dataset.keys }, true)
+
 void bay.info().then((info) => createRoot(document.getElementById('root')!).render(<Guard><App info={info} /></Guard>))

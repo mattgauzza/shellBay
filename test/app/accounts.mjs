@@ -31,8 +31,8 @@ test('a second Claude account is seen, continued in its own folder, and can be a
     await until('it on Home', async () => /social\s*In other terminals[\s\S]*Poster agent/.test(await at('.home'))).catch(async (e) => { throw new Error(`${e.message}: ${await p.text()}`) })
     assert.match(await at('aside nav'), /Poster agent[\s\S]*Claude personal/)
     await until('it in the record', () => fs.readFileSync(path.join(home, 'outside.json'), 'utf8').includes(id(1)))
-    await click('.home button', 'Bring them in')
-    await until('the question', async () => /Poster agent[\s\S]*Claude personal[\s\S]*Close their windows[\s\S]*Bring in 1/.test(await at('dialog')))
+    await click('.home button', 'Move 1 chat into shellBay')
+    await until('the question', async () => /Poster agent[\s\S]*Claude personal[\s\S]*Close their windows[\s\S]*Move 1/.test(await at('dialog')))
     await p.shot(path.join(shots, 'gather.png'))
     await click('dialog button', 'Cancel')
     // continued where its sign-in and chats are

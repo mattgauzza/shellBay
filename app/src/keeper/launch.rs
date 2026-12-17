@@ -121,6 +121,8 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
     match agent {
         Agent::Claude => {
             if !names { extra.extend([if resume { "--resume" } else { "--session-id" }.into(), fresh(&mut id)]) }
+            // a copy gets its ID from here, so what it says can be read from the start
+            else if re!(r"^(?=.*\s--fork-session(?:\s|$))(?=.*\s(?:--resume|-r)[\s=])(?!.*\s--session-id)").is_match(&command).unwrap_or(false) { extra.extend(["--session-id".into(), fresh(&mut id)]) }
             if let Some(f) = hooks.claude_settings { extra.extend(["--settings".into(), f]) }
             env.push(("CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN", "1".into())); // its full-screen mode keeps nothing to scroll back to
         }
@@ -290,4 +292,14 @@ mod tests {
         assert_eq!((e["PATH"].as_str(), e["X"].as_str(), e.contains_key("USERNAME")), (r"C:\a;C:\b;C:\old", "2", false));
         assert!(nested("claude_code_x") && nested("CODEX_SANDBOX") && !nested("CODEX_HOME"));
     }
+}
+
+#[test]
+fn a_copy_of_a_chat_gets_an_id_of_its_own() {
+    let of = |c: &str| plan(Agent::Claude, c, None, false, Hooks::default()).unwrap();
+    let old = "00000001-0000-4000-8000-000000000000";
+    let p = of(&format!("claude --resume {old} --fork-session"));
+    let id = p.chat.clone().unwrap();
+    assert!(id != old && p.env.iter().any(|(k, v)| *k == "SHELLBAY_ARGS" && v.contains("--session-id") && v.contains(&id)));
+    assert_eq!(of(&format!("claude --resume {old}")).chat, None, "one that is only continued keeps its own");
 }

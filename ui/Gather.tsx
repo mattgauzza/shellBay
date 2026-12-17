@@ -6,6 +6,8 @@ import { agentName } from './store.ts'
 /** Why one cannot be moved now, if so. */
 const held = (c: RecentChat) => (c.elsewhere === 'working' ? 'Working now' : c.place === 'background' ? 'Runs in the background' : '')
 
+export const canMove = (c: RecentChat) => !c.auto && !held(c)
+
 /** Moves chats from other terminals into shellBay, and closes the windows that leaves empty. */
 export function Gather({ chats, onMove, onClose }: { chats: RecentChat[]; onMove(chats: RecentChat[], tidy: boolean): void; onClose(): void }) {
   // one in the Claude app is not a window that is in the way, and one that a script started would lose its settings
@@ -13,9 +15,9 @@ export function Gather({ chats, onMove, onClose }: { chats: RecentChat[]; onMove
   const picked = chats.filter((c) => !held(c) && !off.has(c.chatId))
   const set = (c: RecentChat, on: boolean) => setOff((was) => { const now = new Set(was); on ? now.delete(c.chatId) : now.add(c.chatId); return now })
   return (
-    <Dialog label="Bring them in" className="cut" onClose={onClose}>
-      <h2>Bring them in</h2>
-      <p>Each chat goes on here, where it left off. Claude ends in the other terminal.</p>
+    <Dialog label="Move chats into shellBay" className="cut" onClose={onClose}>
+      <h2>Move chats into shellBay</h2>
+      <p>Each one goes on here where it left off, and ends in the other terminal.</p>
       <div className="which">
         {[...Map.groupBy(chats, (c) => c.projectRoot.toLowerCase()).values()].map((l) => (
           <section key={l[0].projectRoot}>
@@ -33,7 +35,7 @@ export function Gather({ chats, onMove, onClose }: { chats: RecentChat[]; onMove
       <label className="check"><input type="checkbox" checked={tidy} onChange={(e) => setTidy(e.target.checked)} />Close their windows when nothing else runs in them</label>
       <div className="actions">
         <button onClick={onClose}>Cancel</button>
-        <button className="main" data-first disabled={!picked.length} onClick={() => onMove(picked, tidy)}>Bring in {picked.length}</button>
+        <button className="main" data-first disabled={!picked.length} onClick={() => onMove(picked, tidy)}>Move {picked.length}</button>
       </div>
     </Dialog>
   )

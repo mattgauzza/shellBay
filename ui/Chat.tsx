@@ -41,10 +41,10 @@ function Asks({ s, q, onTerminal }: { s: Session; q: Question; onTerminal(): voi
   )
 }
 
-type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void }
+type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void; /** Opens a copy of the chat beside it. */ onSide?(): void }
 
 /** A chat as messages with a box to type in. The agent still runs in its terminal, which is behind this page. */
-export function Chat({ session: s, branch, starting, lost, onWake, onTerminal }: Props) {
+export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide }: Props) {
   const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [sent, setSent] = useState<Sent[]>(was?.sent ?? []), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [odd, setOdd] = useState(false)
   const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), alive = useRef(true)
   kept.set(s.id, { draft, sent })
@@ -104,9 +104,11 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal }:
     return left.length === l.length ? l : left
   })
   const hint = lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : `Message ${name}`
+  // a copy has nothing of its own until something is said in it
+  const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
   return (
-    <Reading agent={s.agent} chatId={s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={settle} onFile={(f) => bay.openFile(s.id, f)}
+    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={settle} onSide={onSide} onFile={(f) => bay.openFile(s.id, f)}
       tail={<>
         {sent.map((m) => m.state === 'command' ? <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text || 'A picture'}</p>{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
         {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working && <Working from={s.movedAt ?? s.createdAt} />}

@@ -1,5 +1,5 @@
 use super::{launch::Hooks, status::Signal};
-use crate::{base::{text::{hex, random}, types::Agent}, re};
+use crate::{base::{asked::files_under, text::{hex, random}, types::Agent}, re};
 use serde_json::{Map, Value, json};
 use sha1::{Digest, Sha1};
 use std::{collections::HashMap, fs, io::{self, Read}, path::{Path, PathBuf}, sync::{Arc, Mutex}};
@@ -12,6 +12,9 @@ const COPILOT: [&str; 5] = ["userPromptSubmitted", "preToolUse", "notification",
 fn text(v: &Value) -> String { v.as_str().unwrap_or("").to_owned() }
 fn first(of: &[&Value]) -> String { of.iter().map(|v| text(v)).find(|t| !t.is_empty()).unwrap_or_default() }
 
+/// How many helpers still work after Claude's turn. A server it left on, or something it only watches, is not Claude working, and can stay for days.
+fn at_work(tasks: &Value) -> usize { tasks.as_array().into_iter().flatten().filter(|t| matches!(t["type"].as_str(), Some("subagent" | "workflow" | "teammate")) && !matches!(t["status"].as_str(), Some("completed" | "failed" | "killed" | "stopped"))).count() }
+
 fn claude(m: &Value) -> Option<Signal> {
     let (tool, input) = (text(&m["tool_name"]), &m["tool_input"]);
     let key = Some(hex(&Sha1::digest(format!("{tool}{input}").as_bytes())));
@@ -20,7 +23,7 @@ fn claude(m: &Value) -> Option<Signal> {
         "PreToolUse" if tool == "AskUserQuestion" => Signal::Prompt { text: text(&input["questions"][0]["question"]), key },
         "PreToolUse" | "PostToolUse" => Signal::Tool { key },
         "PermissionRequest" => { let d = first(&[&input["command"], &input["file_path"], &input["url"]]); Signal::Prompt { text: if d.is_empty() { format!("Allow {tool}") } else { format!("Allow {tool}: {d}") }, key } }
-        "Stop" => Signal::TurnEnd { text: Some(text(&m["last_assistant_message"])).filter(|t| !t.is_empty()), background: m["background_tasks"].as_array().map_or(0, Vec::len) },
+        "Stop" => Signal::TurnEnd { text: Some(text(&m["last_assistant_message"])).filter(|t| !t.is_empty()), background: at_work(&m["background_tasks"]) },
         "StopFailure" => Signal::Error([text(&m["error"]).replace('_', " "), text(&m["error_details"])].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": ")),
         "Interrupt" => Signal::Interrupt,
         _ => return None,
@@ -100,13 +103,18 @@ impl Reports {
 
 /// Codex says what it is doing in its window title, and asks for approval with a terminal alert.
 #[derive(Default)]
-pub struct Codex { busy: bool, chat: String, last: Option<(String, i64)>, pub name: String }
+pub struct Codex { busy: bool, chat: String, looked: i64, last: Option<(String, i64)>, pub name: String }
 impl Codex {
     pub fn title(&mut self, title: &str, at: i64) -> Vec<Signal> {
         let parts: Vec<&str> = title.split(" | ").map(str::trim).collect();
         let (state, prefix, tail, mut out) = (parts[0].to_lowercase(), parts.get(1).unwrap_or(&"").trim_end_matches('.'), parts.get(2..).unwrap_or(&[]).join(" | "), vec![]);
         if !re!("^[0-9a-f]{8}-").is_match(prefix).unwrap_or(false) { return out }
         if tail.len() == 36 && tail.starts_with(prefix) && crate::base::text::is_chat_id(&tail) { if tail != self.chat { self.chat = tail.clone(); out.push(Signal::Chat(tail)) } } else if !tail.is_empty() { self.name = tail }
+        // a copy has the name of the first chat from the start, so its title never says the whole ID. Its log does, once something was said
+        if prefix.len() >= 23 && !self.chat.starts_with(prefix) && at - self.looked > 1000 {
+            self.looked = at;
+            if let Some(c) = codex_chat(prefix, &crate::base::home::homes().codex) { self.chat = c.clone(); out.push(Signal::Chat(c)) }
+        }
         let now = !matches!(state.as_str(), "ready" | "starting" | "waiting");
         if now && !self.busy { out.push(Signal::TurnStart { text: String::new() }) }
         // the result's alert comes right before or right after this; without one, the user stopped it
@@ -123,6 +131,14 @@ impl Codex {
             None => Signal::TurnEnd { text: Some(notice.into()), background: 0 },
         }
     }
+}
+
+/// The ID that begins like this, from the name of its log.
+fn codex_chat(begins: &str, home: &std::path::Path) -> Option<String> {
+    let mut found = vec![];
+    files_under(&home.join("sessions"), &|n| n.strip_suffix(".jsonl").and_then(|n| n.get(n.len().checked_sub(36)?..)).is_some_and(|id| id.starts_with(begins)), &mut found);
+    let name = found.first()?.file_stem()?.to_str()?.to_owned();
+    name.get(name.len().checked_sub(36)?..).filter(|c| crate::base::text::is_chat_id(c)).map(str::to_owned)
 }
 
 /// The last paragraph above an agent's input box, for agents that do not report what they said.
@@ -145,4 +161,24 @@ fn codex_is_followed_by_its_title() {
     assert_eq!(c.name, "Tidy up");
     assert_eq!(c.title("Ready | 0199aaaa-0000... | Tidy up", 9000), [Signal::Interrupt]);
     assert_eq!(last_words("● Should I go on?\n\n C:\\x  Plan: Pro\n────\n❯ "), "Should I go on?");
+}
+
+#[test]
+fn only_helpers_keep_claude_at_work_after_its_turn() {
+    let after = |tasks: Value| match claude(&json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "background_tasks": tasks })) { Some(Signal::TurnEnd { background, .. }) => background, x => panic!("{x:?}") };
+    let task = |kind: &str, status: &str| json!({ "id": "1", "type": kind, "status": status });
+    assert_eq!(after(json!([task("shell", "running"), task("monitor", "running"), task("something new", "running"), task("subagent", "completed")])), 0);
+    assert_eq!(after(json!([task("shell", "running"), task("subagent", "running"), task("workflow", "running")])), 2);
+    assert_eq!(after(Value::Null), 0);
+}
+
+#[test]
+fn a_copied_codex_chat_is_known_by_its_log() {
+    let home = std::env::temp_dir().join(format!("shellbay-codex-{}", uuid::Uuid::new_v4())); let day = home.join("sessions/2026/12/17");
+    fs::create_dir_all(&day).unwrap();
+    let id = "01a28548-8ce8-7613-bda7-f62e91234567";
+    assert_eq!(codex_chat(&id[..29], &home), None);
+    fs::write(day.join(format!("rollout-2026-12-17T13-33-46-{id}.jsonl")), "").unwrap();
+    assert_eq!(codex_chat(&id[..29], &home).as_deref(), Some(id));
+    let _ = fs::remove_dir_all(&home);
 }

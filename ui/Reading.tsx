@@ -3,7 +3,9 @@ import Markdown, { type Components } from 'react-markdown'
 import gfm from 'remark-gfm'
 import type { Said } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
+import { Command, Steps } from './Steps.tsx'
 import { agentName } from './store.ts'
+import { usePins, useVoice } from './useMessage.ts'
 
 const EVERY_MS = 3000, SOON_MS = 1000
 type Page = { said: Said[]; from: number }
@@ -27,17 +29,19 @@ type Props = {
   /** Without the line with its title. */
   bare?: boolean
   onSaid?(said: Said[]): void
+  /** Goes on in a copy of the chat, which leaves this one as it is. */
+  onSide?(): void
   /** What comes after the last message, and what stays under the page. */
   tail?: ReactNode; foot?: ReactNode
 }
 const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-/** Commands and files between two messages, as one line that opens. */
-function Steps({ steps }: { steps: Said[] }) {
-  const ran = steps.filter((s) => s.who === 'ran').length, files = new Set(steps.filter((s) => s.who === 'file').map((s) => s.text)).size
-  const label = [ran && `ran ${ran} ${ran === 1 ? 'command' : 'commands'}`, files && `used ${files} ${files === 1 ? 'file' : 'files'}`].filter(Boolean).join(', ')
-  return <details className="steps"><summary>{label[0].toUpperCase() + label.slice(1)}</summary>{steps.map((s, i) => <pre key={i} className={s.who}>{s.text}</pre>)}</details>
-}
+const pic = (d: ReactNode) => <svg viewBox="0 0 16 16" aria-hidden>{d}</svg>
+const COPY = pic(<><rect x="5.500" y="5.500" width="8" height="8" rx="1.500" /><path d="M10.500 5.500v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>)
+const PIN = pic(<path d="M5.500 2.500h5M6.500 2.500v4L4 9.500h8l-2.500-3v-4M8 9.500v4.500" />)
+const VOICE = pic(<path d="M2.500 6v4h2.500l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M13 4a6 6 0 0 1 0 8" />)
+const STOP = pic(<rect x="4.500" y="4.500" width="7" height="7" rx="1" />)
+const SIDE = pic(<><path d="M2.500 3h8v6h-4l-2.500 2V9H2.500z" /><path d="M12.500 6h1v6H12v2l-2.500-2H7.500" /></>)
 
 /** Messages, with the steps between them gathered. */
 function gathered(said: Said[]): (Said | Said[])[] {
@@ -52,8 +56,9 @@ function gathered(said: Said[]): (Said | Said[])[] {
 }
 
 /** A chat as a page to read. Nothing in it runs, and nothing is loaded from the internet. */
-export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, tail, foot }: Props) {
+export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, tail, foot }: Props) {
   const [last, setLast] = useState<Page | null>(null), [earlier, setEarlier] = useState<Page[]>([]), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [away, setAway] = useState(false)
+  const { pins, turn, has } = usePins(helper ? `${chatId} ${helper}` : chatId), { reading, read } = useVoice()
   const box = useRef<HTMLDivElement>(null), atEnd = useRef(true), tall = useRef(0), text = useRef('')
   const heard = useRef(onSaid); heard.current = onSaid
   useEffect(() => {
@@ -101,23 +106,32 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     if (href && /^https?:/i.test(href)) return <a href={href} title={href} onClick={(e) => { e.preventDefault(); bay.openLink(href) }} onAuxClick={(e) => e.preventDefault()}>{inside}</a>
     return href && onFile && !/^[a-z][a-z0-9+.-]+:|^#/i.test(href) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
   }
-  const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture') }
+  const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
+  const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{t}</Markdown>
   return (
     <div className="reading-view">
       {!bare && <header><b>{title}</b>{children}</header>}
+      {pins.length > 0 && (
+        <details className="pins"><summary>{pins.length === 1 ? '1 pinned message' : `${pins.length} pinned messages`}</summary>
+          {pins.map((m) => <details key={`${m.at} ${m.text.slice(0, 40)}`}><summary><span>{m.text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>]+/g, '').trim().slice(0, 200)}</span><button onClick={(e) => { e.preventDefault(); turn(m) }}>Unpin</button></summary><div>{written(m.text)}</div></details>)}
+        </details>
+      )}
       <div className="scroll" ref={box} tabIndex={0} onScroll={(e) => { const b = e.currentTarget; atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; setAway(!atEnd.current) }}>
         <div className="pages" ref={pages}>
           {wrong && !fresh && <p className="error" role="alert">{wrong}</p>}
           {!last && !wrong && !fresh && <p className="opening"><i className="spin" />Opening the chat</p>}
           {first > 0 && <button disabled={busy} onClick={() => void more()}>{busy ? 'Reading' : 'Show earlier'}</button>}
           {(none || (fresh && !last)) && !tail && <p>Nothing was said yet.</p>}
-          {all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} /> : x.who === 'other' ? (
-            <details key={i} className="from"><summary>Message from <b>{x.from || 'another agent'}</b></summary><Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{x.text}</Markdown></details>
+          {all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} onFile={onFile} /> : x.who === 'other' ? (
+            <details key={i} className="from"><summary>Message from <b>{x.from || 'another agent'}</b></summary>{written(x.text)}</details>
           ) : (
             <article key={i} className={x.who} aria-label={x.who === 'you' ? (helper ? 'Its task' : 'You') : agentName({ agent })}>
               {helper && x.who === 'you' && <h3>Its task</h3>}
-              {x.who === 'you' ? <p className="asis">{x.text}</p> : <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{x.text}</Markdown>}
-              <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}><svg viewBox="0 0 16 16" aria-hidden><rect x="5.500" y="5.500" width="8" height="8" rx="1.500" /><path d="M10.500 5.500v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></svg></button>{x.at > 0 && <time>{stamp.format(x.at)}</time>}</footer>
+              {x.who === 'you' ? <p className="asis">{x.text}</p> : written(x.text)}
+              <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
+                {x.who === 'agent' && <button aria-label={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} title={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} onClick={() => read(`${x.at} ${i}`, x.text)}>{reading === `${x.at} ${i}` ? STOP : VOICE}</button>}
+                <button className={has(x) ? 'on' : ''} aria-pressed={has(x)} aria-label="Pin" title={has(x) ? 'Unpin' : 'Pin to the top of this chat'} onClick={() => turn(x)}>{PIN}</button>
+                {onSide && i === all.length - 1 && <button aria-label="Side chat" title="Ask in a side chat. It opens a copy of this chat, and this one stays as it is" onClick={onSide}>{SIDE}</button>}{x.at > 0 && <time>{stamp.format(x.at)}</time>}</footer>
             </article>
           ))}
           {tail}

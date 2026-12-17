@@ -136,7 +136,7 @@ try {
   const q = await app.page()
   await q.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 1000, deviceScaleFactor: 2, mobile: false })
   await until('the offer', async () => /you had open/.test(await q.text()))
-  await q.eval(`document.querySelector('.reopen').click()`)
+  await q.eval(`[...document.querySelectorAll('.was-open button')].find(b=>b.innerText==='Choose').click()`)
   await until('the list', async () => /8 sessions in 4 projects/.test(await q.eval(`return document.querySelector('dialog')?.innerText ?? ''`))).catch(async (e) => { throw new Error(`${e.message}: ${await q.text()}`) })
   await q.eval(`document.activeElement?.blur()`); await sleep(900)
   // only the dialog: what is open on this computer can be seen behind it

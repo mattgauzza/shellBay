@@ -96,6 +96,9 @@ export function useProjects({ sessions, outside, recent, project, apart, shells,
     for (const p of all.values()) p.past.sort((a, b) => b.at - a.at)
     const sorted = [...all.values()].filter((p) => (project ? p.key === project : !apart.includes(p.key)) && (p.sessions.length || p.outside.length || p.windows.length || p.past.length)).sort((a, b) => b.at - a.at)
     const down = sorted.filter((p) => !p.sessions.length && p.at < (away[p.key] ?? 0) + SETTLES_MS && away[p.key]), up = sorted.filter((p) => !down.includes(p))
+    // what needs the person stays on top, also when something happens in another project later
+    const waits = (p: Place) => Number(p.sessions.some((s) => s.status === 'needs-you'))
+    up.sort((a, b) => waits(b) - waits(a))
     // after everything that is open
     up.splice(up.findLastIndex((p) => p.sessions.length || p.outside.length || p.windows.length) + 1, 0, ...down)
     return up

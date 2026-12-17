@@ -61,7 +61,7 @@ impl Left {
         out.sort_by_key(|c| std::cmp::Reverse(c.chat.at));
         out
     }
-    pub fn forget(&self) { self.change(|k| { let all = std::mem::take(&mut k.cut); k.done.extend(all.into_iter().map(|c| (c.chat_id, c.began))) }) }
+    pub fn forget(&self, chats: &[&str]) { self.change(|k| { let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut k.cut).into_iter().partition(|c| chats.contains(&c.chat_id.as_str())); k.cut = stay; k.done.extend(gone.into_iter().map(|c| (c.chat_id, c.began))) }) }
     /// The person ended shellBay. What they close from now on is not seen, so none of it may be called cut off later.
     pub fn stop(&self) { self.change(|k| k.open.clear()) }
 }

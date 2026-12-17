@@ -18,7 +18,7 @@ export function Under({ title, helpers, programs, shut, onFold, now, onOpen, onA
   return (
     <div className="helpers" role="group" aria-label={`Started by ${title}`}>
       <button className="branch" aria-expanded={!shut} onClick={onFold}><svg viewBox="0 0 16 16" aria-hidden><path d="m6 4.5 4 3.5-4 3.5" /></svg>{[...count(rows.length, 'agent'), ...count(programs.length, 'program')].join(', ')}</button>
-      {!shut && <>
+      {!shut && <div className="kids">
         {rows.slice(0, SHOWN).map((h) => (
           <button key={h.id} className="helper" aria-current={now === h.id ? true : undefined} style={{ paddingLeft: 12 + h.depth * 14 }} title={[h.title, h.doing].filter(Boolean).join('\n\n')} onClick={() => onOpen(h)}>
             <i className="dot working" /><span>{h.title || h.kind}</span><em>{took(h)}</em>
@@ -31,7 +31,7 @@ export function Under({ title, helpers, programs, shut, onFold, now, onOpen, onA
             <i className="dot running" /><span>{x.runs}</span><em>{portText(x)}</em>
           </button>
         ))}
-      </>}
+      </div>}
     </div>
   )
 }

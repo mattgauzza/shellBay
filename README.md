@@ -71,7 +71,7 @@ Choose which account a session uses when you start it.
 
 - Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for. Below that are the projects you worked in lately.
 - Agent activity shows how long each agent and account worked today and in the last 7 days, or how many tokens it used. Chats outside shellBay count too. Copilot doesn't write down its tokens.
-- "Bring them in" moves Claude chats from other terminals into shellBay, and closes the windows that leaves empty.
+- "Move chats into shellBay" moves Claude chats from other terminals here, and closes the windows that leaves empty.
 - Right-click a folder in Explorer and choose "Open Project in shellBay" to go to that page. In Windows 11 it's under "Show more options". You can turn it off in Settings.
 - The bell at the top lists what asked for you, finished or failed while you were looking at something else. A new version of shellBay shows up there too.
 
@@ -90,6 +90,7 @@ Choose which account a session uses when you start it.
 - To tell one agent about another session, drag that session onto the agent's terminal. It types a note with the session ID and where its transcript is, and you decide when to send it. You can also right-click a session and choose "Copy a note for another agent".
 - The line above the terminal shows the last thing you said.
 - "Chat" shows a Claude, Codex or Copilot session as messages with a box to type in, and "Terminal" goes back. A question from the agent shows up as buttons. You can have every agent open this way in Settings.
+- In "Chat", each step opens to the command and what it printed. A message can be copied, read aloud with a Windows voice or pinned to the top of its chat. A side chat opens a copy of a Claude or Codex chat, so you can ask something and leave the first one as it was.
 - When Codex or Copilot stops at a usage limit, shellBay tells it to continue once the limit resets. Claude does this by itself. You can turn it off for each one in Settings. Typing in the session cancels the wait.
 - Other agents on this PC get a button too: Antigravity, Gemini, OpenCode, Aider, Qwen, Cursor, Crush, Kimi, Droid and Auggie. They run like any other command, so shellBay doesn't know when one needs you.
 - Quick ask opens the ChatGPT or Gemini website in a tab. Type a question in Search and pick Ask ChatGPT to get the answer there. Gemini can't take a question that way, so shellBay copies it for you to paste. shellBay doesn't read what's on either page.

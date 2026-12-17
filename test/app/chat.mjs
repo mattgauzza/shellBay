@@ -16,7 +16,8 @@ test('A chat is written in like a message, and a question is answered with a cli
   const stamp = new Date(Date.now() - 3_600_000).toISOString()
   fs.writeFileSync(log, [
     { type: 'user', entrypoint: 'cli', cwd: shop, message: { content: 'Why is the total off?' } },
-    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'npm test' } }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cd shop && npm test -- --grep "cart total" | head -5', description: 'Run the cart tests' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: '4 passed\n1 failed: cart total is 10.01' }] } },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'Each line was **rounded** first. See [cart.ts](cart.ts).' }] } },
     { type: 'user', message: { content: '<cross-session-message from="uds:x" from-name="The painter" from-mode="prompting">\nWhich build has the new colors?\n</cross-session-message>' } },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'The painter asked which build has the new colors. I told it 0.4.' }] } },
@@ -35,9 +36,32 @@ test('A chat is written in like a message, and a question is answered with a cli
     await until('its box', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;return !!b&&/fix the tests/.test(b.getLine(b.baseY+3)?.translateToString()??'')`))
     const before = await size()
     await click('Chat', '.address')
-    await until('the messages', async () => /Why is the total off\?[\s\S]*Ran 1 command[\s\S]*Each line was rounded first[\s\S]*Message from The painter[\s\S]*I told it 0\.4/.test(await page()))
+    await until('the messages', async () => /Why is the total off\?[\s\S]*Run the cart tests[\s\S]*Each line was rounded first[\s\S]*Message from The painter[\s\S]*I told it 0\.4/.test(await page()))
     assert.deepEqual(await size(), before, 'the terminal behind it keeps its size')
     assert.ok(await p.eval(`return document.activeElement===document.querySelector('.composer textarea')`), 'it can be typed in at once')
+
+    // what it ran, with its parts in color and what came of it
+    await p.eval(`document.querySelector('.steps summary').click()`)
+    await until('what it ran', async () => /Bash\s*\$\s*cd shop && npm test -- --grep "cart total" \| head -5\s*4 passed\s*1 failed/.test(await page()))
+    assert.deepEqual(await p.eval(`return ['cmd','str','opt','num'].map(k=>[...document.querySelectorAll('.steps .'+k)].map(e=>e.innerText).join(' '))`), ['cd npm head', '"cart total"', '--grep -5', ''])
+    // the mark around a button is only for Tab
+    const marked = () => p.eval(`return getComputedStyle(document.activeElement).outlineStyle`)
+    await p.eval(`document.querySelector('.steps summary').focus()`); assert.equal(await marked(), 'none')
+    await p.key('Tab'); assert.equal(await marked(), 'solid')
+    await p.eval(`dispatchEvent(new PointerEvent('pointerdown'))`); assert.equal(await marked(), 'none')
+    // a pinned message is at the top, also after the page was left
+    assert.ok(await p.eval(`return !!document.querySelector('article:last-of-type [aria-label="Side chat"]')&&document.querySelectorAll('[aria-label="Side chat"]').length===1&&!!document.querySelector('[aria-label="Read aloud"]')`))
+    await p.eval(`document.querySelector('article.agent [aria-label="Pin"]').click()`)
+    await until('the pin', async () => /^1 pinned message/.test((await page()).trim()))
+    await click('Terminal', '.address'); await click('Chat', '.address')
+    await until('the pin again', async () => /^1 pinned message/.test((await page()).trim()))
+    await until('the messages again', () => p.eval(`return !!document.querySelector('.steps')`))
+    await p.eval(`document.querySelector('.pins summary').click();document.querySelector('.pins details summary').click();document.querySelectorAll('.steps').forEach(e=>e.open=true)`)
+    await until('the whole message', () => p.eval(`return /rounded first/.test(document.querySelector('.pins details > div').innerText)`))
+    await p.shot(path.join(shots, 'chat-tools.png'))
+    await p.eval(`document.querySelector('.pins details button').click()`)
+    await until('no pin', () => p.eval(`return !document.querySelector('.pins')`))
+    await p.eval(`document.querySelector('.composer textarea').focus()`)
 
     // two lines, sent with Enter
     await p.type('fix the cart'); await p.key('Shift+Enter'); await put('fix the cart\nand "test" it'); await p.key('Enter')

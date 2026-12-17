@@ -8,6 +8,8 @@ import { ago, hostOf } from './Sidebar.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { OTHER_AGENTS, agentName } from './store.ts'
 import { useHistory } from './useHistory.ts'
+import type { Was } from './Cut.tsx'
+import { MoveHere, WasOpen } from './Offers.tsx'
 import type { Place } from './useProjects.ts'
 
 /** A project that has a page. The folder is where new sessions start, which can be one inside the project. */
@@ -18,6 +20,8 @@ type Props = Opens & {
   place: Place | null
   programs: Program[]; onPrograms(): void; onProgram(p: Program): void
   installed: Record<string, boolean>; opening: string | null
+  /** What was open in it when the PC went off. */
+  cut: Was[]; onCut(): void; onReopenAll(): void
   onStart(command: string, folder: string, account?: string): Promise<void>
   /** Asks what to run. */
   onNew(folder: string): void
@@ -27,7 +31,7 @@ const EVERY_MS = 15_000, SAVE_MS = 600
 const AGENTS = [['claude', 'Claude'], ['codex', 'Codex'], ['copilot', 'Copilot']] as const
 
 /** Everything about one project: what is open, what was before, and ways to start. */
-export function Project({ hidden, of, place, programs, onPrograms, onProgram, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
+export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, onPrograms, onProgram, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
   const far = of.root.startsWith('ssh://'), folder = of.folder || of.root
   const [about, setAbout] = useState<About | null | undefined>(undefined), [accounts, setAccounts] = useState<string[]>([]), [text, setText] = useState(''), [reviewing, setReviewing] = useState(false), [starting, setStarting] = useState(false)
   useEffect(() => { void bay.accounts().then(setAccounts, () => {}) }, [])
@@ -73,10 +77,11 @@ export function Project({ hidden, of, place, programs, onPrograms, onProgram, in
           <button onClick={() => onNew(far ? of.root : folder)}>{far ? 'New session' : 'Something else'}</button>
         </section>
       )}
+      <WasOpen all={cut} project opening={opening} onChoose={onCut} onAll={onReopenAll} />
       <div className="halves">
         <div>
           <section>
-            <header><h2>Open now</h2>{place?.outside.some((c) => !c.auto) && <button onClick={onGather}>Bring them in</button>}</header>
+            <header><h2>Open now</h2><MoveHere chats={place?.outside ?? []} onMove={onGather} /></header>
             <div className="card">
               {sessions.map((s) => <div key={s.id} className="with"><Here s={s} onPick={onPick} />{s.url && s.endedAt === null && hostOf(s.url) && <button onClick={() => bay.openLink(s.url!)}>Open {hostOf(s.url)}</button>}</div>)}
               {place && elsewhere > 0 && <><h4>In other terminals</h4><Elsewhere of={place} onWatch={onWatch} onShow={onShow} /></>}

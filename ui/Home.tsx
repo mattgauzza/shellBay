@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Hit, Moment, OutsideTerminal, RecentChat } from '../shared/bridge.ts'
 import type { Was } from './Cut.tsx'
+import { MoveHere, WasOpen } from './Offers.tsx'
 import { Elsewhere, Here } from './Rows.tsx'
 import { ago } from './Sidebar.tsx'
 import { SHORT, type Place } from './useProjects.ts'
@@ -17,14 +18,12 @@ type Props = {
   onProject(root: string): void; onFindProject(): void
 }
 const RECENT = 9
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** What is going on, project by project: what stopped, what runs here and in other terminals, and what was done lately. */
 export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick, onWatch, onShow, onOpen, onOpenAll, onMore, onGather, onNew, onProject, onFindProject }: Props) {
   const open = places.filter((p) => p.sessions.length || p.outside.length || p.windows.length), lately = places.filter((p) => !open.includes(p)).slice(0, RECENT)
   const here = places.some((p) => p.sessions.length), outside = places.flatMap((p) => p.outside), needy = places.flatMap((p) => p.sessions).filter((s) => s.status === 'needs-you').length
   const busyOf = (agent: string, account: string) => places.flatMap((p) => [...p.sessions.filter((s) => s.status === 'working'), ...p.outside.filter((c) => c.elsewhere === 'working')]).filter((s) => s.agent === agent && (s.account ?? '') === account).length
-  const projects = new Set(cut.map((w) => w.root.toLowerCase())).size, busy = cut.filter((w) => w.working).length
   // with nothing open, the last time something was is worth going back to
   const [last, setLast] = useState<Moment | null>(null), idle = !here && !cut.length
   useEffect(() => { if (!hidden && idle) void bay.history('moments', { limit: 1 }).then((l: Moment[]) => setLast(l[0] ?? null), () => {}) }, [hidden, idle])
@@ -32,16 +31,7 @@ export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick,
   const activity = <Worked hidden={hidden} busy={busyOf} />
   return (
     <div className="page home" hidden={hidden}>
-      {cut.length > 0 && (
-        <section className="was-open" role="status">
-          <div>
-            <h2>Reopen what you had open?</h2>
-            <p>{many(cut.length, 'session')} in {many(projects, 'project')} stopped when the PC or shellBay did.{busy > 0 && ` ${busy} ${busy === 1 ? 'was' : 'were'} still working.`}</p>
-          </div>
-          <button onClick={onCut}>Choose</button>
-          <button className="main" disabled={!!opening} onClick={onReopenAll}>Reopen all</button>
-        </section>
-      )}
+      <WasOpen all={cut} opening={opening} onChoose={onCut} onAll={onReopenAll} />
       {before.length > 0 && (
         <section className="was-open">
           <div>
@@ -53,7 +43,7 @@ export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick,
       )}
       {open.length > 0 && activity}
       <section>
-        {open.length ? <header><h2>Open now{needy > 0 && <em>{needy} {needy === 1 ? 'needs' : 'need'} you</em>}</h2>{outside.some((c) => !c.auto) && <button onClick={onGather}>Bring them in</button>}<button onClick={onFindProject}>Open a project</button><button className={here ? '' : 'main'} onClick={() => onNew()}>New session</button></header>
+        {open.length ? <header><h2>Open now{needy > 0 && <em>{needy} {needy === 1 ? 'needs' : 'need'} you</em>}</h2><MoveHere chats={outside} onMove={onGather} /><button onClick={onFindProject}>Open a project</button><button className={here ? '' : 'main'} onClick={() => onNew()}>New session</button></header>
           : <div className="start"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><div className="two"><button onClick={onFindProject}>Open a project</button><button className="main" onClick={() => onNew()}>New session</button></div></div>}
         <div className="cards">
           {open.map((p) => (
