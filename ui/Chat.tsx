@@ -1,11 +1,12 @@
 import { useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import type { Said } from '../shared/bridge.ts'
-import { workingSince } from './turn.ts'
+import { lastTold, workingSince } from './turn.ts'
 import type { Session } from '../shared/types.ts'
 import { AgentPage } from './AgentPage.tsx'
 import type { Question } from './agentScreen.ts'
 import { Reading } from './Reading.tsx'
-import { answer, halt, onlyPictures, printedBy, say, takePicture, turnMode, useScreen } from './say.ts'
+import { answer, halt, onlyPictures, printedBy, say, turnMode, useScreen } from './say.ts'
+import { attach, stillIn, wordsOf, type Attached } from './attach.ts'
 import { agentName } from './store.ts'
 import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
@@ -14,9 +15,17 @@ import { useUsed } from './Usage.tsx'
 import { useSuggest, type Other } from './useSuggest.tsx'
 
 /** "waiting" goes out when the agent is ready. A command is never in the chat itself, so it only says that it was sent. */
-type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command'; /** What a command answered. */ printed?: string }
+type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command'; /** What a command answered. */ printed?: string; /** In line behind what the agent does now. */ queued?: boolean; files?: Attached[] }
 /** What was typed and not sent, and what the chat does not show yet. Kept while another session is on screen. */
-const kept = new Map<string, { draft: string; sent: Sent[] }>()
+const kept = new Map<string, { draft: string; sent: Sent[]; files?: Attached[] }>()
+/** A copy of a pasted or dropped file, where the agent can read it. */
+async function keepOne(f: File) {
+  if (f.size > 50 << 20) throw new Error(`${f.name} is larger than 50 MB. Use the plus button to choose it instead.`)
+  const b = new Uint8Array(await f.arrayBuffer())
+  let t = ''
+  for (let i = 0; i < b.length; i += 0x8000) t += String.fromCharCode(...b.subarray(i, i + 0x8000))
+  return bay.keepFile(f.name || 'picture.png', btoa(t))
+}
 const ADD = 'shellbay-add'
 /** Puts text into the message of a chat on screen. */
 export const addToMessage = (id: string, text: string) => window.dispatchEvent(new CustomEvent(ADD, { detail: { id, text } }))
@@ -52,10 +61,12 @@ type Props = { session: Session; branch: string | null; /** It was asked to cont
 export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, others }: Props) {
   const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [sent, setSent] = useState<Sent[]>(was?.sent ?? []), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [odd, setOdd] = useState(false), [at, setAt] = useState(draft.length)
   const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), alive = useRef(true)
-  kept.set(s.id, { draft, sent })
+  const [files, setFiles] = useState<Attached[]>(was?.files ?? []), filesNow = useRef(files); filesNow.current = files
+  kept.set(s.id, { draft, sent, files })
   const working = !ended && (s.status === 'working' || s.status === 'quiet'), listens = now.box !== null, pictures = now.box && onlyPictures(now.box) ? now.box.match(/\[/g)!.length : 0
 
-  // an older keeper does not say when the work began, so what was seen here counts
+  // an older keeper does not say when the work began, so what was seen here counts.
+  // Only the end of a chat is read: a message that long work pushed out of it still counts
   const [told, setTold] = useState<Said[]>([]), began = useRef(0), before = useRef(working)
   if (working !== before.current) { before.current = working; if (working) began.current = Date.now() }
 
@@ -85,21 +96,21 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     return () => all.forEach(clearTimeout)
   }, [asked?.at, listens, working])
 
-  const giveBack = (text: string, why: string) => { setDraft((d) => (d.trim() ? `${text}\n${d}` : text)); setWrong(why) }
+  const giveBack = (m: Sent, why: string) => { setDraft((d) => (d.trim() ? `${m.text}\n${d}` : m.text)); setFiles((l) => [...l, ...(m.files ?? []).filter((a) => !l.some((x) => x.tag === a.tag))]); setWrong(why) }
   const go = async (m: Sent) => {
     setBusy(true)
-    const no = await say(s, m.text)
-    if (!alive.current) { const k = kept.get(s.id)!; kept.set(s.id, { draft: no ? m.text : k.draft, sent: k.sent.flatMap((x) => (x !== m ? x : no ? [] : { ...x, state: 'sent' as const })) }); return }
+    const r = await say(s, m.text, m.files), no = r === 'queued' ? null : r, queued = r === 'queued'
+    if (!alive.current) { const k = kept.get(s.id)!; kept.set(s.id, { draft: no ? m.text : k.draft, sent: k.sent.flatMap((x) => (x !== m ? x : no ? [] : { ...x, state: 'sent' as const, queued })) }); return }
     setBusy(false)
-    setSent((l) => l.flatMap((x) => (x !== m ? x : no ? [] : { ...x, at: Date.now(), state: x.text.startsWith('/') ? 'command' as const : 'sent' as const })))
-    if (no) giveBack(m.text, no === 'asks' ? `${name} is asking something. Answer that first.` : no === 'typed' ? 'There is text in the terminal that was not sent. Send or delete it there first.' : 'It could not be sent. Look at the terminal, because part of it may be there.')
+    setSent((l) => l.flatMap((x) => (x !== m ? x : no ? [] : { ...x, at: Date.now(), queued, state: x.text.startsWith('/') ? 'command' as const : 'sent' as const })))
+    if (no) giveBack(m, no === 'asks' ? `${name} is asking something. Answer that first.` : no === 'typed' ? 'There is text in the terminal that was not sent. Send or delete it there first.' : 'It could not be sent. Look at the terminal, because part of it may be there.')
   }
   const next = sent.find((m) => m.state === 'waiting')
   useEffect(() => { if (next && listens && !busy && !ended && !lost) void go(next) }, [next, listens, busy, ended, lost])
 
   const can = (!!draft.trim() || pictures > 0) && !next && !busy && !lost && !now.question && !odd && (!ended || !!onWake)
-  const post = (text: string) => { setWrong(''); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting' }]); if (ended && !starting) onWake!() }
-  const send = () => { if (can) { post(draft.trim()); setDraft(''); setAt(0) } }
+  const post = (text: string, files: Attached[] = []) => { setWrong(''); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting', files }]); if (ended && !starting) onWake!() }
+  const send = () => { if (can) { post(draft.trim(), stillIn(draft, files)); setDraft(''); setFiles([]); setAt(0) } }
   const goes = useRef<number | null>(null)
   const swap = (text: string, from: number, to: number) => {
     const end = from + text.length
@@ -110,7 +121,17 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   // before the next key comes, or a letter typed right after lands behind everything
   useLayoutEffect(() => { const to = goes.current; if (to !== null) { goes.current = null; field.current?.setSelectionRange(to, to) } })
   const add = (l: string[]) => { if (l.length) put(`${l.map((f) => named(s.agent, f.replaceAll('\\', '/'))).join(' ')} `) }
-  const addFiles = () => void bay.pickFiles(s.cwd).then(add), free = listens && !next && !busy && !lost
+  /** Files stand in the message as a tag each. */
+  const attachAll = (paths: string[]) => {
+    if (!paths.length) return
+    let all = filesNow.current
+    const tags = paths.map((p) => { const a = attach(p, all); all = [...all, a]; return a.tag })
+    filesNow.current = all; setFiles(all); put(`${tags.join(' ')} `)
+  }
+  // in the order they were given, however long each one takes to keep
+  const line = useRef(Promise.resolve()), inLine = (paths: () => Promise<string[]>) => { line.current = line.current.then(paths).then((l) => attachAll(l), (e: Error) => setWrong(e.message)) }
+  const keepAll = (l: File[]) => inLine(() => Promise.all(l.map(keepOne)))
+  const addFiles = () => inLine(() => bay.pickFiles(s.cwd)), free = listens && !next && !busy && !lost
   const hints = useSuggest({
     s, draft, at: Math.min(at, draft.length), ready: free, mode: now.mode, model: used?.model ? modelName(used.model) : '', others, put: swap,
     send: (c) => { if (free) post(c) },
@@ -124,27 +145,39 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     else if (e.key === 'Escape' && working && listens) { e.preventDefault(); halt(s) }
   }
   const paste = (e: ClipboardEvent) => {
-    if (e.clipboardData.getData('text') || ![...e.clipboardData.items].some((i) => i.type.startsWith('image/'))) return
+    const got = [...e.clipboardData.files]
+    if (!got.length || e.clipboardData.getData('text')) return
     e.preventDefault()
-    if (listens) takePicture(s); else setWrong(`${name} cannot take a picture right now.`)
+    // files copied in Explorer are where they are. A picture from the screen has to be kept somewhere first
+    inLine(async () => { const l = await bay.copiedFiles().catch(() => []), same = l.length === got.length && got.every((f) => l.some((p) => p.split(/[\\/]/).pop() === f.name)); return same ? l : Promise.all(got.map(keepOne)) })
   }
   // the chat has it by now, in the words that were sent or joined with others
   const settle = (said: Said[]) => setSent((l) => {
     const yours = said.filter((x) => x.who === 'you')
-    const left = l.filter((m) => m.state !== 'sent' || !yours.some((y) => y.at >= m.at - 10_000 && (plain(y.text).includes(plain(m.text)) || (!working && y.at >= m.at))))
+    const left = l.filter((m) => m.state !== 'sent' || !yours.some((y) => { const w = wordsOf(m.text); return y.at >= m.at - 10_000 && ((w.length ? w.every((x) => plain(y.text).includes(plain(x))) : y.at >= m.at) || (!working && y.at >= m.at)) }))
     return left.length === l.length ? l : left
   })
+  // files dropped anywhere on the chat
+  const [dropping, setDropping] = useState(false), keepNow = useRef(keepAll); keepNow.current = keepAll
+  useEffect(() => {
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files') && !!field.current?.offsetParent && !field.current.disabled
+    const over = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; setDropping(true) }
+    const left = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false) }
+    const drop = (e: DragEvent) => { setDropping(false); if (!files(e)) return; e.preventDefault(); keepNow.current([...e.dataTransfer!.files]); field.current?.focus() }
+    addEventListener('dragover', over); addEventListener('dragleave', left); addEventListener('drop', drop)
+    return () => { removeEventListener('dragover', over); removeEventListener('dragleave', left); removeEventListener('drop', drop) }
+  }, [])
   const hint = lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : `Message ${name}, or type / for commands and @ for files`
   // a copy has nothing of its own until something is said in it
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
   return (
-    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); const t = l.findLast((x) => x.who === 'you' || x.who === 'other'); setTold((was) => (was[0]?.at === t?.at ? was : t ? [t] : [])) }} onSide={onSide} onFork={onFork} onFile={(f) => bay.openFile(s.id, f)}
+    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onFile={(f) => bay.openFile(s.id, f)}
       tail={<>
-        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text || 'A picture'}</p>{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
+        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text || 'A picture'}</p>{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
         {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working && <Working from={workingSince(told, s.movedAt, began.current)} />}
       </>}
-      foot={<div className="composer">
+      foot={<div className={`composer ${dropping ? 'dropping' : ''}`}>
         {hints.list && <Suggestions list={hints.list} mark={Math.min(hints.mark, Math.max(0, hints.list.length - 1))} wait={hints.wait} onMark={hints.setMark} onTake={(p) => { hints.take(p); field.current?.focus() }} onAway={hints.shut} />}
         {wrong && <p role="alert">{wrong} <button className="link" onClick={onTerminal}>Open the terminal</button></p>}
         <div onClick={(e) => { if (e.target === e.currentTarget) field.current?.focus() }}>

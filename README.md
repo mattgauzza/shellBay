@@ -93,6 +93,8 @@ Choose which account a session uses when you start it.
 - "Chat" shows a Claude, Codex or Copilot session as messages with a box to type in, and "Terminal" goes back. A question from the agent shows up as buttons. You can have every agent open this way in Settings.
 - In "Chat", type `/` for the agent's commands and skills, or `@` for files, folders and your other sessions. In Codex, `$` lists its skills. The plus button also changes the model and, in Claude, the permission mode.
 - A page such as `/usage` opens inside the chat, and its arrow keys work there.
+- Paste or drop pictures and files into the chat box. Each stands in your message where you put it, as `[image 1]`, `[csv 1]` or `[pdf 1]`. Pictures go to the agent as pictures and show above your message.
+- A message sent while Codex is busy says when it's waiting in line.
 - Fork starts a new session from any message in a Claude or Codex chat. The first one stays as it is.
 - In "Chat", each step opens to the command and what it printed. A message can be copied, read aloud with a Windows voice or pinned to the top of its chat. A side chat opens a copy of a Claude or Codex chat, so you can ask something and leave the first one as it was.
 - When Codex or Copilot stops at a usage limit, shellBay tells it to continue once the limit resets. Claude does this by itself. You can turn it off for each one in Settings. Typing in the session cancels the wait.

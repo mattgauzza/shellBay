@@ -32,16 +32,21 @@ function enter() {
   printed = text === '/context' ? '> /context\n  ⎿  Context: 12% used\n     Skills: 3' : ''
   if (text.startsWith('/')) return draw()
   write({ type: 'user', entrypoint: 'cli', cwd: process.cwd(), message: { content: text } })
+  // like Claude, it says where each picture came from in a line of its own
+  if (pictures.length) write({ type: 'user', isMeta: true, message: { content: pictures.splice(0).map((f) => ({ type: 'text', text: `[Image: source: ${f}]` })) } })
   void report('UserPromptSubmit', { prompt: text }); draw()
   if (text === 'ask') setTimeout(() => { asks = true; mark = 0; void report('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'npm test -- cart' } }); draw() }, 400)
   else work = setTimeout(() => end(`**Done** with ${text.split('\n')[0]}`), text === 'slow' ? 60_000 : 700)
 }
 process.stdin.setRawMode(true); process.stdin.setEncoding('utf8')
-let left = ''
+let left = '', pictures = []
 process.stdin.on('data', (d) => {
   left += d
   while (left) {
     const p = /^\x1b\[200~([\s\S]*?)\x1b\[201~/.exec(left)
+    // like Claude, a picture whose path is pasted on its own is taken as a picture
+    const picture = p && /^\s*[a-z]:\\[^\n]+\.(png|jpe?g|gif|webp)$/i.exec(p[1])
+    if (picture && !asks) { fs.appendFileSync(told, `[picture ${p[1].trim()}]\n`); pictures.push(p[1].trim()); box += `[Image #${(box.match(/\[Image #/g) ?? []).length + 1}]`; left = left.slice(p[0].length); draw(); continue }
     if (p) { if (!asks) box += p[1].replace(/\r\n?/g, '\n'); left = left.slice(p[0].length); draw(); continue }
     if (left.startsWith('\x1b[200~')) return // the rest comes
     if (left.startsWith('\x1b[Z')) { mode = (mode + 1) % 3; left = left.slice(3); draw(); continue }

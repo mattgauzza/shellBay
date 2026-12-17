@@ -1,5 +1,6 @@
 //! The part a person sees. It holds no sessions: those are the keeper's, so closing or losing it ends nothing.
 mod about;
+mod attach;
 mod background;
 mod commands;
 mod drag;
@@ -418,6 +419,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             }
             Ok(Value::Null)
         }
+        "keepFile" => said(slow(move || attach::keep(&home::home().join("attached"), &id, args[1].as_str().unwrap_or(""))).await),
+        "copiedFiles" => slow(attach::copied).await,
+        "picture" => slow(move || attach::picture(Path::new(&id))).await,
         "pickFiles" => {
             let d = rfd::FileDialog::new().set_title("Choose files to name in your message").set_parent(&window);
             let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };

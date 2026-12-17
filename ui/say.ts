@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import type { Session } from '../shared/types.ts'
 import { boxOf, modeOf, pageOf, printedAfter, questionOf, type Question, type Screen } from './agentScreen.ts'
 import { shown } from './Terminal.tsx'
+import { partsOf, type Attached } from './attach.ts'
+import { named } from './suggest.ts'
 
 const LOOK_MS = 200, SETTLE_MS = 1500
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -57,28 +59,47 @@ export function useScreen(s: Session, off: boolean): Look {
 /** Pictures an agent took from the clipboard stand in its box as [Image #1]. They belong to the message. */
 export const onlyPictures = (box: string) => /^(\[[^\]\n]*\]\s*)*$/.test(box)
 export type Refused = 'asks' | 'typed' | 'stuck'
+/** In line behind what the agent does now. */
+export type Queued = 'queued'
 
 /** Sends a message. Nothing is pressed unless the agent's box is there, and Enter only follows once the text is in it. */
-export async function say(s: Session, text: string): Promise<Refused | null> {
+export async function say(s: Session, text: string, files: Attached[] = []): Promise<Refused | Queued | null> {
   const term = termOf(s.id), before = look(s).box
   if (!term || before === null) return 'asks'
   if (!onlyPictures(before)) return 'typed'
   const clean = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
-  if (clean) {
+  // Claude and Codex take a picture whose path is pasted on its own
+  const parts = partsOf(clean, files, (p) => named(s.agent, p.replaceAll('\\', '/')), s.agent === 'claude' || s.agent === 'codex')
+  for (const [n, p] of parts.entries()) {
+    const was = n ? look(s).box : before
     // with a space after it, Enter does not choose another file from the agent's own list
-    term.paste(/(^|\s)[@$]\S+$/.test(clean) ? `${clean} ` : clean)
-    if (!(await until(() => { const b = look(s).box; return b === null || b !== before }, SETTLE_MS))) return 'stuck'
+    // a picture is marked as pasted even when the agent did not ask for that, because only then is it taken as one
+    if ('picture' in p) bay.write(s.id, `\x1b[200~${p.picture}\x1b[201~`)
+    else term.paste(n === parts.length - 1 && /(^|\s)[@$]\S+$/.test(p.text) ? `${p.text} ` : p.text)
+    if (!(await until(() => { const b = look(s).box; return b === null || b !== was }, SETTLE_MS))) return 'stuck'
     await sleep(120) // a long text is drawn in more than one piece
   }
+  const words = parts.map((p) => ('text' in p ? p.text : '')).join('')
   const full = look(s).box
   if (full === null) return 'asks'
+  // it went when the box can be read again and the words are not in it. While the agent draws, the box can be gone for a moment
+  const squash = (t: string) => t.replace(/\s+/g, ''), tail = squash(words).slice(-24)
+  // a box that stays away is gone for a page or a question. One that only blinks is being drawn
+  let away = 0
+  const went = () => { const b = look(s).box; if (b !== null) { away = 0; return tail ? !squash(b).includes(tail) : b !== full } away ||= Date.now(); return Date.now() - away > 600 }
+  const settled = async () => { away = 0; await until(went, SETTLE_MS); await sleep(250); return went() }
   // Enter can be taken for choosing a command from a list, and then it is needed once more
   for (let n = 0; n < 2; n++) {
     bay.write(s.id, '\r')
-    if (await until(() => look(s).box !== full, SETTLE_MS)) return null
+    // Codex takes it in after the step it is on, and says so
+    if (await settled()) return s.agent === 'codex' && /submitted after next tool call/i.test(screenText(s)) ? 'queued' : null
+    // Codex takes no message while it waits for some commands, and says Tab puts it in line
+    if (s.agent === 'codex' && /tab to queue message/i.test(screenText(s))) { bay.write(s.id, '\t'); if (await settled()) return 'queued' }
   }
   return 'stuck'
 }
+/** Everything on the agent's screen. */
+const screenText = (s: Session) => { const t = termOf(s.id); return t ? read(t).rows.map((r) => r.text).join('\n') : '' }
 
 /** Picks an answer by moving the mark to it, and presses Enter only when it is there and the question is still the same. */
 export async function answer(s: Session, q: Question, to: number): Promise<boolean> {

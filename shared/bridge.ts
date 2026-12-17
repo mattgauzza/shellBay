@@ -64,7 +64,7 @@ export type Used = {
 }
 /** What a session and everything it started use. Processor time is in milliseconds since each began. */
 export type Load = { cpu: number; memory: number; processes: number; cores: number }
-export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other'; /** The agent that sent it, for "other". */ from?: string; text: string; at: number; /** For a command: the tool that ran it, what it is for, and what it printed. */ tool?: string; about?: string; printed?: string }
+export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other'; /** The agent that sent it, for "other". */ from?: string; text: string; at: number; /** For a command: the tool that ran it, what it is for, and what it printed. */ tool?: string; about?: string; printed?: string; /** A picture you sent, where the agent says it is. */ picture?: string; /** The pictures of a message. */ pictures?: string[] }
 /** A port on this PC that leads to one on a server. */
 export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
 /** An agent that a chat started. */
@@ -204,6 +204,12 @@ export type Bay = {
   /** A website in a tab: show (with something to ask), place (where it is, or null for out of sight), go (new, back, again or browser) and close. */
   site(what: 'show' | 'place' | 'go' | 'close', site: string, more?: string | { x: number; y: number; width: number; height: number } | null): Promise<void>
   pickFiles(at: string): Promise<string[]>
+  /** Keeps a copy of a pasted or dropped file for an agent to read, and says where it is. */
+  keepFile(name: string, base64: string): Promise<string>
+  /** Files that were copied in Explorer. */
+  copiedFiles(): Promise<string[]>
+  /** A picture on this PC as an address the page can show. Null when it is gone or is not a picture. */
+  picture(file: string): Promise<string | null>
   /** The commands and skills the agent of a session has, as it says itself. Null when it did not answer. */
   offers(id: string): Promise<Offer[] | null>
   /** Files and folders below a session's folder that fit what was typed. */

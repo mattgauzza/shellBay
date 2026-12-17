@@ -360,7 +360,7 @@ export function App({ info }: { info: Info }) {
           <div className="address">
             <span title={now.cwd}>{now.cwd}</span>
             {busy && <em title={`The session and everything it started: ${busy.processes} ${busy.processes === 1 ? 'program' : 'programs'}`}>{busyText(busy)}</em>}
-            {asChat.can(now) && !away && <button className="read" title={chatting ? 'Show what the agent draws in its terminal' : 'Show messages and a box to type in'} onClick={() => { setHelper(null); asChat.set(now, !chatting) }}>{chatting ? 'Terminal' : 'Chat'}</button>}
+            {asChat.can(now) && !away && <button className="read" title={chatting ? 'Show what the agent draws in its terminal' : 'Show messages and a box to type in'} onClick={() => { setHelper(null); asChat.set(now, !chatting) }}>{chatting ? <><svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="9" rx="1.5" /><path d="M5.5 14h5M8 11.5V14" /></svg>Terminal</> : <><svg viewBox="0 0 16 16" aria-hidden><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" /></svg>Chat</>}</button>}
             {host && !ended && <button className="open" onClick={() => bay.openLink(now.url!)}>Open {host}</button>}
             {!away && !now.remote && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : work.waiting ? `Show files. ${work.waiting} to look at` : 'Show files'}>{!files && work.waiting > 0 && <i className="count">{work.waiting}</i>}<svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
           </div>

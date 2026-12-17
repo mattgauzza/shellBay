@@ -9,7 +9,7 @@ pub enum Who { You, Agent, Ran, File }
 impl Who { pub fn name(self) -> &'static str { match self { Who::You => "you", Who::Agent => "agent", Who::Ran => "ran", Who::File => "file" } } }
 /// Something one line of an agent's log says. "Auto" means a script started the chat. "Own" titles were chosen by the person.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Fact { Said { who: Who, text: String, at: i64 }, Title { text: String, own: bool }, Cwd(String), Auto, /** Another agent on this PC sent it. */ Heard { from: String, text: String, at: i64 } }
+pub enum Fact { Said { who: Who, text: String, at: i64 }, Title { text: String, own: bool }, Cwd(String), Auto, /** Another agent on this PC sent it. */ Heard { from: String, text: String, at: i64 }, /** A picture the person sent, where the agent says it is. */ Picture { path: String, at: i64 } }
 
 const MOST_COMMAND: usize = 2000;
 const MOST_TEXT: usize = 100_000;
@@ -95,6 +95,11 @@ fn claude(m: &Value, o: &mut Said) {
     for (k, name, own) in [("ai-title", "aiTitle", false), ("custom-title", "customTitle", true)] { if kind == k && !s(&m[name]).is_empty() { o.out.push(Fact::Title { text: s(&m[name]).into(), own }) } }
     o.say(Who::You, &queued(m));
     if let Some((from, text)) = heard(m) { let at = o.at; return o.out.push(Fact::Heard { from, text, at }) }
+    // Claude says where a pasted picture came from in a line of its own after the message
+    if kind == "user" && m["isMeta"] == true {
+        let at = o.at;
+        for b in list(&m["message"]["content"]) { if let Some(p) = s(&b["text"]).strip_prefix("[Image: source: ").and_then(|t| t.strip_suffix(']')) { o.out.push(Fact::Picture { path: p.into(), at }) } }
+    }
     if (kind != "user" && kind != "assistant") || m["isMeta"] == true { return }
     o.cwd(&m["cwd"]);
     if s(&m["entrypoint"]).starts_with("sdk") { o.out.push(Fact::Auto) }
@@ -121,7 +126,11 @@ fn codex(m: &Value, o: &mut Said) {
     match s(&p["type"]) {
         "message" => {
             let texts = list(&p["content"]).iter().map(|c| s(&c["text"]));
-            if p["role"] == "user" { o.say(Who::You, &texts.map(typed).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")) }
+            if p["role"] == "user" {
+                o.say(Who::You, &texts.clone().map(typed).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"));
+                let at = o.at;
+                for t in texts { if let Ok(Some(c)) = re!(r#"^<image name=\[Image #\d+\] path="([^"]+)">$"#).captures(t) { o.out.push(Fact::Picture { path: c[1].into(), at }) } }
+            }
             else if p["role"] == "assistant" { o.say(Who::Agent, &texts.collect::<Vec<_>>().join("\n")) }
         }
         k @ ("custom_tool_call" | "function_call") => {
@@ -166,7 +175,7 @@ mod tests {
     #[test]
     fn each_agents_log_is_understood() {
         assert_eq!(patched("*** Add File: '+p+'\n*** Update File: src/+page.svelte\n"), ["src/+page.svelte"]);
-        let said = |a, l: &str| lines_of(a, l).into_iter().map(|f| match f { Fact::Said { who, text, .. } => format!("{who:?} {text}"), Fact::Heard { from, text, .. } => format!("{from}: {text}"), Fact::Title { text, own } => format!("title {text} {own}"), Fact::Cwd(c) => format!("in {c}"), Fact::Auto => "auto".into() }).collect::<Vec<_>>();
+        let said = |a, l: &str| lines_of(a, l).into_iter().map(|f| match f { Fact::Said { who, text, .. } => format!("{who:?} {text}"), Fact::Heard { from, text, .. } => format!("{from}: {text}"), Fact::Title { text, own } => format!("title {text} {own}"), Fact::Cwd(c) => format!("in {c}"), Fact::Auto => "auto".into(), Fact::Picture { path, .. } => format!("picture {path}") }).collect::<Vec<_>>();
         assert_eq!(said(Agent::Claude, r#"{"type":"assistant","cwd":"C:\\a","message":{"content":[{"type":"text","text":" Done "},{"type":"tool_use","name":"Bash","input":{"command":"npm test"}},{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\a\\b.ts"}}]}}"#), ["in C:\\a", "Agent Done", "Ran npm test", "File C:\\a\\b.ts"]);
         assert_eq!(said(Agent::Claude, r#"{"type":"user","entrypoint":"sdk-ts","message":{"content":"<command-name>x"}}"#), ["auto"]);
         assert_eq!(said(Agent::Claude, r#"{"type":"custom-title","customTitle":"Mine"}"#), ["title Mine true"]);
@@ -178,5 +187,8 @@ mod tests {
         assert_eq!(said(Agent::Claude, &format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","commandMode":"prompt","prompt":"{other}"}}}}"#)), ["The painter: Which build?"]);
         assert!(said(Agent::Claude, &format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","content":"{other}"}}]}}}}"#)).is_empty());
         assert!(said(Agent::Codex, "broken \"type\":\"message\"").is_empty());
+        // pictures that were sent, as each agent writes them down
+        assert_eq!(said(Agent::Claude, r#"{"type":"user","isMeta":true,"message":{"content":[{"type":"text","text":"[Image: source: C:\\p\\1.png]"},{"type":"text","text":"[Image: source: C:\\p\\2.png]"}]}}"#), ["picture C:\\p\\1.png", "picture C:\\p\\2.png"]);
+        assert_eq!(said(Agent::Codex, r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #1] path=\"C:\\t\\a.png\">"},{"type":"input_image","image_url":"data:x"},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"[Image #1] what is it"}]}}"#), ["You what is it", "picture C:\\t\\a.png"]);
     }
 }

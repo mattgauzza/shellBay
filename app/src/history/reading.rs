@@ -51,6 +51,7 @@ fn said_in(agent: Agent, text: &str) -> Vec<Value> {
             match f {
                 Fact::Said { who, text, at } => { if who == Who::Ran { here.push(out.len()) } out.push(json!({ "who": who.name(), "text": text, "at": at })) }
                 Fact::Heard { from, text, at } => out.push(json!({ "who": "other", "from": from, "text": text, "at": at })),
+                Fact::Picture { path, at } => out.push(json!({ "who": "you", "text": "", "picture": path, "at": at })),
                 _ => {}
             }
         }

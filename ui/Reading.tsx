@@ -47,10 +47,20 @@ const FORK = pic(<><path d="M2 8h4l4-4h3.500M6 8l4 4h3.500" /><path d="M11.500 2
 const SIDE = pic(<><path d="M2.500 3h8v6h-4l-2.500 2V9H2.500z" /><path d="M12.500 6h1v6H12v2l-2.500-2H7.500" /></>)
 
 /** Messages, with the steps between them gathered. */
+/** A picture that was sent. A click opens it with the program Windows uses for pictures. */
+function Picture({ file, onFile }: { file: string; onFile?(f: string): void }) {
+  const [shown, setShown] = useState<string | null | undefined>(undefined)
+  useEffect(() => { let off = false; void bay.picture(file).catch(() => null).then((u) => { if (!off) setShown(u) }); return () => { off = true } }, [file])
+  const name = file.split(/[\\/]/).pop()
+  return <button className="picture" title={`${file}\nOpen it`} onClick={() => onFile?.(file)}>{shown ? <img src={shown} alt={`Picture ${name}`} /> : <span>{shown === null ? 'Picture not found' : 'Picture'}</span>}</button>
+}
+
 function gathered(said: Said[]): (Said | Said[])[] {
   const out: (Said | Said[])[] = []
   for (const s of said) {
     const last = out.at(-1)
+    // a picture belongs to the message it was sent with
+    if (s.picture) { const to = !Array.isArray(last) && last?.who === 'you' && Math.abs(s.at - last.at) < 60_000 ? last : null; if (to) { if (!to.pictures?.includes(s.picture)) to.pictures = [...(to.pictures ?? []), s.picture] } else out.push({ ...s, pictures: [s.picture] }); continue }
     if (s.who !== 'ran' && s.who !== 'file') out.push(s)
     else if (Array.isArray(last)) last.push(s)
     else out.push([s])
@@ -130,7 +140,8 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
           ) : (
             <article key={i} className={x.who} aria-label={x.who === 'you' ? (helper ? 'Its task' : 'You') : agentName({ agent })}>
               {helper && x.who === 'you' && <h3>Its task</h3>}
-              {x.who === 'you' ? <p className="asis">{x.text}</p> : written(x.text)}
+              {x.pictures && <div className="sent-pictures">{x.pictures.map((f, n) => <Picture key={n} file={f} onFile={onFile} />)}</div>}
+              {x.who === 'you' ? x.text && <p className="asis">{x.text}</p> : written(x.text)}
               <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
                 {onFork && x.who === 'agent' && x.at > 0 && <button aria-label="Fork" title="Start a new session from this point. This one stays as it is" onClick={() => onFork(x.at)}>{FORK}</button>}
                 {x.who === 'agent' && <button aria-label={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} title={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} onClick={() => read(`${x.at} ${i}`, x.text)}>{reading === `${x.at} ${i}` ? STOP : VOICE}</button>}

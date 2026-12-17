@@ -23,4 +23,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Tab' && !(e.target as Elemen
 addEventListener('pointerdown', () => { delete document.documentElement.dataset.keys }, true)
 
 startColors()
+// a file let go anywhere else is not opened in the window
+addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none' } })
+addEventListener('drop', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() })
 void bay.info().then((info) => createRoot(document.getElementById('root')!).render(<Guard><App info={info} /></Guard>))

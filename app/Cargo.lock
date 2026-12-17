@@ -3261,10 +3261,11 @@ dependencies = [
 
 [[package]]
 name = "shellbay"
-version = "0.2.20"
+version = "0.2.21"
 dependencies = [
  "alacritty_terminal",
  "arboard",
+ "base64 0.22.1",
  "fancy-regex",
  "getrandom 0.4.4",
  "hmac",
