@@ -43,7 +43,7 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 **Sessions**
 
 - The list is by project, with the latest at the top. Each has what's open in shellBay, what's open in other terminals and the last few chats. More shows the rest of that project in History, and View more at the bottom shows every project.
-- Each session says what it is doing: needs you, working, running, quiet, done. The top of the window has a tab for each session in the chosen project.
+- Each session says what it is doing: needs you, working, running, quiet, done. The top of the window has a tab for each open session, project by project.
 - Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
 - New session finds a project as you type its name. "New project" picks another folder.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.

@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type DragEvent } from 'react'
 import type { Session } from '../shared/types.ts'
 import { PAGES, type Page } from './pages.tsx'
-import { agentName, statusText } from './store.ts'
+import { agentName, projectKey, statusText } from './store.ts'
 
 type Props = {
-  /** The sessions of one project, in the order of the list. */
+  /** Every open session, project by project. */
   sessions: Session[]
   now: string
   /** A window with one session: its tab cannot be moved or closed, and nothing can be added. */
@@ -39,30 +39,34 @@ export function Tabs(p: Props) {
   const arrow = (way: -1 | 1) => <button className="icon turn" tabIndex={-1} disabled={way < 0 ? !more.left : !more.right} aria-label={way < 0 ? 'Earlier tabs' : 'Later tabs'} title={way < 0 ? 'Earlier tabs' : 'Later tabs'} onClick={() => turn(way)}><svg viewBox="0 0 16 16" aria-hidden><path d={way < 0 ? 'M10 3.5 5.5 8l4.500 4.500' : 'M6 3.500 10.500 8 6 12.500'} /></svg></button>
 
   const over = (e: DragEvent, id: string) => {
-    if (!dragged) return
+    // a session stays in its project
+    const from = p.sessions.find((s) => s.id === dragged), to = p.sessions.find((s) => s.id === id)
+    if (!from || !to || projectKey(from) !== projectKey(to)) return
     e.preventDefault()
     const r = e.currentTarget.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2
     if (drop?.id !== id || drop.after !== after) setDrop({ id, after })
   }
   const dropped = () => {
     if (!dragged || !drop || drop.id === dragged) return
-    const rest = p.sessions.filter((s) => s.id !== dragged), i = rest.findIndex((s) => s.id === drop.id)
-    // the list holds other projects too, so "last in this project" is all that is needed here
+    const key = projectKey(p.sessions.find((s) => s.id === dragged)!), rest = p.sessions.filter((s) => s.id !== dragged && projectKey(s) === key), i = rest.findIndex((s) => s.id === drop.id)
     p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
   }
-  const name = p.sessions[0]?.project
+  const name = p.sessions.find((s) => s.id === p.now)?.project, several = new Set(p.sessions.map(projectKey)).size > 1
   return (
     <>
       {(more.left || more.right) && arrow(-1)}
-      <div className="tabs" onScroll={look} role="tablist" aria-label={name ? `Sessions in ${name}` : 'Tabs'} ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
-        {p.sessions.map((s) => (
-          <div key={s.id} role="presentation" className={`tab ${s.id === p.now ? 'on' : ''} ${dragged === s.id ? 'dragged' : ''} ${drop?.id === s.id && dragged !== s.id ? (drop.after ? 'after' : 'before') : ''}`}
+      <div className="tabs" onScroll={look} role="tablist" aria-label="Tabs" ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
+        {p.sessions.map((s, i) => (
+          <Fragment key={s.id}>
+          {several && (i === 0 || projectKey(p.sessions[i - 1]) !== projectKey(s)) && <span className={`of ${s.project === name ? 'on' : ''}`} title={s.projectRoot}>{s.project}</span>}
+          <div role="presentation" className={`tab ${s.id === p.now ? 'on' : ''} ${dragged === s.id ? 'dragged' : ''} ${drop?.id === s.id && dragged !== s.id ? (drop.after ? 'after' : 'before') : ''}`}
             draggable={!p.alone} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); setDragged(s.id) }}
             onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popOut(s.id, at); setDragged(null); setDrop(null) }}
             onAuxClick={(e) => { if (e.button === 1 && !p.alone) p.onClose(s) }}>
             <button role="tab" aria-selected={s.id === p.now} title={`${s.title}\n${agentName(s)}, ${statusText(s).toLowerCase()}`} onClick={() => p.onPick(s.id)}><i className={`dot ${s.status}`} />{s.title}</button>
             {!p.alone && <button className="icon" tabIndex={-1} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)" onClick={() => p.onClose(s)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>}
           </div>
+          </Fragment>
         ))}
         {p.pages.map((x) => (
           <div key={x} role="presentation" className={`tab ${p.page === x ? 'on' : ''}`} onAuxClick={(e) => { if (e.button === 1) p.onClosePage(x) }}>

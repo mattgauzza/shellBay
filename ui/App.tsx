@@ -59,7 +59,8 @@ export function App({ info }: { info: Info }) {
   const { recent, outside, refresh } = useRecent(everything, project, !!alone), { places, reading: finding } = useProjects({ sessions, outside, recent, project, apart: projects, shells: info.shells, off: !!alone })
   const list = useMemo(() => (alone ? grouped(sessions).flatMap((g) => g.sessions) : places.flatMap((g) => g.sessions)), [sessions, places])
   const now = (alone ? sessions.find((s) => s.id === alone) : list.find((s) => s.id === picked) ?? list[0]) ?? null
-  const tabs = useMemo(() => (!now ? [] : alone ? [now] : list.filter((s) => projectKey(s) === projectKey(now))), [list, now])
+  // every open session, project by project. They stay where they are while the list follows what happened last
+  const tabs = useMemo(() => (alone ? (now ? [now] : []) : grouped(sessions).flatMap((g) => g.sessions)), [sessions, now])
   /** The session last looked at in each project. */
   const lastIn = useRef(new Map<string, string>())
   if (now) lastIn.current.set(projectKey(now), now.id)
@@ -96,10 +97,15 @@ export function App({ info }: { info: Info }) {
     if (popped.includes(id)) bay.popOut(id)
     else if (id === now?.id) shown?.term.focus()
   }
+  /** After the last one of a project means before whatever follows that project. */
+  const move = (id: string, before: string | null) => {
+    const s = tabs.find((x) => x.id === id), last = tabs.findLastIndex((x) => !!s && projectKey(x) === projectKey(s))
+    tryTo(bay.ask('move', { id, before: before ?? tabs[last + 1]?.id ?? null }))
+  }
   const near = (s: Session) => {
     if (s.id !== now?.id) return null
     const beside = (l: Session[]) => { const i = l.findIndex((x) => x.id === s.id); return l[i + 1] ?? l[i - 1] }
-    return beside(tabs) ?? beside(list) ?? null
+    return beside(tabs.filter((x) => projectKey(x) === projectKey(s))) ?? beside(tabs) ?? null
   }
   const { restore, openPast, openAll, reopenCut, gather, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
   // what stopped with the PC, here and in outside terminals. One session here is offered by its own banner.
@@ -155,7 +161,7 @@ export function App({ info }: { info: Info }) {
   const run = (name: string, on: Session | null = now): boolean => {
     if (alone && !ALONE.includes(name)) return false
     const i = list.findIndex((s) => s.id === now?.id)
-    const step = (d: number) => { const s = list[(i + d + list.length) % list.length]; if (s) pick(s.id) }
+    const step = (d: number) => { const s = tabs[(tabs.findIndex((x) => x.id === now?.id) + d + tabs.length) % tabs.length]; if (s) pick(s.id) }
     if (name.startsWith('jump-')) {
       const s = list[Number(name.slice(5)) - 1]
       if (s) choose(s.id)
@@ -242,15 +248,12 @@ export function App({ info }: { info: Info }) {
             const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
             if (s) choose(s.id)
           }} onNew={(f) => (f?.startsWith('ssh://') ? setOpen({ t: 'new', folder: lastFolder.current, server: f.slice(6) }) : f ? setOpen({ t: 'new', folder: f }) : run('new'))}
-          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onOpen={openPast} onMore={showMore} onShowWindow={showWindow} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
+          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onOpen={openPast} onMore={showMore} onShowWindow={showWindow} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={move} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
         <header className="bar">
-          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} onPage={showPage} onClosePage={closePage} alone={!!alone} onPick={choose} onClose={close} onNew={() => run('new')} onMove={(id, before) => {
-            // after the last tab means before whatever follows this project in the list
-            tryTo(bay.ask('move', { id, before: before ?? list[list.findIndex((s) => s.id === tabs.at(-1)!.id) + 1]?.id ?? null }))
-          }} /> : <h1>shellBay</h1>}
+          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} onPage={showPage} onClosePage={closePage} alone={!!alone} onPick={choose} onClose={close} onNew={() => run('new')} onMove={move} /> : <h1>shellBay</h1>}
           {!alone && (
             <div className="title-tools">
               {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={() => bay.installUpdate()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}

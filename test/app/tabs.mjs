@@ -7,7 +7,7 @@ import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
 const shots = process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots')
 const STAY = (s) => `node -e "process.stdout.write('${s}');setInterval(()=>{},1000)"`
 
-test('the header has a tab for each session in the chosen project', async () => {
+test('the header has a tab for each open session, and they stay when another project is chosen', async () => {
   const home = newHome(), app = await launch(home)
   try {
     const p = await app.page(), dirs = ['shop', 'blog'].map((n) => path.join(home, n))
@@ -17,17 +17,19 @@ test('the header has a tab for each session in the chosen project', async () => 
     const [a, b] = [await start('Cart', dirs[0]), await start('Server', dirs[0])], c = await start('Posts', dirs[1])
     const tabs = () => p.eval(`return [...document.querySelectorAll('[role=tab]')].map(t=>t.innerText.trim()+(t.ariaSelected==='true'?'*':''))`)
     await p.eval(`document.querySelector('[data-session="${a}"]').click()`)
-    await until('both tabs of shop', async () => (await tabs()).join() === 'Cart*,Server')
+    await until('all tabs', async () => (await tabs()).join() === 'Cart*,Server,Posts')
+    assert.equal(await p.eval(`return [...document.querySelectorAll('.tabs .of')].map(s=>s.innerText).join()`), 'shop,blog')
     await p.eval(`document.querySelectorAll('[role=tab]')[1].click()`)
-    await until('the second tab', async () => (await tabs()).join() === 'Cart,Server*')
+    await until('the second tab', async () => (await tabs()).join() === 'Cart,Server*,Posts')
     await until('its terminal', () => p.eval(`return /Server/.test(window.shellbayTerminal?.buffer.active.getLine(0)?.translateToString())`))
     await sleep(300); await p.shot(path.join(shots, 'tabs.png'))
     const project = (name) => p.eval(`[...document.querySelectorAll('aside .project')].find(b=>b.innerText==='${name}').click()`)
-    await project('blog'); await until('the tabs of blog', async () => (await tabs()).join() === 'Posts*')
-    await project('shop'); await until('shop, where it was left', async () => (await tabs()).join() === 'Cart,Server*')
+    await project('blog'); await until('the one of blog', async () => (await tabs()).join() === 'Cart,Server,Posts*')
+    await sleep(300); await p.shot(path.join(shots, 'tabs-projects.png'))
+    await project('shop'); await until('shop, where it was left', async () => (await tabs()).join() === 'Cart,Server*,Posts')
     assert.match(await p.eval(`return document.querySelector('.address').innerText`), /shop/)
     await p.eval(`document.querySelector('[role=tablist] [aria-label="Close Server"]').click()`)
-    await until('one tab', async () => (await tabs()).join() === 'Cart*')
+    await until('the one beside it, in the same project', async () => (await tabs()).join() === 'Cart*,Posts')
     // more than fit
     assert.equal(await p.eval(`return document.querySelectorAll('.turn').length`), 0)
     for (let n = 1; n < 15; n++) await p.eval(`await bay.ask('create',{command:'ping -n 90 127.0.0.1',cwd:${JSON.stringify(dirs[0])}})`)
