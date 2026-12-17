@@ -60,7 +60,7 @@ function useWidth(onClose: () => void) {
 }
 
 /** What the session on screen is working with. */
-export function FilesPanel({ session, files: { view, isNew, markOpened, waiting }, busy, programs, onPrograms, onProgram, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError }: { session: Session; files: Files; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; onProgram(p: Program): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
+export function FilesPanel({ session, account, files: { view, isNew, markOpened, waiting }, busy, programs, onPrograms, onProgram, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError }: { session: Session; /** Who a Claude chat is signed in as. Empty when that is not known. */ account: string; files: Files; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; onProgram(p: Program): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
   const { id } = session, [menu, setMenu] = useState<MenuAt | null>(null)
   useEffect(() => setMenu(null), [id])
   const { width, panel, edge } = useWidth(onClose)
@@ -92,7 +92,7 @@ export function FilesPanel({ session, files: { view, isNew, markOpened, waiting 
     <aside className="files" aria-label="Files" ref={panel} style={{ width }}>
       <div className="edge" role="separator" aria-orientation="vertical" aria-label="Width of the files panel" aria-valuenow={width} tabIndex={0} title="Drag to change the width. Double-click for wide" {...edge} />
       <header>
-        <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view ? view.branch && <span>Branch: {view.branch}</span> : <span>&nbsp;</span>}</div>
+        <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view ? view.branch && <span>Branch: {view.branch}</span> : <span>&nbsp;</span>}{account && <span className="whole" title={session.account ? `Your "${session.account}" Claude account` : 'Your default Claude account'}>Claude account: {account}</span>}</div>
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
       <div className="views" role="group" aria-label="Show">{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>

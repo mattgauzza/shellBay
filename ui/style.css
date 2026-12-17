@@ -236,6 +236,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .files header b, .files header span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .files header b { font-weight: 600 }
 .files header span { color: var(--soft) }
+.files header .whole { white-space: normal; overflow-wrap: anywhere }
 .files header .icon { width: 26px; min-height: 26px }
 .changes { display: flex; align-items: center; justify-content: space-between; min-height: 52px; border: solid var(--line); border-width: 1px 0; font-weight: 600 }
 .files .scroll { flex: 1; min-height: 0; overflow-y: auto; margin-right: -10px; padding: 12px 10px 12px 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
@@ -711,7 +712,6 @@ main { container-type: inline-size }
 .prints.over { opacity: .6 }
 .program-page > footer { flex: none; padding: 6px 14px; border-top: 1px solid var(--line); color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text }
 .field small { display: block; margin-top: 4px; font-size: 13px }
-.address .who { flex: 0 1 auto; min-width: 60px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text) }
 .bar .put-back { flex: none; align-self: center; min-height: 28px; margin: 0 8px 0 auto; font-size: 13px }
 .bar .title-tools + .put-back, .bar .put-back + .window-buttons { margin-left: 0 }
 /* over the line counts, so that those stay at the edge */
