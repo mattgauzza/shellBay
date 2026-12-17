@@ -44,10 +44,14 @@
     <a href="#top"><i></i><b>One window</b><em></em></a>
     <a href="#pick-up"><i></i><b>Pick up where you left off</b><em></em></a>
     <a href="#needs-you"><i></i><b>Which one needs you</b><em></em></a>
+    <a href="#projects"><i></i><b>A page for each project</b><em></em></a>
+    <a href="#live"><i></i><b>Every terminal on your PC</b><em></em></a>
+    <a href="#background"><i></i><b>Dev servers</b><em></em></a>
     <a href="#running"><i></i><b>Sessions that keep running</b><em></em></a>
     <a href="#history"><i></i><b>History you can search</b><em></em></a>
     <a href="#files"><i></i><b>Files and changes</b><em></em></a>
     <a href="#servers"><i></i><b>Servers</b><em></em></a>
+    <a href="#accounts"><i></i><b>Claude accounts</b><em></em></a>
     <h2>about</h2>
     <a href="#why"><i></i><b>The reason I built it</b><em></em></a>
     <a href="#install"><i></i><b>Install</b><em></em></a>
@@ -81,6 +85,24 @@
     <div class="crop list"><img src="media/app.png" width="2720" height="1680" loading="lazy" alt="The session list. Fix cart rounding needs you, to allow npm test. Sort notes by season is working. Cache the forecasts is done."></div>
   </section>
 
+  <section id="projects">
+    <h2>Every project has its own page</h2>
+    <p>Click a project's name and you get what's open in it, the old sessions and the last commits. The commands from your package.json are there to run with a click. There's also a spot for a note to yourself.</p>
+    <img class="shot" src="media/project.png" width="2720" height="1680" loading="lazy" alt="The page of a project called storefront. Two sessions are open, three old ones are listed below and a note says to ask about the refund emails.">
+  </section>
+
+  <section id="live">
+    <h2>See every terminal on your PC</h2>
+    <p>Live terminals lists everything that's running, even if you started it somewhere else. You can jump to its window or continue the chat in shellBay.</p>
+    <img class="shot" src="media/live.png" width="2720" height="1680" loading="lazy" alt="Live terminals. Four sessions run in shellBay, a server runs in the background and four terminals are open outside shellBay.">
+  </section>
+
+  <section id="background">
+    <h2>Find the dev server you forgot about</h2>
+    <p>Agents start things like npm start and leave them running. shellBay lists them under the project with the port they're on. Click one to read what it prints, open it in the browser or stop it.</p>
+    <img class="shot" src="media/background.png" width="2720" height="1680" loading="lazy" alt="A server left running on port 4100, with the requests it printed and buttons to open it in the browser or stop it.">
+  </section>
+
   <section id="running">
     <h2>Close the window and they keep going</h2>
     <p>The terminals run in a separate part of the app with no window. You can close shellBay, open it again later and everything is where you left it. Updating shellBay doesn't end them either.</p>
@@ -97,13 +119,22 @@
   <section id="files">
     <h2>Open what the agent made</h2>
     <p>When an agent mentions a document or picture it made, it's listed at the top of the panel beside the terminal. Click it and it opens in whatever program you use for that kind of file.</p>
-    <p>Below that are the files it's editing and reading. Review shows every changed line.</p>
+    <div class="crop files"><img src="media/app.png" width="2720" height="1680" loading="lazy" alt="The files panel. A picture and a spreadsheet are listed first, under For you to look at."></div>
+    <p class="next">Below that are the files it's editing and reading. Review shows every changed line.</p>
     <img class="shot" src="media/review.png" width="2720" height="1680" loading="lazy" alt="Review, with the changed files on the left and the old and new lines of total.ts on the right.">
   </section>
 
   <section id="servers">
     <h2>Run them on a server too</h2>
-    <p>shellBay uses the servers already in your SSH settings. A session can run there like any other, and port forwards reconnect by themselves. You can see which servers are online and how their memory and disk are doing. Windows' own SSH does the connecting, so shellBay never sees your passwords or keys.</p>
+    <p>If your PC is low on memory, start the session on a server instead. shellBay uses the ones already in your SSH settings and shows which are online and how busy they are. Port forwards reconnect by themselves.</p>
+    <p>Windows' own SSH does the connecting, so shellBay never sees your passwords or keys.</p>
+    <img class="shot" src="media/servers.png" width="2720" height="1680" loading="lazy" alt="Two servers. One is online and using 41% of its memory, and the other is offline.">
+  </section>
+
+  <section id="accounts">
+    <h2>Pick which Claude account to use</h2>
+    <p>If you have one Claude account for work and another for yourself, choose one when you start a session. The bar above the terminal shows who it's signed in as.</p>
+    <div class="crop account"><img src="media/account.png" width="1040" height="1026" loading="lazy" alt="New session, with a list to choose the Claude account. sam@work.example is chosen."></div>
   </section>
 
   <section id="why" class="letter">

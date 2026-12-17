@@ -49,7 +49,12 @@ section > h2 { margin-bottom: 14px; font-size: clamp(26px, 3vw, 36px); line-heig
 #top .shot { margin-top: 0 }
 .crop { margin-top: 32px; overflow: hidden; border-radius: 10px; box-shadow: 0 0 0 1px var(--line); background: var(--side) }
 .crop.left-off { width: min(100%, 680px) }
-.crop.left-off img { display: block; width: 100%; height: auto }
+.crop.account { width: min(100%, 520px) }
+.crop.left-off img, .crop.account img { display: block; width: 100%; height: auto }
+/* the files panel alone */
+.crop.files { width: min(100%, 440px); aspect-ratio: 521 / 880 }
+.crop.files img { display: block; width: 469.9%; height: auto; transform: translate(-78.72%, -13.1%) }
+section > .next { margin-top: 32px }
 /* the session list alone, cut out of the whole picture */
 .crop.list { width: min(100%, 440px); aspect-ratio: 520 / 748 }
 .crop.list img { display: block; width: 469%; height: auto; transform: translate(0, -35%) }

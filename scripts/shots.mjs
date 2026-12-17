@@ -9,7 +9,8 @@ if (fs.existsSync(`${DRIVE}/`)) throw new Error(`${DRIVE} is in use`)
 fs.mkdirSync(disk); execFileSync('subst', [DRIVE, disk])
 const at = (...p) => path.join(`${DRIVE}\\`, ...p), id = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`, HOUR = 3_600_000, DAY = 24 * HOUR
 const put = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text) }
-const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...a], { stdio: 'pipe' })
+let when = Date.now() - 50 * HOUR
+const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...a], { stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_DATE: new Date(when).toISOString(), GIT_COMMITTER_DATE: new Date(when).toISOString() } })
 
 // ---- projects
 const shop = at('storefront'), notes = at('field-notes'), api = at('weather-api')
@@ -17,7 +18,9 @@ put(path.join(shop, 'src/cart/total.ts'), `import type { Line } from './types'\n
 put(path.join(shop, 'src/cart/total.test.ts'), `import { total } from './total'\n\ntest('adds lines', () => {\n  expect(total([{ price: 2, count: 3 }])).toBe(6)\n})\n`)
 put(path.join(shop, 'src/checkout/summary.tsx'), 'export const Summary = () => null\n')
 for (const d of [notes, api]) put(path.join(d, 'README.md'), '# Notes\n')
-for (const [d, b] of [[shop, 'fix/cart-rounding'], [notes, 'main'], [api, 'main']]) { git(d, 'init', '-q', '-b', b); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'one') }
+put(path.join(shop, 'package.json'), JSON.stringify({ name: 'storefront', scripts: { dev: 'vite', build: 'vite build', test: 'vitest run' } }, null, 2))
+put(path.join(api, 'server.mjs'), `import http from 'node:http'\nconsole.log('weather-api is ready on http://localhost:4100\\n')\nfor (const [t, p, ms] of [['09:12:04', '/forecast?city=lisbon', 212], ['09:12:09', '/forecast?city=oslo', 187], ['09:12:31', '/forecast?city=lisbon', 2], ['09:13:02', '/rain/tomorrow?city=osaka', 164], ['09:13:15', '/forecast?city=oslo', 1]]) console.log(t + '  GET ' + p + '  200  ' + ms + ' ms')\nhttp.createServer((q, s) => s.end('ok')).listen(4100, '127.0.0.1')\nsetTimeout(() => process.exit(), 240000)\n`)
+for (const [d, b] of [[shop, 'fix/cart-rounding'], [notes, 'main'], [api, 'main']]) { git(d, 'init', '-q', '-b', b); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'Show the sale price once'); if (d === shop) for (const [t, h] of [['Shorten the checkout page', 27], ['Keep the cart when the page reloads', 22], ['Add tests for the cart total', 4]]) { when = Date.now() - h * HOUR; git(d, 'commit', '-q', '--allow-empty', '-m', t) } }
 put(path.join(shop, 'src/cart/total.ts'), `import type { Line } from './types'\n\n/** Adds in whole cents, and rounds once at the end. */\nexport function total(lines: Line[]) {\n  const cents = lines.reduce((sum, l) => sum + l.price * l.count * 100, 0)\n  return Math.round(cents) / 100\n}\n`)
 put(path.join(shop, 'src/cart/total.test.ts'), `import { total } from './total'\n\ntest('adds lines', () => {\n  expect(total([{ price: 2, count: 3 }])).toBe(6)\n})\n\ntest('half cents add up', () => {\n  expect(total([{ price: 0.335, count: 1 }, { price: 0.335, count: 1 }])).toBe(0.67)\n})\n`)
 put(path.join(shop, 'reports/order-differences.csv'), 'order,before,after\n1042,18.31,18.30\n')
@@ -42,9 +45,15 @@ const scenes = {
 put(path.join(disk, 'scenes/scenes.json'), JSON.stringify(scenes))
 for (const a of ['claude', 'codex']) put(path.join(disk, 'bin', `${a}.ps1`), `& '${process.execPath}' '${path.resolve('scripts/pretend-agent.mjs')}' ${a} @args\n`)
 
+put(path.join(disk, 'bin/vite.cmd'), `@"${process.execPath}" "%~dp0vite.mjs"\r\n`)
+put(path.join(disk, 'bin/vite.mjs'), `console.log('\\n  VITE ready in 212 ms\\n\\n  Local: http://localhost:5173/');setInterval(()=>{},1000)`)
+
 // ---- past chats
 const claude = path.join(home, 'c'), chats = path.join(claude, 'projects', 'a'), now = Date.now()
 Object.assign(process.env, { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p'), SHELLBAY_HISTORY: '1', BROWSER_ARGS: '--force-device-scale-factor=2', SCENES: at('scenes').replaceAll('\\', '/') })
+for (const [dir, emailAddress] of [[claude, 'sam@work.example'], [path.join(home, 'c-personal'), 'sam@home.example']]) { fs.mkdirSync(path.join(dir, 'projects'), { recursive: true }); put(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress } })) }
+put(path.join(home, 'ssh_config'), 'Host studio\nHost away\nHost *\n  User sam\n')
+Object.assign(process.env, { SHELLBAY_SSH_CONFIG: path.join(home, 'ssh_config'), SHELLBAY_SSH: path.resolve('app/target/debug/examples/pretend_ssh.exe') })
 const line = (t, o) => JSON.stringify({ timestamp: new Date(t).toISOString(), ...o })
 const chat = (n, title, cwd, when, ...said) => { put(path.join(chats, `${id(n)}.jsonl`), [...said.map((text, i) => line(when + i * 60_000, i % 2 ? { type: 'assistant', message: { content: [{ type: 'text', text }] } } : { type: 'user', entrypoint: 'cli', cwd, message: { content: text } })), line(when, { type: 'ai-title', aiTitle: title })].join('\n') + '\n'); fs.utimesSync(path.join(chats, `${id(n)}.jsonl`), when / 1000, when / 1000) }
 chat(1, 'Checkout page copy', shop, now - 3 * HOUR, 'Rewrite the checkout page so it is shorter', 'Here is a shorter version. It says what happens when you press Pay.')
@@ -63,7 +72,7 @@ try {
   await until('the window', async () => /Start a session/.test(await p.text()))
   const start = (command, cwd, title) => p.eval(`const s=await bay.ask('create',${JSON.stringify({ command, cwd })});${title ? `await bay.ask('rename',{id:s.id,title:${JSON.stringify(title)}});` : ''}return s.id`)
   const cart = await start('W:\\bin\\claude.ps1 cart', shop, scenes.cart.title)
-  await start(`node -e "console.log('\\n  VITE ready in 212 ms\\n\\n  Local: http://localhost:5173/');setInterval(()=>{},1000)"`, shop, 'Dev server')
+  await start('W:\\bin\\vite.cmd', shop, 'Dev server')
   await start('W:\\bin\\claude.ps1 season', notes, scenes.season.title)
   await start('W:\\bin\\codex.ps1 cache', api, scenes.cache.title)
   await until('them all', async () => { const t = await p.text(); return /Needs you/.test(t) && /Working/.test(t) && /Done/.test(t) }, 30_000)
@@ -83,6 +92,38 @@ try {
   await click('History', '.menu'); await until('the chats', async () => /Checkout page copy[\s\S]*Tide table/.test(await p.eval(`return document.querySelector('.history').innerText`)))
   await p.eval(`const i=document.querySelector('.history input[type=search]');i.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'rounded');i.dispatchEvent(new Event('input',{bubbles:true}))`)
   await until('the matches', () => p.eval(`return document.querySelectorAll('.history mark').length>=3`)); await shot('history.png')
+
+  // only a part of the window
+  const part = async (name, where) => {
+    await p.eval(`document.activeElement?.blur()`); await sleep(900)
+    const b = await p.eval(`const r=document.querySelector(${JSON.stringify(where)}).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height}`)
+    put(path.join(out, name), Buffer.from((await p.send('Page.captureScreenshot', { format: 'png', clip: { ...b, scale: 1 } })).data, 'base64'))
+  }
+  // the page of a project
+  await click('storefront', 'aside nav'); await until('its page', async () => /Commands[\s\S]*Last commits[\s\S]*Add tests for the cart total/.test(await p.eval(`return document.querySelector('.project-page:not([hidden])')?.innerText ?? ''`)))
+  await p.eval(`const t=document.querySelector('.project-page textarea');t.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'Ask about the refund emails before the sale starts');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+  await shot('project.png')
+  // whose account a new session uses
+  await click('New session', '.menu'); await until('the accounts', () => p.eval(`return /sam@work/.test(document.querySelector('dialog')?.innerHTML ?? '')`)); await part('account.png', 'dialog'); await click('Cancel', 'dialog')
+  // servers
+  await click('Servers', '.menu'); await until('how they are', async () => /12 days/.test(await p.text())); await shot('servers.png')
+  // what was left running
+  // started by something that has ended, as an agent's would be. It ends by itself
+  const left = Number(execFileSync('powershell', ['-NoProfile', '-Command', `(Start-Process node -ArgumentList server.mjs -WindowStyle Hidden -PassThru -WorkingDirectory '${api}').Id`], { windowsHide: true }).toString())
+  try {
+    await until('it in the list', () => p.eval(`const b=[...document.querySelectorAll('aside .out-one')].find(b=>/Port 4100/.test(b.innerText));b?.click();return !!b`), 40_000)
+    await sleep(2500); await shot('background.png')
+  } finally { process.kill(left) }
+  // what is open in other terminals. The real list has what is open on this computer, so the page is given one
+  const others = [[1, 'Checkout page copy', shop, 'claude', 212], [3, 'Bird names in Latin', notes, 'claude', 238], [0, 'Retry failed forecasts', api, 'codex', 94], [0, 'npm run watch', shop, null, 61]].map(([n, title, folder, agent, mb], i) => ({
+    pid: 4_000_100 + i, name: agent ?? 'PowerShell', agent, title, folder, project: path.basename(folder), projectRoot: folder, beganThere: false, runs: agent ? '' : title,
+    load: { cpu: 0, cores: 8, memory: mb * 1024 * 1024, processes: 2 }, window: true, chat: n ? id(n) : null, working: n === 3
+  }))
+  await p.eval(`const all=${JSON.stringify(others)};bay.outside=async()=>all`)
+  await click('Live terminals', '.menu')
+  const live = () => p.eval(`return document.querySelector('.live')?.innerText.split(/outside shellbay/i)[1] ?? ''`)
+  await until('the others', async () => { const t = await live(); return others.every((o) => t.includes(o.title)) && (t.match(/Show its window/g) ?? []).length === others.length })
+  await shot('live.png')
   p.close()
 
   // the morning after the power went out

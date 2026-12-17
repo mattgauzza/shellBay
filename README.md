@@ -13,7 +13,7 @@
 ![built with](https://img.shields.io/badge/built%20with-Rust-8a5a44)
 ![license](https://img.shields.io/badge/license-MIT-3fa33f)
 
-[Install](#install) · [What it does](#what-it-does) · [Shortcuts](#shortcuts) · [Work on it](#work-on-it) · [Tour](https://mattgauzza.github.io/shellBay/)
+[Install](#install) · [A look around](#a-look-around) · [What it does](#what-it-does) · [Shortcuts](#shortcuts) · [Work on it](#work-on-it) · [Tour](https://mattgauzza.github.io/shellBay/)
 
 </div>
 
@@ -21,15 +21,49 @@ shellBay is a Windows app that runs command-line agents (Claude, Codex, Copilot)
 
 ## Why I built it
 
-I wanted one window for all my command line agents, grouped by project, where I can see what each one is doing.
+One night Windows restarted my PC. I had 20 terminals open, some for coding and some not. A few were only open as reminders. Stupid, I know. I decided that was the last time I'd lose that work.
 
-I also wanted history that works like it does in Chrome. I use Session Buddy for my browser tabs and I wanted the same thing for terminals, where I can search for an old session and open it again. I went looking for a small free app that does this and ended up building my own.
+I wanted one window for all my command line agents, grouped by project, where I can see what each one is doing. I also wanted history that works like it does in Chrome. I use Session Buddy for my browser tabs and I wanted the same thing for terminals, where I can search for an old session and open it again.
+
+I looked for something that could do all that and nothing really fit my niche, so I built my own.
 
 ## Install
 
 Download the installer from the [Releases page](https://github.com/mattgauzza/shellBay/releases/latest) and run it. It installs for your user only and doesn't ask for an administrator. The installer isn't code signed, so Windows may show "Windows protected your PC". Choose More info, then Run anyway.
 
 shellBay looks for a newer version on GitHub when it starts and every half hour. When one is ready, a green arrow at the top of the window installs it. Your sessions keep running while it does.
+
+## A look around
+
+### A page for each project
+
+What's open, the old sessions, the last commits and the commands from package.json, with a spot for a note to yourself.
+
+![The page of a project, with its open sessions, old sessions, a note, commands and the last commits](site/media/project.png)
+
+### Every terminal on your PC
+
+Live terminals lists what's running, even if you started it somewhere else. Jump to its window or continue the chat in shellBay.
+
+![Live terminals, with what runs in shellBay, in the background and in other terminals](site/media/live.png)
+
+### Dev servers that agents leave running
+
+They're listed under the project with their port. Read what one prints, open it in the browser or stop it.
+
+![A server left running on port 4100, with what it printed and buttons to open or stop it](site/media/background.png)
+
+### Servers
+
+If your PC is low on memory, start the session on a server instead. shellBay shows which ones are online and how busy they are.
+
+![Two servers, one online with its processor, memory and disk, and one offline](site/media/servers.png)
+
+### Claude accounts
+
+Choose which account a session uses when you start it.
+
+<img src="site/media/account.png" width="460" alt="New session, with a list to choose the Claude account">
 
 ## What it does
 
