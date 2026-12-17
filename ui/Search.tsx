@@ -20,7 +20,7 @@ const MOST = 8, EVERYTHING = { agent: null, auto: false }
 
 /** Every project with what runs and ran in it. Typing finds sessions, past chats, what was said in them, and things to do. */
 export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOpen, onMore, onProject, onClose }: Props) {
-  const [text, setText] = useState(''), [at, setAt] = useState(0), box = useRef<HTMLInputElement>(null)
+  const [text, setText] = useState(''), /** The row that is picked, wherever it moves to. Null for the first one. */ [at, setAt] = useState<string | null>(null), box = useRef<HTMLInputElement>(null)
   // what was typed stays, and typing replaces it
   useEffect(() => { if (!hidden) { box.current?.focus(); box.current?.select() } }, [hidden])
   const { rows: said } = useHistory(text, EVERYTHING, text.trim().length < 2)
@@ -49,28 +49,31 @@ export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOp
   const todo = words.length ? commands.filter((c) => fits(c.name)) : []
   if (todo.length) sorted.splice(sorted.filter((p) => p.named).length, 0, { key: 'actions', name: 'Actions', root: '', at: 0, named: true, rows: todo.map((c) => ({ key: c.name, title: c.name, detail: '', also: '', state: c.keys ?? '', run: c.run })) })
 
-  const rows = sorted.flatMap((p) => p.rows), picked = Math.min(at, rows.length - 1)
+  const rows = sorted.flatMap((p) => p.rows), picked = Math.max(0, rows.findIndex((r) => r.key === at))
+  // only a key moves the list. The mouse picks what is already in view, and the page is drawn again whenever a session changes
+  const list = useRef<HTMLDivElement>(null), [keyed, setKeyed] = useState(0)
+  useEffect(() => { if (keyed) list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }) }, [keyed])
   let n = -1
   return (
     <div className="search" role="search" hidden={hidden}>
       <input
         ref={box} role="combobox" aria-expanded aria-controls="found" aria-activedescendant={rows[picked] && `found-${picked}`} aria-label="Search projects, sessions and everything said"
-        placeholder="Search projects, sessions and everything said" spellCheck={false} value={text} onChange={(e) => { setText(e.target.value); setAt(0) }}
+        placeholder="Search projects, sessions and everything said" spellCheck={false} value={text} onChange={(e) => { setText(e.target.value); setAt(null); list.current?.scrollTo(0, 0) }}
         onKeyDown={(e) => {
           const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
-          if (step && rows.length) { e.preventDefault(); setAt((picked + step + rows.length) % rows.length) }
+          if (step && rows.length) { e.preventDefault(); setAt(rows[(picked + step + rows.length) % rows.length].key); setKeyed((k) => k + 1) }
           if (e.key === 'Escape') { e.preventDefault(); if (text) setText(''); else onClose() }
           if (e.key === 'Enter') { e.preventDefault(); rows[picked]?.run() }
         }}
       />
-      <div id="found" role="listbox" aria-label="Results">
+      <div id="found" ref={list} role="listbox" aria-label="Results">
         {sorted.map((p) => (
           <div key={p.key} role="group" aria-label={p.name} className="part">
             <h3>{p.root ? <button tabIndex={-1} onClick={() => onProject(p.root)}>{p.name}</button> : p.name}<span>{p.root}</span></h3>
             {p.rows.map((r) => {
               const i = ++n
               return (
-                <div key={r.key} id={`found-${i}`} role="option" aria-selected={i === picked} className={r.more ? 'further' : r.line ? 'said' : ''} ref={(el) => { if (i === picked && !hidden) el?.scrollIntoView({ block: 'nearest' }) }} onMouseMove={() => setAt(i)} onClick={r.run}>
+                <div key={r.key} id={`found-${i}`} role="option" aria-selected={i === picked} className={r.more ? 'further' : r.line ? 'said' : ''} onMouseMove={() => setAt(r.key)} onClick={r.run}>
                   <i className={r.dot ? `dot ${r.dot}` : ''} /><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}{r.state && <em className={r.tone}>{r.state}</em>}{r.line && <small><Marked text={r.line} words={words} /></small>}
                 </div>
               )

@@ -1,6 +1,6 @@
 {
   "name": "shellbay",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "type": "module",
   "description": "Run all your command line tools & agents in one window",
@@ -16,7 +16,7 @@
     "release": "node scripts/release.mjs",
     "test": "cargo test --manifest-path app/Cargo.toml && cargo build --bins --examples --manifest-path app/Cargo.toml && node --no-warnings --test --test-timeout=180000 \"test/*.test.ts\"",
     "test:seen": "cargo test --manifest-path app/Cargo.toml -- --ignored && set SEEN=1&& node --no-warnings --test --test-timeout=180000 test/review.test.ts",
-    "test:app": "node --test --test-concurrency=1 --test-timeout=240000 test/app/basic.mjs test/app/first.mjs test/app/cut.mjs test/app/keys.mjs test/app/tabs.mjs test/app/files.mjs test/app/helpers.mjs test/app/accounts.mjs test/app/folder.mjs test/app/tools.mjs test/app/projects.mjs test/app/drag.mjs test/app/history.mjs test/app/storage.mjs test/app/reading.mjs test/app/programs.mjs test/app/killed.mjs test/app/follow.mjs test/app/note.mjs test/app/servers.mjs test/app/update.mjs"
+    "test:app": "node --test --test-concurrency=1 --test-timeout=240000 test/app/basic.mjs test/app/first.mjs test/app/cut.mjs test/app/keys.mjs test/app/tabs.mjs test/app/files.mjs test/app/helpers.mjs test/app/accounts.mjs test/app/folder.mjs test/app/tools.mjs test/app/projects.mjs test/app/drag.mjs test/app/history.mjs test/app/storage.mjs test/app/reading.mjs test/app/programs.mjs test/app/killed.mjs test/app/follow.mjs test/app/note.mjs test/app/search.mjs test/app/servers.mjs test/app/update.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.3.1",
