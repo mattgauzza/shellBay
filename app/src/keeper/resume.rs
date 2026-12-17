@@ -16,7 +16,7 @@ const FILE: &str = "resume.json";
 /// Waiting for a limit to end. "asked" is when the request was put in the agent's box.
 pub struct Wait { at: i64, asked: Option<i64> }
 
-/// Which agents continue by themselves. One that was never set is missing.
+/// Which agents continue by themselves. One that was never set is missing, and does.
 pub fn choices(home: &Path) -> Map<String, Value> { fs::read(home.join(FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default() }
 pub fn choose(home: &Path, agent: &str, on: bool) -> Result<(), String> {
     if !["claude", "codex", "copilot"].contains(&agent) { return Err("That agent cannot continue by itself".into()) }
@@ -76,7 +76,7 @@ impl Keeper {
     /// Sets when a session goes on by itself, or that it does not.
     pub(super) fn wait(&mut self, id: &str, at: Option<i64>) {
         let Some(agent) = self.session(id).map(|s| s.agent) else { return };
-        let on = choices(&self.home).get(agent.name()) == Some(&Value::Bool(true));
+        let on = choices(&self.home).get(agent.name()) != Some(&Value::Bool(false));
         let Some(l) = self.live.get_mut(id) else { return };
         let at = at.filter(|_| on && l.resumed < IN_A_ROW).map(|t| if let Some(ms) = std::env::var("SHELLBAY_LIMIT_ENDS").ok().and_then(|t| t.parse::<i64>().ok()) { now() + ms /* for tests */ } else { t + MARGIN });
         if at.is_none() && l.wait.is_none() { return }

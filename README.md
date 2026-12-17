@@ -90,8 +90,9 @@ Choose which account a session uses when you start it.
 - To tell one agent about another session, drag that session onto the agent's terminal. It types a note with the session ID and where its transcript is, and you decide when to send it. You can also right-click a session and choose "Copy a note for another agent".
 - The line above the terminal shows the last thing you said.
 - "Chat" shows a Claude, Codex or Copilot session as messages with a box to type in, and "Terminal" goes back. A question from the agent shows up as buttons. You can have every agent open this way in Settings.
-- When Codex or Copilot stops at a usage limit, shellBay can tell it to continue once the limit resets. Turn it on for each one in Settings. Claude does this by itself and the switch there turns it off. Typing in the session cancels the wait.
+- When Codex or Copilot stops at a usage limit, shellBay tells it to continue once the limit resets. Claude does this by itself. You can turn it off for each one in Settings. Typing in the session cancels the wait.
 - Other agents on this PC get a button too: Antigravity, Gemini, OpenCode, Aider, Qwen, Cursor, Crush, Kimi, Droid and Auggie. They run like any other command, so shellBay doesn't know when one needs you.
+- Quick ask opens the ChatGPT or Gemini website in a tab. Type a question in Search and pick Ask ChatGPT to get the answer there. Gemini can't take a question that way, so shellBay copies it for you to paste. shellBay doesn't read what's on either page.
 
 **After a power cut or a Windows update**
 

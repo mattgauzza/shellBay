@@ -13,13 +13,15 @@ type Row = { key: string; title: string; detail: string; also: string; state: st
 type Part = { key: string; name: string; root: string; rows: Row[]; at: number; /** More than what was said in it matches. */ named: boolean }
 type Props = {
   hidden: boolean; places: Place[]; commands: Command[]
+  /** Where the words can be asked instead. */
+  sites: readonly (readonly [string, string])[]; onAsk(site: string, text: string): void
   onPick(id: string): void; onWatch(c: RecentChat): void; onShow(t: OutsideTerminal): void; onOpen(c: Hit): void
   onMore(root: string): void; onProject(root: string): void; onClose(): void
 }
 const MOST = 8, EVERYTHING = { agent: null, auto: false }
 
 /** Every project with what runs and ran in it. Typing finds sessions, past chats, what was said in them, and things to do. */
-export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOpen, onMore, onProject, onClose }: Props) {
+export function Search({ hidden, places, commands, sites, onAsk, onPick, onWatch, onShow, onOpen, onMore, onProject, onClose }: Props) {
   const [text, setText] = useState(''), /** The row that is picked, wherever it moves to. Null for the first one. */ [at, setAt] = useState<string | null>(null), box = useRef<HTMLInputElement>(null)
   // what was typed stays, and typing replaces it
   useEffect(() => { if (!hidden) { box.current?.focus(); box.current?.select() } }, [hidden])
@@ -48,6 +50,8 @@ export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOp
   for (const p of sorted) if (p.root && !p.root.startsWith('ssh://') && (words.length || (places.find((x) => x.key === p.key)?.past.length ?? 0) > SHORT)) p.rows.push({ key: `more ${p.key}`, title: 'More', detail: '', also: '', state: '', more: true, run: () => onMore(p.root) })
   const todo = words.length ? commands.filter((c) => fits(c.name)) : []
   if (todo.length) sorted.splice(sorted.filter((p) => p.named).length, 0, { key: 'actions', name: 'Actions', root: '', at: 0, named: true, rows: todo.map((c) => ({ key: c.name, title: c.name, detail: '', also: '', state: c.keys ?? '', run: c.run })) })
+
+  if (words.length > 1) sorted.push({ key: 'ask', name: 'Quick ask', root: '', at: 0, named: false, rows: sites.map(([site, name]) => ({ key: `ask ${site}`, title: `Ask ${name}`, detail: text.trim(), also: '', state: '', run: () => onAsk(site, text.trim()) })) })
 
   const rows = sorted.flatMap((p) => p.rows), picked = Math.max(0, rows.findIndex((r) => r.key === at))
   // only a key moves the list. The mouse picks what is already in view, and the page is drawn again whenever a session changes

@@ -16,6 +16,7 @@ mod talks;
 mod tray;
 mod update;
 mod usage;
+mod web;
 mod worked;
 mod windows;
 mod with;
@@ -270,6 +271,7 @@ impl Shell {
 
 #[tauri::command]
 fn ready(window: WebviewWindow, app: AppHandle, events: Page) {
+    if window.label().starts_with(web::LABEL) { return }
     let s = shell(&app);
     let (state, why) = s.state.lock().unwrap().clone();
     let mut first = vec![json!({ "t": "link", "state": state, "text": why })];
@@ -284,6 +286,7 @@ fn took(window: WebviewWindow, app: AppHandle) { shell(&app).windows.took(window
 /// Things that need no answer. They are done in the order they were sent.
 #[tauri::command]
 fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
+    if window.label().starts_with(web::LABEL) { return } // Tauri refuses a website already
     let (s, label, scale) = (shell(&app), window.label().to_owned(), window.scale_factor().unwrap_or(1.));
     let (a, b) = (args.first(), args.get(1));
     match name.as_str() {
@@ -333,6 +336,7 @@ fn said(r: Result<Value, Value>) -> Result<Value, Value> { let mut v = r?; match
 async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<Value>) -> Result<Value, Value> {
     let (s, label) = (shell(&app), window.label().to_owned());
     let no = || Err(json!({ "message": "Not allowed", "code": "refused" }));
+    if label.starts_with(web::LABEL) { return no() }
     args.resize(args.len().max(3), Value::Null);
     let id = args[0].as_str().unwrap_or("").to_owned();
     match name.as_str() {
@@ -400,6 +404,17 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             let d = rfd::FileDialog::new().set_title("Choose a folder").set_parent(&window);
             let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };
             slow(move || d.pick_folder()).await
+        }
+        "site" => {
+            let (site, w) = (text(args.get(1)).to_owned(), window.clone());
+            match id.as_str() {
+                "show" => { let (home, q) = (s.home.clone(), text(args.get(2)).to_owned()); return tauri::async_runtime::spawn_blocking(move || web::show(&w, &home, &site, &q)).await.map_err(|e| e.to_string()).and_then(|r| r).map(|_| Value::Null).map_err(|e| json!({ "message": e })) }
+                "place" => web::place(&w, &site, serde_json::from_value(args[2].take()).ok()),
+                "go" => web::go(&w, &site, text(args.get(2))),
+                "close" => web::close(&app, &site),
+                _ => return no(),
+            }
+            Ok(Value::Null)
         }
         "pickFiles" => {
             let d = rfd::FileDialog::new().set_title("Choose files to name in your message").set_parent(&window);

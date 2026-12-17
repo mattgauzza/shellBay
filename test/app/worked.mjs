@@ -42,10 +42,10 @@ test('The home page shows how long each agent worked, and agents on this PC are 
     // going on after a limit can be set for each agent
     await p.eval(`document.querySelector('[aria-label^="Settings"],[title^="Settings"]').click()`)
     const set = () => p.eval(`const s=[...document.querySelectorAll('.settings section')].find(s=>/usage limit/.test(s.innerText));return [...s.querySelectorAll('input')].map(i=>i.disabled?null:i.checked)`)
-    await until('the settings', async () => JSON.stringify(await set().catch(() => 0)) === '[true,false,false]')
+    await until('the settings', async () => JSON.stringify(await set().catch(() => 0)) === '[true,true,true]')
     await p.eval(`const s=[...document.querySelectorAll('.settings section')].find(s=>/usage limit/.test(s.innerText));s.scrollIntoView();s.querySelectorAll('input')[1].click()`)
-    await until('the choice', async () => JSON.stringify(await set()) === '[true,true,false]')
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'resume.json'), 'utf8')), { codex: true })
+    await until('the choice', async () => JSON.stringify(await set()) === '[true,false,true]')
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'resume.json'), 'utf8')), { codex: false })
     await p.shot(path.join(shots, 'limits.png'))
     p.close()
   } finally { app.killTree(); process.env.PATH = was; await endKeeper(home) }

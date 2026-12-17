@@ -198,6 +198,8 @@ export type Bay = {
   note(root: string, text: string): Promise<boolean>
   openFolder(folder: string): void
   pickFolder(at: string): Promise<string | null>
+  /** A website in a tab: show (with something to ask), place (where it is, or null for out of sight), go (new, back, again or browser) and close. */
+  site(what: 'show' | 'place' | 'go' | 'close', site: string, more?: string | { x: number; y: number; width: number; height: number } | null): Promise<void>
   pickFiles(at: string): Promise<string[]>
   filesExist(id: string, names: string[]): Promise<boolean[]>
   openFile(id: string, name: string): void

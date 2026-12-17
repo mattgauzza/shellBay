@@ -12,7 +12,7 @@ type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number)
 const Line = ({ name, why, children }: { name: string; why?: string; children: ReactNode }) => <label className="option"><span><b>{name}</b>{why && <span>{why}</span>}</span>{children}</label>
 const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null} onChange={(e) => set(e.target.checked)} />
 /** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
-const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.', true], ['codex', 'Codex', 'shellBay asks it to continue.', false], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.', false]] as const
+const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.'], ['codex', 'Codex', 'shellBay asks it to continue.'], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.']] as const
 
 export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport }: Props) {
   // null in a copy that is not installed
@@ -41,7 +41,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
       <section>
         <h2>Continue when a usage limit resets</h2>
         {goesOn === 'old' && <p className="note">This needs a restart of shellBay. When your sessions can end, choose "Quit and end all sessions" from its icon near the clock and open it again.</p>}
-        <div className="options">{GOES_ON.map(([agent, name, why, first]) => <Line key={agent} name={name} why={why}><Switch on={goesOn && goesOn !== 'old' ? goesOn[agent] ?? first : null} set={(on) => resumes({ agent, on })} /></Line>)}</div>
+        <div className="options">{GOES_ON.map(([agent, name, why]) => <Line key={agent} name={name} why={why}><Switch on={goesOn && goesOn !== 'old' ? goesOn[agent] ?? true : null} set={(on) => resumes({ agent, on })} /></Line>)}</div>
       </section>
       <section>
         <h2>Terminal and keyboard</h2>

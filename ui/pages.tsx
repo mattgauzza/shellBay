@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
 
 /** Places that are not a session. Each opens as a tab. */
-export type Page = 'home' | 'search' | 'history' | 'live' | 'schedule' | 'servers' | 'storage' | 'settings' | 'watch' | 'project' | 'program'
+export type Page = 'home' | 'search' | 'ask' | 'history' | 'live' | 'schedule' | 'servers' | 'storage' | 'settings' | 'watch' | 'project' | 'program'
 export const icon = (d: ReactNode) => <svg viewBox="0 0 16 16" aria-hidden>{d}</svg>
 export const PAGES: Record<Page, { name: string; keys?: string; icon: ReactNode }> = {
   home: { name: 'Home', icon: icon(<path d="M2.5 7.5 8 2.8l5.5 4.7v6h-4v-4h-3v4h-4z" />) },
   search: { name: 'Search', keys: 'Ctrl+K', icon: icon(<><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3.5 3.5" /></>) },
+  ask: { name: 'Quick ask', icon: icon(<path d="M3.5 2.500h9a1.500 1.500 0 0 1 1.500 1.500v6a1.500 1.500 0 0 1-1.500 1.500H8L4.500 14v-2.500h-1A1.500 1.500 0 0 1 2 10V4a1.500 1.500 0 0 1 1.500-1.500ZM5 6h6M5 8.500h3.500" />) },
   history: { name: 'History', keys: 'Ctrl+Shift+H', icon: icon(<><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></>) },
   live: { name: 'Live terminals', icon: icon(<><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="m4.5 6 2 2-2 2M8.5 10.5h3" /></>) },
   schedule: { name: 'Schedule', icon: icon(<><rect x="2" y="3" width="12" height="11" rx="1.5" /><path d="M2 6.5h12M5 1.5v3M11 1.5v3M8 8.5v2l1.5 1" /></>) },

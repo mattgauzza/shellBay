@@ -24,7 +24,7 @@ test('History lists every chat by day, finds what was said, and continues one', 
     await until('the window', async () => /Start a session/.test(await p.text()))
     await p.eval(`await bay.ask('create',{command:'ping -n 60 127.0.0.1',cwd:${JSON.stringify(shop)}})`)
     await until('the recent chats', async () => /View more/.test(await p.text()))
-    await p.eval(`document.querySelector('.menu button:nth-child(4)').click()`)
+    await click('History')
     await until('the chats', async () => /Today[\s\S]*ping -n 60[\s\S]*Yesterday[\s\S]*Cart total is a cent off[\s\S]*Checkout page copy/.test(await main()))
     assert.doesNotMatch(await main(), /Nightly report/)
     await p.shot(path.join(shots, 'history.png'))

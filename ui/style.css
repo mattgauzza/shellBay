@@ -764,3 +764,13 @@ main { container-type: inline-size }
 .steps summary::before, .reading-view .from summary::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border: solid currentColor; border-width: 1.4px 1.4px 0 0; transform: rotate(45deg); transition: transform .12s }
 .steps[open] summary::before, .reading-view .from[open] summary::before { transform: rotate(135deg) }
 @media (prefers-reduced-motion: reduce) { .steps summary::before, .reading-view .from summary::before { transition: none } }
+
+/* a website in a tab, which is a window over .hole */
+.ask-page { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.ask-page[hidden] { display: none }
+.ask-page header { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line) }
+.ask-page .kinds { flex: 1; gap: 2px }
+.ask-page .kinds span { padding: 5px 12px; border-color: transparent }
+.ask-page .hole { flex: 1; min-height: 0 }
+/* a short note would be behind the website */
+body:has(.toast) .ask-page { padding-bottom: 76px }

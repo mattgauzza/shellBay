@@ -177,7 +177,7 @@ test('an agent that asks to trust the folder before it starts needs you', async 
   await c.quit()
 })
 
-test('Copilot goes on by itself when its limit resets, unless the person types or turned it off', async () => {
+test('Copilot goes on by itself when its limit resets, unless the person types or turns it off', async () => {
   process.env.SHELLBAY_LIMIT_ENDS = '2500'
   const home = newHome(), c = await client(home), told = path.join(home, 'told.txt')
   fs.writeFileSync(path.join(home, 'agent.mjs'), `import fs from 'node:fs'; import { execFileSync } from 'node:child_process'
@@ -190,14 +190,16 @@ test('Copilot goes on by itself when its limit resets, unless the person types o
   fs.writeFileSync(path.join(home, 'copilot.cmd'), `@node "${path.join(home, 'agent.mjs')}" %*`)
   const heard = () => (fs.existsSync(told) ? fs.readFileSync(told, 'utf8') : '')
   const stopped = async () => { const id = await c.start('.\\copilot.cmd', home); await until('the limit', () => c.sessions.get(id)!.status === 'needs-you'); return id }
+  assert.deepEqual(await c.ask('resumes', { agent: 'copilot', on: false }), { copilot: false })
   const off = await stopped()
-  assert.ok(!c.sessions.get(off)!.resumesAt, 'it is off until it is turned on')
+  await sleep(300)
+  assert.ok(!c.sessions.get(off)!.resumesAt, 'it was turned off')
   await assert.rejects(c.ask('resumes', { agent: 'shell', on: true }))
   assert.deepEqual(await c.ask('resumes', { agent: 'copilot', on: true }), { copilot: true })
   const id = await stopped()
   await until('the time it goes on', () => c.sessions.get(id)!.resumesAt)
   await until('it to be asked', () => /Continue where you stopped/.test(heard()) && /"\\r"/.test(heard()))
-  assert.ok(!c.sessions.get(id)!.resumesAt)
+  await until('the wait to be over', () => !c.sessions.get(id)!.resumesAt)
   fs.rmSync(told)
   const mine = await stopped()
   await until('the time it goes on', () => c.sessions.get(mine)!.resumesAt)

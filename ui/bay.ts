@@ -66,6 +66,7 @@ const bay: Bay = {
   note: (root, text) => ask('note', root, text),
   openFolder: (folder) => tell('openFolder', folder),
   pickFolder: (at) => ask('pickFolder', at),
+  site: (what, site, more) => ask('site', what, site, more),
   pickFiles: (at) => ask('pickFiles', at),
   filesExist: (id, names) => ask('filesExist', id, names),
   openFile: (id, name) => tell('openFile', id, name),

@@ -15,6 +15,7 @@ import { FilesPanel } from './FilesPanel.tsx'
 import { NewSession } from './NewSession.tsx'
 import { History } from './History.tsx'
 import { ALL, PAGES, type Page } from './pages.tsx'
+import { Ask, SITES, type Site } from './Ask.tsx'
 import { Live } from './Live.tsx'
 import { Schedule } from './Schedule.tsx'
 import { Servers } from './Servers.tsx'
@@ -235,6 +236,12 @@ export function App({ info }: { info: Info }) {
 
   useKeys({ run, list, now: page ? null : now, info })
 
+  const [question, setQuestion] = useState<{ site: Site; text: string; n: number } | null>(null)
+  const askSite = (site: Site, text: string) => {
+    // Gemini's address takes no question, so it is ready to be pasted
+    if (site === 'gemini' && text) { bay.copy(text); setToast({ text: 'Your question is copied. Press Ctrl+V in Gemini.' }) }
+    setQuestion((q) => ({ site, text, n: (q?.n ?? 0) + 1 })); showPage('ask')
+  }
   const commands: Command[] = [
     { name: 'New session', keys: 'Ctrl+Shift+N', run: () => run('new') },
     ...[...ALL, 'settings' as const].filter((p) => p !== 'search').map((p) => ({ name: PAGES[p].name, keys: PAGES[p].keys, run: () => showPage(p) })),
@@ -360,8 +367,9 @@ export function App({ info }: { info: Info }) {
         {atHome !== null && <Home hidden={!atHome} places={places} cut={offered} onCut={() => setOpen({ t: 'cut' })} onReopenAll={() => void settleCut(offered)} opening={busyWith} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onOpenAll={(l) => void openAll(l)} onMore={showMore} onGather={() => setOpen({ t: 'gather' })} onNew={newIn} onProject={showProject} onFindProject={() => void findProject()} />}
         {pages.includes('project') && shownProject && <Project key={`${shownProject.root} ${shownProject.folder}`.toLowerCase()} hidden={page !== 'project'} of={shownProject} place={places.find((x) => x.key === shownProject.root.toLowerCase()) ?? null} programs={programs.get(shownProject.root.toLowerCase()) ?? []} onPrograms={lookAgain} onProgram={showProgram} installed={installed} opening={busyWith} onStart={(command, folder, account) => create(command, folder, undefined, account)} onNew={newIn} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onGather={() => setOpen({ t: 'gather' })} onError={(text) => setToast({ text })} />}
         {pages.includes('program') && shownProgram && <ProgramPage key={shownProgram.began + shownProgram.pid} of={shownProgram} running={(programs.get(shownProgram.root.toLowerCase()) ?? []).find((x) => x.pid === shownProgram.pid && x.began === shownProgram.began) ?? null} hidden={page !== 'program'} onChange={lookAgain} onError={(text) => setToast({ text })} />}
-        {pages.includes('search') && <Search hidden={page !== 'search'} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onProject={showProject} onClose={() => setPage(null)} />}
+        {pages.includes('search') && <Search hidden={page !== 'search'} sites={SITES} onAsk={(site, text) => askSite(site as Site, text)} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onProject={showProject} onClose={() => setPage(null)} />}
         {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
+        {pages.includes('ask') && <Ask hidden={page !== 'ask'} asked={question} onError={(text) => setToast({ text })} />}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
         {pages.includes('live') && <Live programs={[...programs.values()].flat()} onPrograms={lookAgain} onProgram={showProgram} hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
         {pages.includes('schedule') && <Schedule hidden={page !== 'schedule'} folder={now && !now.remote ? now.cwd : lastFolder.current} known={grouped(sessions).filter((g) => !g.root.startsWith('ssh://')).map((g) => ({ name: g.name, root: g.root }))} onSession={(id) => { const s = everything.find((x) => x.id === id); if (s) s.open ? choose(s.id) : void reopen(s); return !!s }} onError={(text) => setToast({ text })} />}
