@@ -1,5 +1,5 @@
-//! Programs that an agent left running: a server, a watcher, a long job. They have no window and belong to no terminal, so nothing else shows them.
-use super::outside::{self, AGENTS, SHELLS};
+//! Programs that an agent left running, such as a server or a long job, and the commands it runs now. They have no window and belong to no terminal, so nothing else shows them.
+use super::{commands, outside::{self, AGENTS, SHELLS}};
 use crate::base::{home::user_folder, text::is_chat_id, win::{self, Port, Processes}};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::{Read, Write}, net::{TcpStream, ToSocketAddrs}, path::Path, time::Duration};
@@ -27,8 +27,12 @@ pub struct Which { pid: u32, began: String, root: String }
 
 /// Something without a port counts once it has run for this long.
 const LASTS_MS: i64 = 60_000;
+/// A command that an agent is still waiting for, or that it sent to the background.
+const COMMAND_MS: i64 = 10_000;
 /// Helpers that programs keep for themselves and that nobody started on purpose.
 const OWN: [&str; 4] = ["conhost.exe", "git.exe", "openconsole.exe", "explorer.exe"];
+/// The words of a command, without quotes.
+fn plain(text: &str) -> Vec<String> { text.split(|c: char| c.is_whitespace() || c == ';').map(|w| w.trim_matches(['"', '\'']).to_lowercase()).filter(|w| !w.is_empty()).collect() }
 fn is(name: &str, all: &[&str]) -> bool { all.iter().any(|n| n.eq_ignore_ascii_case(name)) }
 
 /// The programs that run by themselves in these projects, the latest first.
@@ -76,6 +80,16 @@ pub fn list(roots: &[String], keeper: Option<u32>) -> Vec<Program> {
         let first = |i: usize| given.iter().find_map(|g| g[i].clone());
         Some(Program { chat: first(0).or_else(|| first(1)).filter(|c| is_chat_id(c)), session: first(2), pid, began: began.to_string(), at: win::unix(began), runs, folder, root, ports, memory: win::load_in(pid, &all).map_or(0, |l| l.memory()) })
     }).collect();
+    for c in commands::list(&all) {
+        // what a command started is part of it, also when Git Bash lost sight of it
+        let words = plain(&c.text);
+        let mut open = vec![];
+        out.retain_mut(|p| { let part = p.chat == c.chat && (p.pid == c.pid || all.above(p.pid).contains(&c.pid) || p.at >= c.at && plain(&p.runs).iter().all(|w| words.contains(w))); if part { open.append(&mut p.ports) } !part });
+        if open.is_empty() && crate::base::now() - c.at < COMMAND_MS { continue }
+        let place = || { let own = win::folder_of(c.pid); let at = own.as_deref().and_then(root_of).map(|r| (own.clone().unwrap_or_default(), r)); at.or_else(|| { let f = win::folder_of(c.agent)?; let r = root_of(&f)?; Some((f, r)) }) };
+        let (Some((folder, root)), Some(began)) = (place(), win::started(c.pid)) else { continue };
+        out.push(Program { pid: c.pid, began: began.to_string(), at: c.at, runs: c.text, folder, root, ports: open, memory: win::load_in(c.pid, &all).map_or(0, |l| l.memory()), chat: c.chat.filter(|c| is_chat_id(c)), session: c.session });
+    }
     out.sort_by_key(|p| std::cmp::Reverse(p.at));
     out
 }
@@ -126,3 +140,7 @@ fn a_program_left_running_is_found_and_stopped() {
     assert!(list(&roots, None).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+/// Run by hand: what agents on this PC are running now. ROOT is a project.
+#[test]
+#[ignore]
+fn what_runs_here() { let t = std::time::Instant::now(); for p in list(&[std::env::var("ROOT").unwrap()], None) { println!("{} {}s {:?} {:?} {:?}", p.pid, (crate::base::now() - p.at) / 1000, p.chat, p.ports.iter().map(|x| x.port).collect::<Vec<_>>(), p.runs.chars().take(150).collect::<String>()) } println!("{:?}", t.elapsed()); }

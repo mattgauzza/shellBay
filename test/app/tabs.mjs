@@ -46,7 +46,9 @@ test('the header has a tab for each open session, and they stay when another pro
 })
 
 test('the tabs of a project are marked as one group, and closing its page closes them all', async () => {
-  const home = newHome(), app = await launch(home)
+  const home = newHome()
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: path.join(home, 'c'), CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p'), SHELLBAY_SHELLS: '0' })
+  const app = await launch(home)
   try {
     const p = await app.page(), dirs = ['shop', 'blog'].map((n) => path.join(home, n))
     dirs.forEach((d) => fs.mkdirSync(d))
@@ -75,10 +77,14 @@ test('the tabs of a project are marked as one group, and closing its page closes
     await p.shot(path.join(shots, 'tabs-close-all.png'))
     await p.eval(`[...document.querySelectorAll('button')].find(b=>b.innerText==='Close all 2').click()`)
     await until('only the other project', async () => await tabs() === 'Posts')
+    // a project that was closed is not the latest one
+    const order = () => p.eval(`return [...document.querySelectorAll('aside nav [data-key]')].map(e=>e.querySelector('header').innerText.trim().split('\\n')[0]).join()`)
+    await until('shop down the list', async () => /^blog,shop/.test(await order())).catch(async (e) => { throw new Error(`${e.message}: ${await order()}`) })
     assert.equal(await p.eval(`return document.querySelector('.tab [aria-selected=true]')?.innerText.trim()`), 'Posts')
     await p.eval(`[...document.querySelectorAll('.toast button')].find(b=>b.innerText==='Undo').click()`)
     await until('both again', async () => await tabs() === 'Cart,Server,Posts')
     // another project, closed with the middle button: what is on screen stays
+    await until('the first tab, which undo shows', () => p.eval(`return document.querySelector('.tab [aria-selected=true]')?.innerText.trim()==='Cart'`))
     await p.eval(`document.querySelectorAll('.tab [role=tab]')[1].click()`)
     await until('the second tab', () => p.eval(`return document.querySelector('.tab [aria-selected=true]')?.innerText.trim()==='Server'`))
     await p.eval(`[...document.querySelectorAll('.lead')][1].dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true}))`)

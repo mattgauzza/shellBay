@@ -43,7 +43,7 @@ export function Live({ hidden, sessions, chats, opening, programs, onPrograms, o
         <section>
           <h2>In the background</h2>
           <Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} />
-          <p className="soft">These were left running, mostly by agents. They go on when the chat closes.</p>
+          <p className="soft">Agents started most of these. One that a chat is waiting for ends with the chat, and the rest go on.</p>
         </section>
       )}
       <section>

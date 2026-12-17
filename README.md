@@ -109,7 +109,7 @@ Choose which account a session uses when you start it.
 - Drag the edge of the panel to make it wider. A double click makes it wide and back.
 - Running: servers and other programs an agent left running in the project, with their ports. You can open or stop each one. They are in the list and on the page of the project too.
 - Files: what the agent made or wants you to look at comes first, marked until you open it. Below that are the files it changed and read. A click opens a file with the program Windows uses for it, the folder button opens it in Explorer and a right-click has every program you can open it with. Review shows the changes inside shellBay.
-- A server or a long job that an agent left running is in the list too, under the agent that started it. If that isn't known it's under the project. Click it to see what it prints, open it in the browser or stop it.
+- A command that an agent runs for more than 10 seconds is in the list too, and so is a server or a long job it left running, under the agent that started it. If that isn't known it's under the project. Click it to see what it prints, open it in the browser or stop it.
 - With more than one Claude account you pick which one a session uses, and the bar above the terminal shows who it's signed in as.
 - Agents: the agents a Claude or Codex chat started, each under the one that started it, with what it is doing. A click shows what it said and did. The ones still working are also under their session in the list. Copilot doesn't write these down.
 - Usage: what the chat holds and has used, what is left of your plan where the agent writes that down, and the processor and memory the session uses.

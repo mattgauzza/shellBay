@@ -8,7 +8,7 @@ const portsOf = (p: Program) => [...new Set(p.ports.map((x) => x.port))]
 /** Where it can be reached, in a few words. */
 export const portText = (p: Program) => { const n = portsOf(p); return n.length ? `${n.length === 1 ? 'Port' : 'Ports'} ${n.slice(0, 3).join(', ')}${n.length > 3 ? ' and more' : ''}` : '' }
 
-/** The programs that agents left running in these projects, by the project's key. Looked at again every few seconds while the window is in view. */
+/** What agents run or left running in these projects, by the project's key. Looked at again every few seconds while the window is in view. */
 export function usePrograms(roots: string[]) {
   const [all, setAll] = useState<Program[]>([]), key = [...roots].sort().join('\n'), again = useRef(() => {})
   useEffect(() => {

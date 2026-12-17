@@ -7,7 +7,7 @@ import { portText } from './Programs.tsx'
 const SHOWN = 5, EVERY_MS = 3000, TALK_MS = 10 * 60_000, NOW_MS = 60_000, LANES = 3
 export const idOf = (x: Program) => x.began + x.pid
 
-/** Under a session in the list: the agents that work for it and the programs it left running. */
+/** Under a session in the list: the agents that work for it, and the commands and programs it runs. */
 export function Under({ title, helpers, programs, shut, onFold, now, onOpen, onAll, program, onProgram }: {
   title: string; helpers: Helper[]; programs: Program[]; shut: boolean; onFold(): void
   now: string | null; onOpen(h: Helper): void; onAll(): void; program: string | null; onProgram(x: Program): void

@@ -1,6 +1,7 @@
 //! The part a person sees. It holds no sessions: those are the keeper's, so closing or losing it ends nothing.
 mod about;
 mod background;
+mod commands;
 mod drag;
 mod files;
 pub mod helpers;

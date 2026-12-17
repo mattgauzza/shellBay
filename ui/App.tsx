@@ -69,7 +69,7 @@ export function App({ info }: { info: Info }) {
   useEffect(() => { localStorage.setItem(filesKey, files ? '1' : '0') }, [files])
   const [narrow, setNarrow] = useState(() => localStorage.getItem('narrow') === '1')
   const [width, setWidth] = useState(() => width0(Number(localStorage.getItem('width')) || 290)), [fontSize, setFontSize] = useState(() => font0(Number(localStorage.getItem('font')) || 14))
-  const { recent, outside, refresh } = useRecent(everything, project, !!alone), { places, reading: finding } = useProjects({ sessions, outside, recent, project, apart: projects, shells: info.shells, off: !!alone })
+  const { recent, outside, refresh } = useRecent(everything, project, !!alone), { places, putAway, reading: finding } = useProjects({ sessions, outside, recent, project, apart: projects, shells: info.shells, off: !!alone })
   const roots = useMemo(() => places.map((g) => g.root).filter((r) => r && !r.startsWith('ssh://')), [places]), { programs, lookAgain } = usePrograms(roots)
   const list = useMemo(() => (alone ? grouped(sessions).flatMap((g) => g.sessions) : places.flatMap((g) => g.sessions)), [sessions, places])
   const now = (alone ? sessions.find((s) => s.id === alone) : list.find((s) => s.id === picked) ?? list[0]) ?? null
@@ -120,7 +120,7 @@ export function App({ info }: { info: Info }) {
     const beside = (l: Session[]) => { const i = l.findIndex((x) => x.id === s.id); return l[i + 1] ?? l[i - 1] }
     return beside(tabs.filter((x) => projectKey(x) === projectKey(s))) ?? beside(tabs) ?? null
   }
-  const { restore, openPast, openAll, reopenCut, gather, busyWith, reopen, resume, undo, close, closeAll, create, rename } = useActions({ project, sessions, near, onClosedAll: (all) => { const gone = (s: Session) => all.some((x) => x.id === s.id), rest = tabs.find((s) => !gone(s)); if (now && gone(now) && rest) setPicked(rest.id); if (page === 'project' && shownProject?.root.toLowerCase() === projectKey(all[0])) closePage('project') }, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
+  const { restore, openPast, openAll, reopenCut, gather, busyWith, reopen, resume, undo, close, closeAll, create, rename } = useActions({ project, sessions, near, onClosedAll: (all) => { putAway(all[0].projectRoot); const gone = (s: Session) => all.some((x) => x.id === s.id), rest = tabs.find((s) => !gone(s)); if (now && gone(now) && rest) setPicked(rest.id); if (page === 'project' && shownProject?.root.toLowerCase() === projectKey(all[0])) closePage('project') }, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
   // what stopped with the PC, here and in outside terminals. One session here is offered by its own banner.
   const [cutChats, setCutChats] = useState<CutChat[]>([])
   useEffect(() => { if (!alone) void bay.cut().then(setCutChats, () => {}) }, [])
@@ -324,7 +324,7 @@ export function App({ info }: { info: Info }) {
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
         <header className="bar">
-          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject && { name: shownProject.name, key: shownProject.root.toLowerCase() }} program={shownProgram?.runs ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={closePage} onCloseAll={closeAll} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} onMenu={menuOf} /> : <h1>shellBay</h1>}
+          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject && { name: shownProject.name, key: shownProject.root.toLowerCase() }} program={shownProgram?.runs ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={(x) => { if (x === 'project' && shownProject) putAway(shownProject.root); closePage(x) }} onCloseAll={closeAll} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} onMenu={menuOf} /> : <h1>shellBay</h1>}
           {!alone && (
             <div className="title-tools">
               {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={toUpdate}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
