@@ -94,10 +94,13 @@ test('what was open comes back by itself, and a command waits', async () => {
     await until('the shells to be back', async () => await states(p) === 'on,on,stopped', 20_000)
     await until('word of it', async () => /Brought back 2 sessions from last time/.test(await p.text()))
     // turned off, nothing starts
-    await p.eval(`localStorage.setItem('restore','0')`); await sleep(7000) // it is written to disk a little later
+    await p.eval(`localStorage.setItem('restore','0')`)
+    // it is written to disk later, and much later on a busy computer
+    const onDisk = () => fs.readdirSync(home, { recursive: true }).filter((f) => /Local Storage[\\/]leveldb[\\/].+\.(log|ldb)$/.test(f)).some((f) => { try { return fs.readFileSync(path.join(home, f), 'latin1').includes('\x01restore\x02\x010') } catch { return false } })
+    await until('the setting on disk', async () => onDisk(), 60_000)
     await stop()
     app = await launch(home); p = await app.page()
-    await until('the offer', async () => /Reopen the 3 sessions you had open/.test(await p.text()))
+    await until('the offer', async () => /Reopen the 3 sessions you had open/.test(await p.text())).catch(async (e) => { throw new Error(`${e.message}: ${await p.text()}`) })
     await sleep(1500)
     assert.equal(await states(p), 'stopped,stopped,stopped')
     p.close()
