@@ -24,7 +24,7 @@ test('the agents a chat started are nested under it, and can be read', async () 
   try {
     const p = await app.page(), of = (q) => p.eval(`return document.querySelector(${JSON.stringify(q)})?.innerText ?? ''`), click = (q, t) => p.eval(`[...document.querySelectorAll(${JSON.stringify(q)})].find(b=>b.innerText.includes(${JSON.stringify(t)})).click()`)
     await until('the chat', async () => /Fix cart total/.test(await p.text()))
-    await click('.closed button', 'Fix cart total')
+    await click('aside .past-one', 'Fix cart total')
     await until('the working ones under it', async () => /Check the tax[\s\S]*Check refunds/.test(await of('.helpers'))).catch(async (e) => { throw new Error(`${e.message}: ${await p.text()}`) })
     assert.doesNotMatch(await of('.helpers'), /rounding/, 'one that is done is not in the list')
     assert.ok(await p.eval(`const [a,b]=[...document.querySelectorAll('.helper')].map(h=>h.querySelector('.dot').getBoundingClientRect().left);return b>a`), 'one started by another is further in')

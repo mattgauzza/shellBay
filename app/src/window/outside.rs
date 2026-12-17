@@ -1,6 +1,6 @@
 //! Terminals that are open outside shellBay, and the windows they are in. Nothing in them is changed.
 use super::{drag::TERMINALS, recent};
-use crate::{re, base::{home::homes, text::clean_line, types::Agent, win::{self, Load, Processes}}};
+use crate::{re, base::{home::homes, project::project_of, text::clean_line, types::Agent, win::{self, Load, Processes}}};
 use serde::Serialize;
 use std::collections::HashMap;
 use windows_sys::Win32::{Foundation::{HWND, LPARAM}, UI::WindowsAndMessaging::*};
@@ -18,6 +18,8 @@ pub struct Terminal {
     /// The title of its window, or what Claude calls the session.
     title: String,
     folder: Option<String>,
+    project: String,
+    project_root: String,
     /// What runs in it, when that is not an agent.
     runs: String,
     /// The shell may be in another folder by now. Windows only knows where it began.
@@ -84,17 +86,22 @@ pub fn list(keeper: Option<u32>) -> Vec<Terminal> {
         // the outermost agent is the one a person is talking to
         let agent = claude.map(|(_, c)| (c.pid, Agent::Claude)).or_else(|| agents.into_iter().min_by_key(|a| all.above(a.0).len()));
         let shell = all.name(root).and_then(|n| SHELLS.iter().find(|s| s.0.eq_ignore_ascii_case(n))).map(|s| s.1);
+        let folder = win::folder_of(agent.map_or(root, |a| a.0));
+        let (project, project_root) = folder.as_deref().map(|f| project_of(std::path::Path::new(f))).unwrap_or_default();
         Some(Terminal {
-            pid: root, name: agent.map_or_else(|| shell.unwrap_or("Terminal").into(), |a| match a.1 { Agent::Claude => "Claude", Agent::Codex => "Codex", _ => "Copilot" }.into()), agent: agent.map(|a| a.1),
+            project, project_root, pid: root, name: agent.map_or_else(|| shell.unwrap_or("Terminal").into(), |a| match a.1 { Agent::Claude => "Claude", Agent::Codex => "Codex", _ => "Copilot" }.into()), agent: agent.map(|a| a.1),
             runs: if agent.is_some() { String::new() } else { running_in(root, &all).1 },
             title: claude.map(|(_, c)| c.name.clone()).filter(|n| !n.is_empty()).or_else(|| window.map(|w| w.title.clone())).unwrap_or_default(),
-            folder: win::folder_of(agent.map_or(root, |a| a.0)), began_there: agent.is_none() && shell != Some("Command Prompt"), load: win::load_in(root, &all),
+            folder, began_there: agent.is_none() && shell != Some("Command Prompt"), load: win::load_in(root, &all),
             window: window.is_some(), chat: claude.map(|(id, _)| id.clone()), working: claude.is_some_and(|(_, c)| c.state == "working"),
         })
     }).collect();
     out.sort_by(|a, b| (a.agent.is_none(), &a.name, a.pid).cmp(&(b.agent.is_none(), &b.name, b.pid)));
     out
 }
+
+/// False in tests and while pictures are taken, which must not show what someone has open.
+pub fn shown() -> bool { std::env::var_os("SHELLBAY_SHELLS").is_none_or(|v| v != "0") }
 
 /// A terminal without an agent in it.
 pub struct Plain { pub pid: u32, pub name: String, pub folder: String, pub runs: String }

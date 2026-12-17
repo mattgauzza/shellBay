@@ -1,6 +1,6 @@
 import type { Session } from './types.ts'
 
-export type RecentChat = { /** The other Claude account it belongs to. */ account?: string; /** Where it is open, when that is not a terminal. */ place?: 'app' | 'background'; agent: 'claude' | 'codex' | 'copilot'; chatId: string; cwd: string; title: string; at: number; /** The latest request in it. */ asked?: string; /** It is running in a terminal outside shellBay. */ elsewhere?: 'open' | 'working'; /** What Claude calls that running session. */ name?: string; project: string; projectRoot: string }
+export type RecentChat = { /** A script or schedule started it. */ auto?: boolean; /** The other Claude account it belongs to. */ account?: string; /** Where it is open, when that is not a terminal. */ place?: 'app' | 'background'; agent: 'claude' | 'codex' | 'copilot'; chatId: string; cwd: string; title: string; at: number; /** The latest request in it. */ asked?: string; /** It is running in a terminal outside shellBay. */ elsewhere?: 'open' | 'working'; /** What Claude calls that running session. */ name?: string; project: string; projectRoot: string }
 /** What Claude chats are doing in terminals outside shellBay, by chat ID. */
 export type Elsewhere = Record<string, 'open' | 'working'>
 export type Hit = {
@@ -83,10 +83,12 @@ export type ServerLook = {
 }
 /** What was open in an outside terminal when the PC went off. A plain shell has what ran in it as its request. */
 export type CutChat = Omit<RecentChat, 'agent'> & { agent: RecentChat['agent'] | 'shell'; working: boolean; /** In the Claude app. */ app: boolean }
+/** A folder with sessions or chats. */
+export type Project = { name: string; root: string }
 export type Shell = { chat: string; pid: number; began: string }
 /** A terminal that is open outside shellBay. */
 export type OutsideTerminal = {
-  pid: number; name: string; agent: 'claude' | 'codex' | 'copilot' | null; title: string; folder: string | null
+  pid: number; name: string; agent: 'claude' | 'codex' | 'copilot' | null; title: string; folder: string | null; project: string; projectRoot: string
   /** The shell may be in another folder by now. */
   beganThere: boolean
   /** The command that runs in it, when that is not an agent. */
@@ -94,7 +96,7 @@ export type OutsideTerminal = {
   load: Load | null; window: boolean; chat: string | null; working: boolean
 }
 export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
-export type Info = { home: string; folder: string; build: number; keys: Record<string, string>; popped: string | null; project: string | null }
+export type Info = { home: string; folder: string; build: number; version: string; /** Other terminals are listed. */ shells: boolean; keys: Record<string, string>; popped: string | null; project: string | null }
 export type Event =
   | { t: 'sessions'; sessions: Session[]; popped: string[]; projects: string[] }
   | { t: 'session'; session: Session }
@@ -153,6 +155,10 @@ export type Bay = {
   history(t: (typeof HISTORY)[number], o?: object): Promise<any>
   write(id: string, data: string): void
   resize(id: string, cols: number, rows: number): void
+  /** The projects there are chats of and that still exist, the latest first. */
+  projects(): Promise<Project[]>
+  /** The last few chats of each project, the project with the latest first. */
+  latest(o: { projects: number; each: number }): Promise<Hit[]>
   pickFolder(at: string): Promise<string | null>
   filesExist(id: string, names: string[]): Promise<boolean[]>
   openFile(id: string, name: string): void

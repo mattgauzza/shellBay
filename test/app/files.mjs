@@ -22,7 +22,7 @@ test('the files panel follows the session on screen, and the list shows commands
   try {
     const p = await app.page(), panel = () => p.eval(`return document.querySelector('.files')?.innerText ?? ''`)
     await until('the chat', async () => /Fix cart total/.test(await p.text()))
-    await p.eval(`const c=[...document.querySelectorAll('.closed button')].find(b=>b.innerText.includes('Fix cart total'));c.click()`)
+    await p.eval(`const c=[...document.querySelectorAll('aside .past-one')].find(b=>b.innerText.includes('Fix cart total'));c.click()`)
     await until('the panel', async () => /Editing[\s\S]*total\.ts/.test(await panel())).catch(async (e) => { throw new Error(`${e.message}, which showed: ${await panel()} ### ${await p.text()}`) })
     const text = await panel()
     assert.match(text, /To look at\s+new cart\.png/)

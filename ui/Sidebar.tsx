@@ -1,14 +1,19 @@
 import { ALL, icon, PAGES, type Page } from './pages.tsx'
 import { useState, type DragEvent, type ReactNode } from 'react'
-import type { Helper, RecentChat } from '../shared/bridge.ts'
+import type { Helper, Hit, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
-import { agentName, closedOnes, grouped, statusText, whatRuns, type State } from './store.ts'
+import { agentName, statusText, whatRuns } from './store.ts'
+import { SHORT, type Place } from './useProjects.ts'
 import { Working } from './Agents.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { letGoOutside } from './Tabs.tsx'
+import { titleOf } from './useOutside.ts'
 
 type Props = {
-  sessions: Session[]
+  /** Projects with what runs and ran in them, the latest first. */
+  places: Place[]
+  /** The projects or their chats are still being read. */
+  reading: boolean
   /** One session from each project that has its own window. Null in such a window, where projects cannot be moved out again. */
   apart: Session[] | null
   popped: string[]
@@ -25,18 +30,16 @@ type Props = {
   onToggle(): void
   onStartRename(id: string): void
   onRename(id: string, title: string | null): void
-  onReopen(s: Session): void
   /** How many sessions were cut off, here and in other terminals. */
   cut: number
   onCut(): void
   /** Moves the chats in other terminals here. */
   onGather(): void
-  /** Chats that are not in shellBay yet. Null while they are being read. */
-  recent: RecentChat[] | null
-  update: State['update']
-  /** Chats open in terminals outside shellBay. */
-  outside: RecentChat[]
-  onResume(c: RecentChat): void
+  /** Goes on with something from before. */
+  onOpen(c: Hit): void
+  /** Shows the history of one project. */
+  onMore(root: string): void
+  onShowWindow(pid: number): void
   /** Shows a chat that is open elsewhere, without moving it. */
   onWatch(c: RecentChat): void
   watched: string | null
@@ -51,31 +54,39 @@ type Props = {
   onMove(id: string, before: string | null): void
 }
 
-const RECENT = 5
+/** Projects that are always listed. Those where something is open come on top of that. */
+const LISTED = 8, FOLDED = 'folded'
 export const ELSEWHERE = { open: 'Idle', working: 'Working' }
 export const hostOf = (url: string) => { try { return new URL(url).host } catch { return null } }
+const isCommand = (c: Hit) => c.agent === 'command' || c.agent === 'shell'
 const OPENING = <em className="opening"><i className="spin" />Opening</em>
-const ago = (at: number) => {
+export const ago = (at: number) => {
   const m = Math.max(0, Math.round((Date.now() - at) / 60_000))
   return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`
 }
 
+/** An empty shell somewhere is no news. One where something runs is. */
+const working = (g: Place) => g.windows.filter((t) => t.agent || t.runs)
 const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3h4v4M13 3 7.5 8.5" /></svg>
 
 export function Sidebar(p: Props) {
-  const groups = grouped(p.sessions), flat = groups.flatMap((g) => g.sessions), closed = closedOnes(p.sessions).slice(0, RECENT)
+  const opened = (g: Place) => g.sessions.length > 0 || g.outside.length > 0 || working(g).length > 0
+  const flat = p.places.flatMap((g) => g.sessions), shown = p.places.filter((g, i) => opened(g) || (i < LISTED && g.past.length > 0)), movable = p.places.flatMap((g) => g.outside).filter((c) => !c.auto).length
+  const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '[]') } catch { return [] } })
+  const fold = (key: string) => setFolded((l) => { const now = l.includes(key) ? l.filter((k) => k !== key) : [...l, key]; localStorage.setItem(FOLDED, JSON.stringify(now)); return now })
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
   const [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
 
   const over = (e: DragEvent, id: string) => {
-    if (!dragged) return
+    // projects are in the order of what happened last, so a session only moves within its own
+    if (!dragged || !p.places.some((g) => g.sessions.some((s) => s.id === dragged) && g.sessions.some((s) => s.id === id))) return
     e.preventDefault()
     const r = e.currentTarget.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2
     if (drop?.id !== id || drop.after !== after) setDrop({ id, after })
   }
   const dropped = () => {
     if (!dragged || !drop || drop.id === dragged) return
-    const rest = flat.filter((s) => s.id !== dragged), i = rest.findIndex((s) => s.id === drop.id)
+    const rest = p.places.find((g) => g.sessions.some((s) => s.id === dragged))!.sessions.filter((s) => s.id !== dragged), i = rest.findIndex((s) => s.id === drop.id)
     p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
   }
   const released = (e: DragEvent, id: string) => {
@@ -117,9 +128,15 @@ export function Sidebar(p: Props) {
     )
   }
 
-  const chat = (c: RecentChat) => (
-    <button key={c.chatId} className="session" aria-current={c.elsewhere && p.watched === c.chatId ? true : undefined} title={`${c.elsewhere ? 'Look at it' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => (c.elsewhere ? p.onWatch(c) : p.onResume(c))}>
-      <b>{c.title}</b><span className="under"><span><b className="in">{c.project}</b>, {agentName(c)}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{c.elsewhere ? ELSEWHERE[c.elsewhere] : ago(c.at)}</em>}</span>
+  const other = (c: RecentChat) => (
+    <button key={c.chatId} className="session out-one" aria-current={p.watched === c.chatId ? true : undefined} title={`Look at it in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onWatch(c)}>
+      <i className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} /><b>{c.title}</b>
+      <span className="under"><span>{agentName(c)}, {c.place === 'app' ? 'in the Claude app' : 'another terminal'}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{ELSEWHERE[c.elsewhere ?? 'open']}</em>}</span>
+    </button>
+  )
+  const past = (c: Hit) => (
+    <button key={c.chatId} className="session past-one" title={`${isCommand(c) ? 'Run again' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onOpen(c)}>
+      <b>{c.title || 'Untitled'}</b>{p.opening === c.chatId ? OPENING : <em>{ago(c.at)}</em>}
     </button>
   )
 
@@ -144,50 +161,44 @@ export function Sidebar(p: Props) {
       </div>
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
       {!p.narrow && p.cut > 0 && <button className="reopen" disabled={!!p.opening} onClick={p.onCut}>Reopen the {p.cut === 1 ? 'session' : `${p.cut} sessions`} you had open</button>}
+      {!p.narrow && movable > 0 && <button className="gather" title="Move these chats into shellBay" onClick={p.onGather}>Bring in {movable} from other terminals</button>}
       <nav>
-        {groups.map((g) => (
-          <section key={g.root}>
-            {p.narrow ? <hr /> : (
-              <header title={g.root} draggable={!!p.apart} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root) }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popProject(g.root, at) }}>
-                <h2><button className={`project ${g.sessions.some((s) => s.id === p.now) ? 'on' : ''}`} onClick={() => p.onPickProject(g.root)}>{g.name}</button></h2>
-                {p.apart && <button className="icon out" onClick={() => bay.popProject(g.root)} aria-label={`Move ${g.name} to its own window`} title={`Move ${g.name} to its own window`}>{OUT}</button>}
-                <button className="icon" onClick={() => p.onNew(g.root)} aria-label={`New session in ${g.name}`} title={`New session in ${g.name}`}>+</button>
-              </header>
-            )}
-            {g.sessions.map(item)}
-          </section>
-        ))}
+        {(p.narrow ? p.places.filter((g) => g.sessions.length) : shown).map((g) => {
+          const shut = !p.narrow && folded.includes(g.key), on = g.sessions.some((s) => s.id === p.now)
+          return (
+            <section key={g.key} className={opened(g) ? 'place' : 'place quiet'} data-project={g.name}>
+              {p.narrow ? <hr /> : (
+                <header title={g.root} draggable={!!p.apart && g.sessions.length > 0} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root) }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popProject(g.root, at) }}>
+                  <button className="icon fold" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} what is in ${g.name}`} onClick={() => fold(g.key)}><svg viewBox="0 0 16 16" aria-hidden><path d="m6 4.5 4 3.5-4 3.5" /></svg></button>
+                  <h2><button className={`project ${on ? 'on' : ''}`} onClick={() => (g.sessions.length ? p.onPickProject(g.root) : fold(g.key))}>{g.name}</button></h2>
+                  {shut && <span className="dots">{g.sessions.map((s) => <i key={s.id} className={`dot ${s.status}`} />)}{g.outside.map((c) => <i key={c.chatId} className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} />)}</span>}
+                  {p.apart && g.sessions.length > 0 && <button className="icon out" onClick={() => bay.popProject(g.root)} aria-label={`Move ${g.name} to its own window`} title={`Move ${g.name} to its own window`}>{OUT}</button>}
+                  {g.root && <button className="icon" onClick={() => p.onNew(g.root)} aria-label={`New session in ${g.name}`} title={`New session in ${g.name}`}>+</button>}
+                </header>
+              )}
+              {!shut && g.sessions.map(item)}
+              {!p.narrow && !shut && <>
+                {g.outside.map(other)}
+                {working(g).map((t) => (
+                  <button key={t.pid} className="session out-one" title={`Show its window. It runs in ${t.folder}`} onClick={() => p.onShowWindow(t.pid)}>
+                    <i className={`dot ${t.runs ? 'running' : 'idle'}`} /><b>{t.runs || titleOf(t)}</b><span className="under"><span>{t.agent ? agentName({ agent: t.agent }) : t.name}, another terminal</span></span>
+                  </button>
+                ))}
+                {g.past.slice(0, SHORT).map(past)}
+                {g.past.length > SHORT && <button className="more" aria-label={`More from ${g.name}`} onClick={() => p.onMore(g.root)}>More</button>}
+              </>}
+            </section>
+          )
+        })}
+        {!p.narrow && p.reading && !shown.length && <Skeleton label="Looking for your projects" rows={5} />}
+        {!p.narrow && p.places.length > 0 && <button className="all" onClick={() => p.onPage('search')}>View more</button>}
         {!p.narrow && !!p.apart?.length && (
           <section className="closed">
             <header><h2>In their own windows</h2></header>
             {p.apart.map((s) => <button key={s.projectRoot} className="session" title={s.projectRoot} onClick={() => bay.popProject(s.projectRoot)}><b>{s.project}</b></button>)}
           </section>
         )}
-        {!p.narrow && closed.length > 0 && (
-          <section className="closed">
-            <header><h2>Recently closed</h2></header>
-            {closed.map((s) => (
-              <button key={s.id} className="session" title={`Reopen in ${s.cwd}`} onClick={() => p.onReopen(s)}>
-                <b>{s.title}</b><span className="under"><span><b className="in">{s.project}</b>, {whatRuns(s)}</span>{p.opening === s.id && OPENING}</span>
-              </button>
-            ))}
-          </section>
-        )}
-        {!p.narrow && p.outside.length > 0 && (
-          <section className="closed outside">
-            <header><h2>Open outside this app</h2><button className="gather" title="Move these chats into shellBay" onClick={p.onGather}>Bring in</button></header>
-            {p.outside.map(chat)}
-          </section>
-        )}
-        {!p.narrow && p.recent?.length !== 0 && (
-          <section className="closed">
-            <header><h2>Recent chats</h2></header>
-            {p.recent ? <>{p.recent.map(chat)}<button className="more" onClick={() => p.onPage('history')}>More</button></> : <Skeleton label="Looking for recent chats" rows={5} title={false} />}
-          </section>
-        )}
       </nav>
-      {p.update && (p.narrow ? <button className="icon wide update" onClick={() => bay.installUpdate()} aria-label={`Update to ${p.update.version}`} title={`Update to ${p.update.version}. Your sessions keep running.`}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>
-        : <div className="update"><span><b>Version {p.update.version} is ready</b>{p.update.failed ? 'It could not be installed. Try again.' : 'Your sessions keep running'}</span><button className="main" onClick={() => bay.installUpdate()}>Update</button></div>)}
     </aside>
   )
 }

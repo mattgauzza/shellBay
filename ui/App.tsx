@@ -3,6 +3,8 @@ import type { Info, RecentChat, CutChat, Helper } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { chatCalled } from '../shared/drag.ts'
 import { Gather } from './Gather.tsx'
+import { Bell, useNews } from './Bell.tsx'
+import { Heart, Support } from './Support.tsx'
 import { Home } from './Home.tsx'
 import { useHelpers } from './Agents.tsx'
 import { Asked } from './Asked.tsx'
@@ -19,10 +21,12 @@ import { Review } from './Review.tsx'
 import { Reading } from './Reading.tsx'
 import { hostOf, Sidebar } from './Sidebar.tsx'
 import { answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { restores, Settings } from './Settings.tsx'
 import { Storage } from './Storage.tsx'
 import { Tabs } from './Tabs.tsx'
 import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
+import { useProjects } from './useProjects.ts'
 import { useRecent } from './useRecent.ts'
 import { copyText, pasteText, shown, Terminal, scrollTo } from './Terminal.tsx'
 import { busyText, useLoad } from './Usage.tsx'
@@ -52,7 +56,8 @@ export function App({ info }: { info: Info }) {
   useEffect(() => { localStorage.setItem(filesKey, files ? '1' : '0') }, [files])
   const [narrow, setNarrow] = useState(() => localStorage.getItem('narrow') === '1')
   const [width, setWidth] = useState(() => width0(Number(localStorage.getItem('width')) || 290)), [fontSize, setFontSize] = useState(() => font0(Number(localStorage.getItem('font')) || 14))
-  const list = useMemo(() => grouped(sessions).flatMap((g) => g.sessions), [sessions])
+  const { recent, outside, refresh } = useRecent(everything, project, !!alone), { places, reading: finding } = useProjects({ sessions, outside, recent, project, apart: projects, shells: info.shells, off: !!alone })
+  const list = useMemo(() => (alone ? grouped(sessions).flatMap((g) => g.sessions) : places.flatMap((g) => g.sessions)), [sessions, places])
   const now = (alone ? sessions.find((s) => s.id === alone) : list.find((s) => s.id === picked) ?? list[0]) ?? null
   const tabs = useMemo(() => (!now ? [] : alone ? [now] : list.filter((s) => projectKey(s) === projectKey(now))), [list, now])
   /** The session last looked at in each project. */
@@ -62,7 +67,7 @@ export function App({ info }: { info: Info }) {
   const [, tick] = useState(0), quiet = everything.some((s) => s.status === 'quiet')
   useEffect(() => { if (!quiet) return; const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t) }, [quiet])
   const lastFolder = useRef(info.folder), host = now?.url ? hostOf(now.url) : null
-  const [installed, setInstalled] = useState<Record<string, boolean>>({}), { recent, outside, refresh } = useRecent(everything, project, !!alone)
+  const [installed, setInstalled] = useState<Record<string, boolean>>({})
   useEffect(() => { if (!alone) void bay.installed().then(setInstalled, () => {}) }, [])
 
   useEffect(() => { if (!alone && now) localStorage.setItem(pickedKey(info), now.id) }, [now?.id])
@@ -96,11 +101,13 @@ export function App({ info }: { info: Info }) {
     const beside = (l: Session[]) => { const i = l.findIndex((x) => x.id === s.id); return l[i + 1] ?? l[i - 1] }
     return beside(tabs) ?? beside(list) ?? null
   }
-  const { openPast, openAll, reopenCut, gather, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
+  const { restore, openPast, openAll, reopenCut, gather, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
   // what stopped with the PC, here and in outside terminals. One session here is offered by its own banner.
   const [cutChats, setCutChats] = useState<CutChat[]>([])
   useEffect(() => { if (!alone) void bay.cut().then(setCutChats, () => {}) }, [])
-  const offered = useMemo(() => { const all = cutOff(sessions, cutChats.filter((c) => !project || c.projectRoot.toLowerCase() === project)); return all.length === 1 && all[0].session ? [] : all }, [sessions, cutChats, project])
+  /** What was open is being brought back, so it is too early to ask about the rest. */
+  const [restoring, setRestoring] = useState(!alone && restores())
+  const offered = useMemo(() => { if (restoring) return []; const all = cutOff(sessions, cutChats.filter((c) => !project || c.projectRoot.toLowerCase() === project)); return all.length === 1 && all[0].session ? [] : all }, [sessions, cutChats, project, restoring])
   /** What is not opened now is not offered again. It stays in the list and in History. */
   const settleCut = async (picked: Was[]) => {
     const rest = offered.filter((w) => !picked.includes(w))
@@ -117,7 +124,11 @@ export function App({ info }: { info: Info }) {
   useEffect(() => {
     if (!epoch || greeted.current) return
     greeted.current = true
-    if (goesOn(now) && now.interrupted) void reopen(now, {}, true)
+    if (alone) { if (goesOn(now) && now.interrupted) void reopen(now, {}, true); return }
+    if (!restoring) return
+    // the one on screen first. The others from the bottom up, so that the projects stay in their order
+    const back = list.filter((s) => s.interrupted && s.endedAt !== null && ((s.agent === 'shell' && !s.remote) || goesOn(s))), first = back.filter((s) => s.id === now?.id)
+    void restore([...first, ...back.filter((s) => s.id !== now?.id).reverse()]).finally(() => setRestoring(false))
   }, [epoch])
   // a folder opened from Explorer: what runs there, or a new session in it
   useEffect(() => {
@@ -187,7 +198,7 @@ export function App({ info }: { info: Info }) {
 
   const commands: Command[] = [
     { name: 'New session', keys: 'Ctrl+Shift+N', run: () => run('new') },
-    ...ALL.filter((p) => p !== 'search').map((p) => ({ name: PAGES[p].name, keys: PAGES[p].keys, run: () => showPage(p) })),
+    ...[...ALL, 'settings' as const].filter((p) => p !== 'search').map((p) => ({ name: PAGES[p].name, keys: PAGES[p].keys, run: () => showPage(p) })),
     { name: 'Next that needs you', keys: 'Ctrl+Shift+A', run: () => run('next-needy') },
     ...(now ? [
       { name: 'Rename this session', keys: 'F2 in the list', run: () => run('rename') },
@@ -212,6 +223,8 @@ export function App({ info }: { info: Info }) {
   const helpers = useHelpers(sessions, page ? null : now), [helper, setHelper] = useState<{ of: string; one: Helper } | null>(null), reads = helper && helper.of === now?.id ? helper.one : null
   const [tab, setTab] = useState(() => localStorage.getItem('panel') ?? 'files'), turnTo = (t: string) => { setTab(t); localStorage.setItem('panel', t) }
   const openHelper = (s: Session, h: Helper | null) => { setPicked(s.id); if (h) setHelper({ of: s.id, one: h }); else { setFiles(true); turnTo('agents') } }
+  const [from, setFrom] = useState<{ root: string; n: number } | null>(null), showMore = (root: string) => { setFrom((f) => ({ root, n: (f?.n ?? 0) + 1 })); showPage('history') }
+  const showWindow = (pid: number) => void bay.showWindow(pid).then((ok) => { if (!ok) setToast({ text: 'Its window could not be brought forward' }) }, (e) => setToast({ text: e.message }))
   const watch = (c: RecentChat) => { setWatching(c); showPage('watch') }
   // Home is also what there is to see when nothing else is open. Null keeps it out altogether.
   const bare = !page && !now && !!epoch && !(projects.length && !project), atHome = alone ? null : page === 'home' || bare ? true : pages.includes('home') ? false : null
@@ -219,15 +232,17 @@ export function App({ info }: { info: Info }) {
   // one that goes on by itself, or that has its own banner, is no reason to ask
   const left = offered.filter((w) => !(w.session && w.session.id === now?.id && goesOn(now))), asks = left.length > 1 || !!left[0]?.chat
   useEffect(() => { if (epoch && asks && !asking.current) { asking.current = true; showPage('home') } }, [epoch, asks])
+  const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null)
+  useEffect(() => { if (update?.failed) setToast({ text: 'The update could not be installed. Try again.' }) }, [update])
   const busy = useLoad(page ? null : now), away = !!now && !alone && popped.includes(now.id), ended = !!now && now.endedAt !== null
   return (
     <div className="app" style={{ gridTemplateColumns: alone ? '1fr' : `${narrow ? 56 : width}px minmax(0, 1fr)` }}>
       {!alone && (
-        <Sidebar helpers={helpers} helper={page ? null : reads?.id ?? null} onHelper={openHelper} sessions={sessions} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={bare ? 'home' : page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={(root) => {
+        <Sidebar helpers={helpers} helper={page ? null : reads?.id ?? null} onHelper={openHelper} places={places} reading={finding} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={bare ? 'home' : page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={(root) => {
             const key = root.toLowerCase(), own = list.filter((s) => projectKey(s) === key), s = own.find((x) => x.id === lastIn.current.get(key)) ?? own[0]
             if (s) choose(s.id)
           }} onNew={(f) => (f?.startsWith('ssh://') ? setOpen({ t: 'new', folder: lastFolder.current, server: f.slice(6) }) : f ? setOpen({ t: 'new', folder: f }) : run('new'))}
-          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onReopen={(s) => void reopen(s)} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} recent={recent} update={update} outside={outside} opening={busyWith} onResume={(c) => void resume(c)} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
+          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onOpen={openPast} onMore={showMore} onShowWindow={showWindow} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={(id, before) => tryTo(bay.ask('move', { id, before }))} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
@@ -236,6 +251,14 @@ export function App({ info }: { info: Info }) {
             // after the last tab means before whatever follows this project in the list
             tryTo(bay.ask('move', { id, before: before ?? list[list.findIndex((s) => s.id === tabs.at(-1)!.id) + 1]?.id ?? null }))
           }} /> : <h1>shellBay</h1>}
+          {!alone && (
+            <div className="title-tools">
+              {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={() => bay.installUpdate()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
+              <Bell news={news} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
+              <button className="tool" aria-label="Support shellBay" title="Support shellBay" onClick={() => setSupport(true)}><Heart /></button>
+              <button className="tool gear" aria-label="Settings" title="Settings" aria-pressed={page === 'settings'} onClick={() => showPage('settings')}>{PAGES.settings.icon}</button>
+            </div>
+          )}
           <WindowButtons />
         </header>
         {now && !page && (
@@ -265,12 +288,13 @@ export function App({ info }: { info: Info }) {
             </Reading>
           </div>
         )}
-        {atHome !== null && <Home hidden={!atHome} sessions={sessions} cut={offered} onCut={() => setOpen({ t: 'cut' })} onReopenAll={() => void settleCut(offered)} outside={outside} onWatch={watch} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onPick={choose} onNew={() => run('new')} onError={(text) => setToast({ text })} />}
-        {pages.includes('search') && <Search hidden={page !== 'search'} sessions={sessions} recent={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} commands={commands} onPick={choose} onReopen={(s) => void reopen(s)} onOpen={openPast} onClose={() => setPage(null)} />}
+        {atHome !== null && <Home hidden={!atHome} places={places} cut={offered} onCut={() => setOpen({ t: 'cut' })} onReopenAll={() => void settleCut(offered)} opening={busyWith} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onOpenAll={(l) => void openAll(l)} onMore={showMore} onGather={() => setOpen({ t: 'gather' })} onNew={(f) => (f ? setOpen({ t: 'new', folder: f }) : run('new'))} />}
+        {pages.includes('search') && <Search hidden={page !== 'search'} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onClose={() => setPage(null)} />}
+        {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
         {pages.includes('live') && <Live hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
         {pages.includes('servers') && <Servers hidden={page !== 'servers'} tunnels={tunnels} used={[...new Set(everything.flatMap((s) => (s.remote ? [s.remote.host] : [])))]} onNew={(server) => setOpen({ t: 'new', folder: lastFolder.current, server })} onPick={setPicked} onError={(text) => setToast({ text })} />}
-        {pages.includes('history') && <History hidden={page !== 'history'} project={project} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
+        {pages.includes('history') && <History hidden={page !== 'history'} project={project} from={from} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
         {page ? null
           : away ? <div className="empty"><p>This session is in its own window.</p><button onClick={() => bay.popOut(now.id)}>Show it</button></div>
           : now && reviewing === now.id ? <Review session={now} onClose={() => setReviewing(null)} />
@@ -279,9 +303,10 @@ export function App({ info }: { info: Info }) {
           : epoch && !alone ? null
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
       </main>
+      {support && <Support onClose={() => setSupport(false)} />}
       {open?.t === 'gather' && <Gather chats={outside} onMove={(l, tidy) => { setOpen(null); void gather(l, tidy) }} onClose={() => setOpen(null)} />}
       {open?.t === 'cut' && <Cut all={offered} onOpen={(w) => void settleCut(w)} onDrop={() => void settleCut([])} onClose={() => setOpen(null)} />}
-      {open?.t === 'new' && <NewSession key={open.folder} folder={open.folder} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
+      {open?.t === 'new' && <NewSession key={open.folder} folder={open.folder} known={grouped(sessions).filter((g) => !g.root.startsWith('ssh://')).map((g) => ({ name: g.name, root: g.root }))} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
       {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
       <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onReopen={(s) => void reopen(s, { confirm: true })}
         onShell={() => setOpen({ t: 'new', folder: near0(), kind: 'PowerShell' })} />

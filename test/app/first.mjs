@@ -27,8 +27,8 @@ test('the window says what it is doing, lists recent chats, and keeps a scroll b
   process.env.SHELLBAY_HISTORY = '0'
   try {
     const p = await app.page(), click = (text) => p.eval(`const b=[...document.querySelectorAll('button')].find(b=>b.innerText.includes(${JSON.stringify(text)}));if(!b)throw new Error('no button');b.click()`)
-    await until('the recent chats', async () => /Recent chats[\s\S]*Cart total/.test(await p.text()))
-    assert.match(await p.text(), /Open outside this app[\s\S]*Open elsewhere/)
+    await until('the recent chats', async () => /shop[\s\S]*Cart total/.test(await p.text()))
+    assert.match(await p.text(), /Open elsewhere[\s\S]*another terminal[\s\S]*Idle/)
     await p.shot(path.join(shots, 'recent.png'))
 
     const slow = await p.eval(`return (await bay.ask('create',{command:${JSON.stringify(`node -e "setTimeout(()=>{for(let i=0;i<200;i++)console.log('line '+i)},2500);setInterval(()=>{},1000)"`)},cwd:${JSON.stringify(at.shop)}})).id`)
@@ -66,11 +66,11 @@ test('the window says what it is doing, lists recent chats, and keeps a scroll b
     const began = await startOf(other.pid)
     const say = (status) => fs.writeFileSync(path.join(at.CLAUDE_CONFIG_DIR, 'sessions', `${other.pid}.json`), JSON.stringify({ pid: other.pid, sessionId: id(2), procStart: began, status }))
     say('busy')
-    await until('the list to say it is working', async () => /Open elsewhere[\s\S]*Working/.test(await p.eval(`return document.querySelector('.outside').innerText`)), 8000)
+    await until('the list to say it is working', async () => /Open elsewhere[\s\S]*Working/.test(await p.eval(`return document.querySelector('aside nav').innerText`)), 8000)
     assert.equal(other.exitCode, null)
     await click('Cart total')
     await until('it to be a session', () => p.eval(`return [...document.querySelectorAll('[data-session] b')].some(b=>b.innerText==='Cart total')`))
-    await until('it to leave the recent chats', () => p.eval(`return ![...document.querySelectorAll('.closed b')].some(b=>b.innerText==='Cart total')`))
+    await until('it to leave the recent chats', () => p.eval(`return ![...document.querySelectorAll('aside .past-one b')].some(b=>b.innerText==='Cart total')`))
     p.close()
   } finally { app.killTree(); await endKeeper(home); other.kill() }
 })

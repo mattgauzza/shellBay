@@ -21,9 +21,13 @@ pub struct Chat {
     /// Where it is open, when that is not a terminal.
     #[serde(skip_serializing_if = "Option::is_none")]
     place: Option<&'static str>,
+    /// A script or schedule started it, as far as the history knows.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 impl Chat {
+    pub fn is_open(&self) -> bool { self.elsewhere.is_some() }
     /// A terminal without an agent, listed beside the chats. What ran in it takes the place of the latest request.
     pub fn plain(id: String, shell: String, folder: &str, runs: String, at: i64) -> Option<Self> {
         if !Path::new(folder).is_dir() { return None }

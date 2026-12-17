@@ -15,7 +15,7 @@ test('a folder opened from Explorer shows its project, or starts a session in it
   // what Explorer runs: a second copy, which hands the folder over and ends
   const open = (folder) => execFileSync(EXE, ['--open', folder], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_QUIET: '1', SHELLBAY_HISTORY: '0' } })
   try {
-    const p = await app.page(), field = () => p.eval(`return [...document.querySelectorAll('dialog input')].map(i=>i.value)`)
+    const p = await app.page(), field = () => p.eval(`return [...document.querySelectorAll('dialog .path')].map(i=>i.innerText)`)
     await until('the window', async () => /Start a session/.test(await p.text()))
     open(shop)
     await until('the folder to be filled in', async () => (await field()).includes(shop))

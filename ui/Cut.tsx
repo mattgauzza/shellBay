@@ -44,7 +44,7 @@ export function Cut({ all, onOpen, onDrop, onClose }: { all: Was[]; onOpen(picke
       <div className="actions">
         <button onClick={onDrop}>Don’t reopen any</button>
         <button onClick={onClose}>Not now</button>
-        <button className="main" autoFocus disabled={!picked.length} onClick={() => onOpen(picked)}>Reopen {picked.length}</button>
+        <button className="main" data-first disabled={!picked.length} onClick={() => onOpen(picked)}>Reopen {picked.length}</button>
       </div>
     </Dialog>
   )

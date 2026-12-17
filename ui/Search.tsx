@@ -1,56 +1,83 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Hit, RecentChat } from '../shared/bridge.ts'
+import type { Hit, OutsideTerminal, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Marked } from './Past.tsx'
+import { ago, ELSEWHERE } from './Sidebar.tsx'
+import { agentName, statusText, whatRuns } from './store.ts'
 import { useHistory } from './useHistory.ts'
-import { agentName, closedOnes, grouped, statusText } from './store.ts'
+import { titleOf } from './useOutside.ts'
+import { SHORT, type Place } from './useProjects.ts'
 
 export type Command = { name: string; keys?: string; run(): void }
-type Row = { key: string; group: string; title: string; detail: string; also: string; /** The line that matched, in a past chat. */ line?: string; status?: Session['status']; run(): void }
-type Props = { hidden: boolean; sessions: Session[]; recent: RecentChat[]; onResume(c: RecentChat): void; commands: Command[]; onPick(id: string): void; onReopen(s: Session): void; onOpen(c: Hit): void; onClose(): void }
+type Row = { key: string; title: string; detail: string; also: string; state: string; tone?: string; /** What is in front: a session's state, or nothing for what is over. */ dot?: string; /** The line that matched, in a past chat. */ line?: string; more?: boolean; run(): void }
+type Part = { key: string; name: string; root: string; rows: Row[]; at: number; /** More than what was said in it matches. */ named: boolean }
+type Props = {
+  hidden: boolean; places: Place[]; commands: Command[]
+  onPick(id: string): void; onWatch(c: RecentChat): void; onShow(t: OutsideTerminal): void; onOpen(c: Hit): void
+  onMore(root: string): void; onClose(): void
+}
+const MOST = 8, EVERYTHING = { agent: null, auto: false }
 
-const MOST = 60, EVERYTHING = { agent: null, auto: false }
-
-/** Finds a session, a past chat or something to do. */
-export function Search({ hidden, sessions, recent, onResume, commands, onPick, onReopen, onOpen, onClose }: Props) {
+/** Every project with what runs and ran in it. Typing finds sessions, past chats, what was said in them, and things to do. */
+export function Search({ hidden, places, commands, onPick, onWatch, onShow, onOpen, onMore, onClose }: Props) {
   const [text, setText] = useState(''), [at, setAt] = useState(0), box = useRef<HTMLInputElement>(null)
   // what was typed stays, and typing replaces it
   useEffect(() => { if (!hidden) { box.current?.focus(); box.current?.select() } }, [hidden])
-  const all: Row[] = [
-    ...grouped(sessions).flatMap((g) => g.sessions).map((s) => ({ key: s.id, group: 'Open', title: s.title, detail: `${agentName(s)} in ${s.project}, ${statusText(s).toLowerCase()}`, also: s.cwd, status: s.status, run: () => onPick(s.id) })),
-    ...closedOnes(sessions).map((s) => ({ key: s.id, group: 'Closed', title: s.title, detail: `${agentName(s)} in ${s.project}`, also: s.cwd, run: () => onReopen(s) })),
-    ...recent.map((c) => ({ key: c.chatId, group: 'Recent chats', title: c.title, detail: `${agentName(c)} in ${c.project}`, also: c.cwd, run: () => onResume(c) })),
-    ...commands.map((c) => ({ key: c.name, group: 'Actions', title: c.name, detail: c.keys ?? '', also: '', run: c.run }))
-  ]
-  const { rows: past } = useHistory(text, EVERYTHING, text.trim().length < 2)
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
-  const rows = all.filter((r) => { const t = `${r.title} ${r.detail} ${r.also}`.toLowerCase(); return words.every((w) => t.includes(w)) }).slice(0, MOST)
-  const listed = new Set([...rows.map((r) => r.key), ...sessions.filter((s) => s.open).flatMap((s) => [s.id, s.chatId])])
-  if (words.length) rows.push(...(past ?? []).filter((c) => !listed.has(c.chatId)).slice(0, MOST).map((c) => ({ key: c.chatId, group: 'Said in a chat', title: c.title, detail: `${agentName(c)} in ${c.project}`, also: '', line: c.who === 'title' ? c.asked : c.line, run: () => onOpen(c) })))
-  const picked = Math.min(at, rows.length - 1)
-  const go = (r?: Row) => { if (r) r.run() }
+  const { rows: said } = useHistory(text, EVERYTHING, text.trim().length < 2)
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean), fits = (...t: string[]) => { const all = t.join(' ').toLowerCase(); return words.every((w) => all.includes(w)) }
+  const session = (s: Session): Row => ({ key: s.id, title: s.title, detail: whatRuns(s), also: `${s.cwd} ${s.asked ?? ''}`, state: statusText(s), tone: s.status, dot: s.status, run: () => onPick(s.id) })
+  const other = (c: RecentChat): Row => ({ key: c.chatId, title: c.title, detail: `${agentName(c)}, in another terminal`, also: `${c.cwd} ${c.asked}`, state: ELSEWHERE[c.elsewhere ?? 'open'], tone: c.elsewhere, dot: c.elsewhere === 'working' ? 'working' : 'idle', run: () => onWatch(c) })
+  const shell = (t: OutsideTerminal): Row => ({ key: `window ${t.pid}`, title: t.runs || titleOf(t), detail: `${t.agent ? agentName({ agent: t.agent }) : t.name}, in another terminal`, also: t.folder ?? '', state: 'Show its window', dot: t.runs ? 'running' : 'idle', run: () => onShow(t) })
+  const past = (c: Hit): Row => ({ key: c.chatId, title: c.title || 'Untitled', detail: agentName(c), also: `${c.cwd} ${c.asked}`, state: ago(c.at), run: () => onOpen(c), ...(words.length && c.line && c.who !== 'title' && { line: c.line }) })
+
+  const parts = new Map<string, Part>()
+  for (const p of places) {
+    const open = [...p.sessions.map(session), ...p.outside.map(other), ...p.windows.map(shell)], was = p.past.map(past)
+    const rows = words.length ? [...open, ...was].filter((r) => fits(p.name, r.title, r.detail, r.also)).slice(0, MOST) : [...open, ...was.slice(0, SHORT)]
+    if (rows.length) parts.set(p.key, { key: p.key, name: p.name, root: p.root, rows, at: p.at, named: true })
+  }
+  const listed = new Set([...places.flatMap((p) => [...p.sessions.flatMap((s) => [s.id, s.chatId]), ...p.outside.map((c) => c.chatId)]), ...[...parts.values()].flatMap((p) => p.rows.map((r) => r.key))])
+  if (words.length) for (const c of said ?? []) {
+    if (listed.has(c.chatId)) continue
+    const root = c.root || c.cwd, key = root.toLowerCase(), p = parts.get(key) ?? { key, name: c.project || c.cwd, root, rows: [], at: c.at, named: false }
+    if (p.rows.length < MOST) p.rows.push(past(c))
+    parts.set(key, p)
+  }
+  const sorted = [...parts.values()].sort((a, b) => Number(b.named) - Number(a.named) || b.at - a.at)
+  // only what is in History has more there
+  for (const p of sorted) if (p.root && !p.root.startsWith('ssh://') && (words.length || (places.find((x) => x.key === p.key)?.past.length ?? 0) > SHORT)) p.rows.push({ key: `more ${p.key}`, title: 'More', detail: '', also: '', state: '', more: true, run: () => onMore(p.root) })
+  const todo = words.length ? commands.filter((c) => fits(c.name)) : []
+  if (todo.length) sorted.splice(sorted.filter((p) => p.named).length, 0, { key: 'actions', name: 'Actions', root: '', at: 0, named: true, rows: todo.map((c) => ({ key: c.name, title: c.name, detail: '', also: '', state: c.keys ?? '', run: c.run })) })
+
+  const rows = sorted.flatMap((p) => p.rows), picked = Math.min(at, rows.length - 1)
+  let n = -1
   return (
     <div className="search" role="search" hidden={hidden}>
       <input
-        ref={box} role="combobox" aria-expanded aria-controls="found" aria-activedescendant={rows[picked] && `found-${picked}`} aria-label="Search sessions and actions"
-        placeholder="Search sessions and actions" spellCheck={false} value={text} onChange={(e) => { setText(e.target.value); setAt(0) }}
+        ref={box} role="combobox" aria-expanded aria-controls="found" aria-activedescendant={rows[picked] && `found-${picked}`} aria-label="Search projects, sessions and everything said"
+        placeholder="Search projects, sessions and everything said" spellCheck={false} value={text} onChange={(e) => { setText(e.target.value); setAt(0) }}
         onKeyDown={(e) => {
           const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
           if (step && rows.length) { e.preventDefault(); setAt((picked + step + rows.length) % rows.length) }
           if (e.key === 'Escape') { e.preventDefault(); if (text) setText(''); else onClose() }
-          if (e.key === 'Enter') { e.preventDefault(); go(rows[picked]) }
+          if (e.key === 'Enter') { e.preventDefault(); rows[picked]?.run() }
         }}
       />
       <div id="found" role="listbox" aria-label="Results">
-        {rows.map((r, i) => (
-          <div key={r.key} role="presentation">
-            {rows[i - 1]?.group !== r.group && <h3>{r.group}</h3>}
-            <div id={`found-${i}`} role="option" aria-selected={i === picked} className={r.line ? 'said' : ''} ref={(el) => { if (i === picked && !hidden) el?.scrollIntoView({ block: 'nearest' }) }} onMouseMove={() => setAt(i)} onClick={() => go(r)}>
-              {r.status && <i className={`dot ${r.status}`} />}<b>{r.title}</b><span>{r.detail}</span>{r.line && <small><Marked text={r.line} words={words} /></small>}
-            </div>
+        {sorted.map((p) => (
+          <div key={p.key} role="group" aria-label={p.name} className="part">
+            <h3>{p.name}<span>{p.root}</span></h3>
+            {p.rows.map((r) => {
+              const i = ++n
+              return (
+                <div key={r.key} id={`found-${i}`} role="option" aria-selected={i === picked} className={r.more ? 'further' : r.line ? 'said' : ''} ref={(el) => { if (i === picked && !hidden) el?.scrollIntoView({ block: 'nearest' }) }} onMouseMove={() => setAt(i)} onClick={r.run}>
+                  <i className={r.dot ? `dot ${r.dot}` : ''} /><b>{r.title}</b>{r.detail && <span>{r.detail}</span>}{r.state && <em className={r.tone}>{r.state}</em>}{r.line && <small><Marked text={r.line} words={words} /></small>}
+                </div>
+              )
+            })}
           </div>
         ))}
-        {!rows.length && <p>Nothing matches “{text}”</p>}
+        {!rows.length && <p>{words.length ? `Nothing matches “${text}”` : 'Nothing here yet. Projects appear as you use them.'}</p>}
       </div>
     </div>
   )

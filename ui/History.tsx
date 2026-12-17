@@ -1,5 +1,5 @@
-import { useRef, useState, type RefObject } from 'react'
-import type { Hit, HistoryFilter } from '../shared/bridge.ts'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import type { Hit, HistoryFilter, Project } from '../shared/bridge.ts'
 import { Dialog } from './Dialog.tsx'
 import { AddTo, Collections, Timeline } from './Moments.tsx'
 import { dayName, Past, type Opening } from './Past.tsx'
@@ -12,15 +12,16 @@ const VIEWS = ['Chats', 'Timeline', 'Collections'] as const
 /** How many reads are worth mentioning. A few new chats are read in a moment. */
 const WORTH = 200
 /** What was looked for, while a chat is being read. */
-type Kept = { text: string; agent: HistoryFilter['agent']; auto: boolean }
+type Kept = { text: string; agent: HistoryFilter['agent']; auto: boolean; /** A project's folder. */ root: string }
 const PAGE = <svg viewBox="0 0 16 16" aria-hidden><path d="M3.5 2h9v12h-9zM6 5.5h4M6 8h4M6 10.5h2.5" /></svg>
 const BIN = <svg viewBox="0 0 16 16" aria-hidden><path d="M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.5 9h6l.5-9" /></svg>
 
-type Props = Opening & { project: string | null; /** It stays as it was while another tab is in front. */ hidden: boolean; onOpenAll(items: Hit[]): void; onError(text: string): void }
+type Props = Opening & { project: string | null; /** Asked for more of one project. Counts up each time. */ from: { root: string; n: number } | null; /** It stays as it was while another tab is in front. */ hidden: boolean; onOpenAll(items: Hit[]): void; onError(text: string): void }
 
-export function History({ project, hidden, onOpenAll, onError, ...opening }: Props) {
+export function History({ project, from, hidden, onOpenAll, onError, ...opening }: Props) {
   const [view, setView] = useState<(typeof VIEWS)[number]>('Chats'), [adding, setAdding] = useState<Hit[] | null>(null), [deleting, setDeleting] = useState<Hit | null>(null), [reading, setReading] = useState<Hit | null>(null)
-  const kept = useRef<Kept>({ text: '', agent: null, auto: false })
+  const kept = useRef<Kept>({ text: '', agent: null, auto: false, root: from?.root ?? '' })
+  useEffect(() => { if (from) { setView('Chats'); setReading(null) } }, [from])
   const more = { ...opening, onOpenAll, onAdd: setAdding, onError }
   if (reading) {
     const buttons = <><button autoFocus onClick={() => setReading(null)}>Back</button><button className="main" onClick={() => { setReading(null); opening.onOpen(reading) }}>{opening.openNow.has(reading.chatId) ? 'Show' : isAgent(reading) ? 'Continue' : 'Run again'}</button></>
@@ -29,7 +30,7 @@ export function History({ project, hidden, onOpenAll, onError, ...opening }: Pro
   return (
     <div className="history" hidden={hidden}>
       <div className="views" role="group" aria-label="View">{VIEWS.map((v) => <button key={v} aria-pressed={v === view} onClick={() => setView(v)}>{v}</button>)}</div>
-      <Chats project={project} hidden={view !== 'Chats'} onAdd={setAdding} onDelete={setDeleting} onRead={setReading} {...opening} kept={kept} />
+      <Chats project={project} from={from} hidden={view !== 'Chats'} onAdd={setAdding} onDelete={setDeleting} onRead={setReading} {...opening} kept={kept} />
       {view === 'Timeline' && <Timeline project={project} {...more} />}
       {view === 'Collections' && <Collections {...more} />}
       {deleting && (
@@ -45,15 +46,19 @@ export function History({ project, hidden, onOpenAll, onError, ...opening }: Pro
 }
 
 /** Every chat by day, and the search in what was said. */
-function Chats({ project, hidden, onAdd, onDelete, onRead, kept, ...opening }: Opening & { project: string | null; hidden: boolean; onAdd(items: Hit[]): void; onDelete(c: Hit): void; onRead(c: Hit): void; kept: RefObject<Kept> }) {
-  const [text, setText] = useState(kept.current.text), [agent, setAgent] = useState(kept.current.agent), [auto, setAuto] = useState(kept.current.auto)
-  kept.current = { text, agent, auto }
-  const { rows, error, reading, more, loadMore } = useHistory(text, { agent, auto, root: project })
+function Chats({ project, from, hidden, onAdd, onDelete, onRead, kept, ...opening }: Opening & { project: string | null; from: Props['from']; hidden: boolean; onAdd(items: Hit[]): void; onDelete(c: Hit): void; onRead(c: Hit): void; kept: RefObject<Kept> }) {
+  const [text, setText] = useState(kept.current.text), [agent, setAgent] = useState(kept.current.agent), [auto, setAuto] = useState(kept.current.auto), [root, setRoot] = useState(kept.current.root), [projects, setProjects] = useState<Project[]>([])
+  kept.current = { text, agent, auto, root }
+  useEffect(() => { if (from) { setText(''); setAgent(null); setRoot(from.root) } }, [from])
+  useEffect(() => { if (!hidden && !project) void bay.projects().then(setProjects, () => {}) }, [hidden])
+  const listed = !root || projects.some((p) => p.root.toLowerCase() === root.toLowerCase()) ? projects : [{ name: root.split(/[\\/]/).filter(Boolean).at(-1) ?? root, root }, ...projects]
+  const { rows, error, reading, more, loadMore } = useHistory(text, { agent, auto, root: project ?? (root || null) })
   const words = text.trim().split(/\s+/).filter(Boolean)
   return (
     <div className="chats" hidden={hidden}>
       <div className="finder">
         <input type="search" autoFocus aria-label="Search everything said" placeholder="Search everything said" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        {!project && <select aria-label="Project" value={listed.find((p) => p.root.toLowerCase() === root.toLowerCase())?.root ?? ''} onChange={(e) => setRoot(e.target.value)}><option value="">All projects</option>{listed.map((p) => <option key={p.root} value={p.root}>{p.name}</option>)}</select>}
         <div className="kinds" role="group" aria-label="Show">
           {KINDS.map(([k, name]) => <label key={name}><input type="radio" name="kind" checked={agent === k} onChange={() => setAgent(k)} /><span>{name}</span></label>)}
         </div>

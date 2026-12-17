@@ -315,3 +315,15 @@ fn the_history_can_be_moved() {
     drop(db); fs::remove_file(dir.join("history.db")).unwrap();
     assert!(find(&p.dir).is_err(), "a missing history is not taken for an empty one");
 }
+
+#[test]
+fn each_project_has_its_last_few_chats() {
+    let p = place();
+    let at = |n: usize, folder: &str, minutes: i64, by: &str| p.add(n, &[line(json!({ "type": "user", "cwd": folder, "entrypoint": by, "message": { "content": format!("ask {n}") } }), minutes), title(&format!("chat {n}"))]);
+    let (shop, site) = (r"C:\shellbay test shop", r"C:\shellbay test site");
+    at(1, shop, 50, "cli"); at(2, shop, 40, "cli"); at(3, shop, 30, "cli"); at(4, site, 5, "cli"); at(5, site, 1, "sdk-cli");
+    p.import();
+    assert_eq!(titles(&super::search::latest(&p.db, 10, 2, &None).unwrap()), ["chat 4", "chat 3", "chat 2"], "scripts do not count");
+    assert_eq!(titles(&super::search::latest(&p.db, 1, 2, &None).unwrap()), ["chat 4"], "only so many projects");
+    assert_eq!(titles(&super::search::latest(&p.db, 10, 9, &Some(shop.to_lowercase())).unwrap()).len(), 3);
+}

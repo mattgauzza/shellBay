@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
+import type { Project } from '../shared/bridge.ts'
 import { Dialog } from './Dialog.tsx'
+import { ProjectPicker } from './ProjectPicker.tsx'
 
 const KINDS: Record<string, string | null> = { Claude: 'claude', Codex: 'codex', Copilot: 'copilot', PowerShell: '', 'Other command': null }
 
 const ADD = '+'
 const HERE = 'This PC', OTHER = 'Another server'
-type Props = { folder: string; kind?: string; /** Empty to type one. */ server?: string; installed: Record<string, boolean>; onStart(command: string, cwd: string, server?: string, account?: string): Promise<void>; onClose(): void }
+type Props = { folder: string; /** Projects that are open now. */ known: Project[]; kind?: string; /** Empty to type one. */ server?: string; installed: Record<string, boolean>; onStart(command: string, cwd: string, server?: string, account?: string): Promise<void>; onClose(): void }
 
-export function NewSession({ folder, kind: first, server: there, installed, onStart, onClose }: Props) {
+export function NewSession({ folder, known, kind: first, server: there, installed, onStart, onClose }: Props) {
   const [kind, setKind] = useState(() => first ?? Object.keys(KINDS).find((k) => installed[KINDS[k] ?? '']) ?? 'PowerShell')
   const [command, setCommand] = useState(KINDS[kind] ?? ''), [cwd, setCwd] = useState(folder), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [hosts, setHosts] = useState<string[]>(there ? [there] : []), [where, setWhere] = useState(there === undefined ? HERE : there || OTHER), [typed, setTyped] = useState('')
@@ -69,13 +71,7 @@ export function NewSession({ folder, kind: first, server: there, installed, onSt
             <input value={command} spellCheck={false} placeholder={other ? 'npm run dev' : ''} onChange={(e) => { setCommand(e.target.value); setError('') }} />
           </label>
         )}
-        {remote ? <label className="field">Folder on the server<input value={far} spellCheck={false} placeholder="~" onChange={(e) => { setFar(e.target.value); setError('') }} /></label> : <div className="field">
-          <label htmlFor="folder">Folder</label>
-          <div className="row">
-            <input id="folder" value={cwd} spellCheck={false} onChange={(e) => { setCwd(e.target.value); setError('') }} />
-            <button type="button" onClick={async () => { const f = await bay.pickFolder(cwd); if (f) { setCwd(f); setError('') } }}>Browse</button>
-          </div>
-        </div>}
+        {remote ? <label className="field">Folder on the server<input value={far} spellCheck={false} placeholder="~" onChange={(e) => { setFar(e.target.value); setError('') }} /></label> : <ProjectPicker folder={cwd} known={known} onChange={(f) => { setCwd(f); setError('') }} />}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <button type="button" onClick={onClose}>Cancel</button>

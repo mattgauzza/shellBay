@@ -215,6 +215,8 @@ impl Desk {
         let (db, id, changed) = (&self.db, number(&m["id"]).unwrap_or(-1), |v: Value| { self.at.changed(); Ok(v) });
         match text(m, "t") {
             "days" => Ok(json!(search::days(db, &filter(m))?)),
+            "latest" => Ok(json!(search::latest(db, number(&m["projects"]).unwrap_or(40).clamp(1, 200), number(&m["each"]).unwrap_or(4).clamp(1, 20), &filter(m).root)?)),
+            "folders" => search::folders(db),
             "search" => Ok(json!(search::search(db, &text(m, "text").chars().take(500).collect::<String>(), &filter(m))?)),
             // which of these chats were started by scripts
             "automated" => {

@@ -105,7 +105,7 @@ fn open_now(keeper: Option<u32>, at: &Homes) -> Vec<Open> {
     let all = win::Processes::now();
     let mut out: Vec<Open> = recent::listed(at).into_iter().filter(|c| c.by_hand && c.runs() && !keeper.is_some_and(|k| all.above(c.pid).contains(&k)))
         .filter_map(|c| Some(Open { began: win::started(c.pid)?, agent: Agent::Claude, chat_id: c.chat, working: c.state == "working", pid: c.pid, app: c.place == Some("app"), shell: None, gone: None })).collect();
-    if std::env::var_os("SHELLBAY_SHELLS").is_none_or(|v| v != "0") {
+    if outside::shown() {
         out.extend(outside::plain(keeper, &all).into_iter().filter(|p| worth(&p.folder, &p.runs)).filter_map(|p| {
             let began = win::started(p.pid)?;
             Some(Open { agent: Agent::Shell, chat_id: format!("shell-{}-{began}", p.pid), working: !p.runs.is_empty(), pid: p.pid, began, app: false, shell: Some((p.name, p.folder, p.runs)), gone: None })

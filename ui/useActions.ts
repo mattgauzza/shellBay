@@ -112,6 +112,12 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     if (first) setPicked(first)
     setToast({ text: failed.length ? `Reopened ${all.length - failed.length}. Not opened: ${failed.join(', ')}` : `Reopened ${all.length}` })
   }
+  /** Continues what was open when shellBay stopped. Nobody clicked, so one that needs an answer is left for later. */
+  const restore = async (all: Session[]) => {
+    let n = 0
+    for (const s of all) await bay.ask('reopen', { id: s.id }).then(() => { n++ }, () => {})
+    if (n > 1) setToast({ text: `Brought back ${n} sessions from last time` })
+  }
   /** Moves chats here from other terminals. One that cannot be moved stays where it is. */
   const gather = async (chats: RecentChat[], tidy: boolean) => {
     const failed: string[] = [], moved = new Set<string>(), shells = tidy ? await bay.shells(chats.map((c) => c.chatId)).catch(() => []) : []
@@ -125,5 +131,5 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     const empty = shells.filter((x) => moved.has(x.chat)), closed = empty.length ? await bay.closeEmpty(empty).catch(() => 0) : 0
     setToast({ text: `Brought in ${moved.size}${closed ? ` and closed ${closed} ${closed === 1 ? 'window' : 'windows'}` : ''}.${failed.length ? ` Not moved: ${failed.join(', ')}` : ''}` })
   }
-  return { gather, openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, create, rename }
+  return { restore, gather, openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, create, rename }
 }

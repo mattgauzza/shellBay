@@ -29,27 +29,31 @@ I also wanted history that works like it does in Chrome. I use Session Buddy for
 
 Download the installer from the [Releases page](https://github.com/mattgauzza/shellBay/releases/latest) and run it. It installs for your user only and doesn't ask for an administrator. The installer isn't code signed, so Windows may show "Windows protected your PC". Choose More info, then Run anyway.
 
-shellBay looks for a newer version on GitHub when it starts and every half hour. When one is ready, a button at the bottom of the list installs it. Your sessions keep running while it does.
+shellBay looks for a newer version on GitHub when it starts and every half hour. When one is ready, a green arrow at the top of the window installs it. Your sessions keep running while it does.
 
 ## What it does
 
 **Home**
 
-- Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for.
+- Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for. Below that are the projects you worked in lately.
 - "Bring them in" moves Claude chats from other terminals into shellBay, and closes the windows that leaves empty.
-- Right-click a folder in Explorer and choose "Open this project in shellBay". In Windows 11 it's under "Show more options". You can turn it off on Home.
+- Right-click a folder in Explorer and choose "Open Project in shellBay". In Windows 11 it's under "Show more options". You can turn it off in Settings.
+- The bell at the top lists what asked for you, finished or failed while you were looking at something else.
 
 **Sessions**
 
-- They are grouped by project, with what each is doing: needs you, working, running, quiet, done. The top of the window has a tab for each session in the chosen project.
+- The list is by project, with the latest at the top. Each has what's open in shellBay, what's open in other terminals and the last few chats. More shows the rest of that project in History, and View more at the bottom shows every project.
+- Each session says what it is doing: needs you, working, running, quiet, done. The top of the window has a tab for each session in the chosen project.
 - Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
+- New session finds a project as you type its name. "New project" picks another folder.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.
 - A session or a whole project can be moved to its own window: drag it out of the list. Closing that window, or dragging it back onto the list, puts it back.
 - The line above the terminal shows what you last asked for. "Read" shows the chat as a page.
 
 **After a power cut or a Windows update**
 
-- shellBay lists what was open, by project, with the last thing you asked and which ones were still working. Untick what you don't need and reopen the rest.
+- The chats and shells that were open in shellBay come back by themselves. Commands wait for you. You can turn this off in Settings.
+- For the rest, shellBay lists what was open, by project, with the last thing you asked and which ones were still working. Untick what you don't need and reopen the rest.
 - That includes terminals outside shellBay, with or without an agent in them, as long as shellBay was running too. It can open when Windows starts.
 - Reopening continues the chat. It doesn't start the work again by itself, so tell the agent to go on.
 - A plain terminal opens again in its folder, with the command that ran in it typed in. Press Enter to run it. Windows only knows the folder PowerShell started in, so after a `cd` it can be the wrong one. Passwords and keys in a command are left out of what is kept.
@@ -57,6 +61,7 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 
 **Beside the terminal**
 
+- Drag the edge of the panel to make it wider. A double click makes it wide and back.
 - Files: the branch, changed lines, documents and pictures the agent made or wants you to look at, and the files it is editing and reading. A click opens a file with the program Windows uses for it. A right-click chooses the program. Review shows the changes inside shellBay.
 - Agents: the agents a Claude or Codex chat started, each under the one that started it, with what it is doing. A click shows what it said and did. The ones still working are also under their session in the list. Copilot doesn't write these down.
 - Usage: what the chat holds and has used, what is left of your plan where the agent writes that down, and the processor and memory the session uses.

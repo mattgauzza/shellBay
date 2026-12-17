@@ -1,89 +1,94 @@
 import { useEffect, useState } from 'react'
-import type { RecentChat } from '../shared/bridge.ts'
-import type { Session } from '../shared/types.ts'
+import type { Hit, Moment, OutsideTerminal, RecentChat } from '../shared/bridge.ts'
 import type { Was } from './Cut.tsx'
-import { ELSEWHERE } from './Sidebar.tsx'
-import { agentName, grouped, statusText, whatRuns } from './store.ts'
-import { titleOf, useOutside } from './useOutside.ts'
+import { ago, ELSEWHERE } from './Sidebar.tsx'
+import { agentName, statusText, whatRuns } from './store.ts'
+import { titleOf } from './useOutside.ts'
+import { SHORT, type Place } from './useProjects.ts'
 
 type Props = {
-  hidden: boolean; sessions: Session[]
+  hidden: boolean; places: Place[]
   /** What was open when the PC went off. */
   cut: Was[]; onCut(): void; onReopenAll(): void
-  /** Chats in other terminals. */
-  outside: RecentChat[]; onWatch(c: RecentChat): void; onGather(): void
-  opening: string | null; onPick(id: string): void; onNew(folder?: string): void; onError(text: string): void
+  opening: string | null
+  onPick(id: string): void; onWatch(c: RecentChat): void; onShow(t: OutsideTerminal): void; onOpen(c: Hit): void; onOpenAll(all: Hit[]): void
+  onMore(root: string): void; onGather(): void; onNew(folder?: string): void
 }
+const RECENT = 9
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-/** What is going on, in one place: what stopped, what runs here, and what runs in other terminals. */
-export function Home({ hidden, sessions, cut, onCut, onReopenAll, outside, onWatch, onGather, opening, onPick, onNew, onError }: Props) {
-  const terminals = useOutside(hidden), groups = grouped(sessions), needy = sessions.filter((s) => s.open && s.status === 'needs-you').length
-  const known = new Set(outside.map((c) => c.chatId)), others = (terminals ?? []).filter((t) => t.window && !(t.chat && known.has(t.chat)))
+/** What is going on, project by project: what stopped, what runs here and in other terminals, and what was done lately. */
+export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick, onWatch, onShow, onOpen, onOpenAll, onMore, onGather, onNew }: Props) {
+  const open = places.filter((p) => p.sessions.length || p.outside.length || p.windows.length), lately = places.filter((p) => !open.includes(p)).slice(0, RECENT)
+  const here = places.some((p) => p.sessions.length), outside = places.flatMap((p) => p.outside), needy = places.flatMap((p) => p.sessions).filter((s) => s.status === 'needs-you').length
   const projects = new Set(cut.map((w) => w.root.toLowerCase())).size, busy = cut.filter((w) => w.working).length
-  // null in a copy that is not installed
-  const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null)
-  useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}) }, [hidden])
-  const show = (pid: number) => void bay.showWindow(pid).then((ok) => { if (!ok) onError('Its window could not be brought forward') }, (e) => onError(e.message))
+  // with nothing open, the last time something was is worth going back to
+  const [last, setLast] = useState<Moment | null>(null), idle = !here && !cut.length
+  useEffect(() => { if (!hidden && idle) void bay.history('moments', { limit: 1 }).then((l: Moment[]) => setLast(l[0] ?? null), () => {}) }, [hidden, idle])
+  const before = idle && last ? last.items.filter((c) => !outside.some((o) => o.chatId === c.chatId)) : []
   return (
     <div className="page home" hidden={hidden}>
       {cut.length > 0 && (
         <section className="was-open" role="status">
           <div>
             <h2>Reopen what you had open?</h2>
-            <p>{cut.length} {cut.length === 1 ? 'session' : 'sessions'} in {projects} {projects === 1 ? 'project' : 'projects'} stopped when the PC or shellBay did.{busy > 0 && ` ${busy} ${busy === 1 ? 'was' : 'were'} still working.`}</p>
+            <p>{many(cut.length, 'session')} in {many(projects, 'project')} stopped when the PC or shellBay did.{busy > 0 && ` ${busy} ${busy === 1 ? 'was' : 'were'} still working.`}</p>
           </div>
           <button onClick={onCut}>Choose</button>
           <button className="main" disabled={!!opening} onClick={onReopenAll}>Reopen all</button>
         </section>
       )}
+      {before.length > 0 && (
+        <section className="was-open">
+          <div>
+            <h2>Load your last session?</h2>
+            <p>{before.slice(0, 3).map((c) => c.title).join(', ')}{before.length > 3 && ` and ${before.length - 3} more`}</p>
+          </div>
+          <button className="main" disabled={!!opening} onClick={() => onOpenAll(before)}>{before.length === 1 ? 'Load it' : `Load all ${before.length}`}</button>
+        </section>
+      )}
       <section>
-        {groups.length ? <header><h2>In shellBay{needy > 0 && <em>{needy} {needy === 1 ? 'needs' : 'need'} you</em>}</h2><button onClick={() => onNew()}>New session</button></header>
+        {open.length ? <header><h2>Open now{needy > 0 && <em>{needy} {needy === 1 ? 'needs' : 'need'} you</em>}</h2>{outside.some((c) => !c.auto) && <button onClick={onGather}>Bring them in</button>}<button className={here ? '' : 'main'} onClick={() => onNew()}>New session</button></header>
           : <div className="start"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><button className="main" onClick={() => onNew()}>New session</button></div>}
         <div className="cards">
-          {groups.map((g) => (
-            <div key={g.root} className="card">
-              <h3 title={g.root}>{g.name}</h3>
-              {g.sessions.map((s) => (
+          {open.map((p) => (
+            <div key={p.key} className="card">
+              <h3 title={p.root}>{p.name}</h3>
+              {p.sessions.map((s) => (
                 <button key={s.id} className="one" title={s.cwd} onClick={() => onPick(s.id)}>
                   <i className={`dot ${s.status}`} /><b>{s.title}</b><em className={s.status}>{statusText(s)}</em>
                   <span>{s.status === 'needs-you' && s.note ? s.note : s.asked || whatRuns(s)}</span>
+                </button>
+              ))}
+              {p.outside.length + p.windows.length > 0 && <h4>In other terminals</h4>}
+              {p.outside.map((c) => (
+                <button key={c.chatId} className="one" title={`Look at it, in ${c.cwd}`} onClick={() => onWatch(c)}>
+                  <i className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} /><b>{c.title}</b><em className={c.elsewhere}>{c.elsewhere && ELSEWHERE[c.elsewhere]}</em>
+                  <span>{c.auto ? 'Started by a script or schedule' : c.asked || agentName(c)}</span>
+                </button>
+              ))}
+              {p.windows.map((t) => (
+                <button key={t.pid} className="one" title="Show its window" onClick={() => onShow(t)}>
+                  <i className={`dot ${t.runs ? 'running' : 'idle'}`} /><b>{t.runs || titleOf(t)}</b><em>{t.agent ? agentName({ agent: t.agent }) : t.name}</em>
                 </button>
               ))}
             </div>
           ))}
         </div>
       </section>
-      {(outside.length > 0 || others.length > 0) && (
+      {lately.length > 0 && (
         <section>
-          <header><h2>In other terminals</h2>{outside.length > 0 && <button onClick={onGather}>Bring them in</button>}</header>
+          <header><h2>Recent projects</h2></header>
           <div className="cards">
-            {[...Map.groupBy(outside, (c) => c.projectRoot.toLowerCase()).values()].map((l) => (
-              <div key={l[0].projectRoot} className="card">
-                <h3 title={l[0].projectRoot}>{l[0].project}</h3>
-                {l.map((c) => (
-                  <button key={c.chatId} className="one" title={`Look at it, in ${c.cwd}`} onClick={() => onWatch(c)}>
-                    <i className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} /><b>{c.title}</b><em className={c.elsewhere}>{c.elsewhere && ELSEWHERE[c.elsewhere]}</em>
-                    <span>{c.asked || agentName(c)}</span>
-                  </button>
-                ))}
+            {lately.map((p) => (
+              <div key={p.key} className="card">
+                <h3 title={p.root}>{p.name}<button className="link" onClick={() => onMore(p.root)} aria-label={`More from ${p.name}`}>More</button></h3>
+                {p.past.slice(0, SHORT).map((c) => <button key={c.chatId} className="one past-one" title={c.asked ? `Last asked: ${c.asked.slice(0, 300)}` : c.cwd} onClick={() => onOpen(c)}><b>{c.title || 'Untitled'}</b><em>{opening === c.chatId ? 'Opening' : ago(c.at)}</em></button>)}
               </div>
             ))}
-            {others.length > 0 && (
-              <div className="card">
-                <h3>Other windows</h3>
-                {others.map((t) => (
-                  <button key={t.pid} className="one" title="Show its window" onClick={() => show(t.pid)}>
-                    <i className={`dot ${t.runs ? 'running' : 'idle'}`} /><b>{t.runs || titleOf(t)}</b><em>{t.agent ? agentName({ agent: t.agent }) : t.name}</em>
-                    <span>{t.folder ?? ''}</span>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </section>
       )}
-      {menu !== null && <label className="check"><input type="checkbox" checked={menu} onChange={(e) => void bay.inExplorer(e.target.checked).then(setMenu, () => {})} />Show "Open this project in shellBay" when you right-click a folder</label>}
-      {start !== null && <label className="check"><input type="checkbox" checked={start} onChange={(e) => void bay.withWindows(e.target.checked).then(setStart, () => {})} />Open shellBay when Windows starts, so it knows what was open if the PC goes off</label>}
     </div>
   )
 }

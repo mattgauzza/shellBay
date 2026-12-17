@@ -1,4 +1,4 @@
-//! "Open this project in shellBay" in the menu of a folder in Explorer. The installer adds it, and it stays away once it was turned off.
+//! "Open Project in shellBay" in the menu of a folder in Explorer. The installer adds it, and it stays away once it was turned off.
 use crate::base::start::installed;
 use std::path::PathBuf;
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
@@ -6,6 +6,7 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 const CLASSES: &str = r"Software\Classes";
 /// A folder, the empty space inside one, and a drive.
 const PLACES: [&str; 3] = [r"Directory\shell\shellBay", r"Directory\Background\shell\shellBay", r"Drive\shell\shellBay"];
+const ONE: &str = "MultiSelectModel";
 const OWN: &str = r"Software\shellBay";
 const OFF: &str = "NotInExplorer";
 
@@ -13,9 +14,10 @@ fn user() -> RegKey { RegKey::predef(HKEY_CURRENT_USER) }
 fn write(classes: &str, exe: &str) -> std::io::Result<()> {
     for p in PLACES {
         let (k, _) = user().create_subkey(format!(r"{classes}\{p}"))?;
-        k.set_value("", &"Open this project in shellBay")?;
+        k.set_value("", &"Open Project in shellBay")?;
         k.set_value("Icon", &exe)?;
-        k.set_value("MultiSelectModel", &"Single")?;
+        // in the empty space of a folder nothing is selected, and asking for one there hides the entry
+        if p.contains("Background") { let _ = k.delete_value(ONE); } else { k.set_value(ONE, &"Single")?; }
         user().create_subkey(format!(r"{classes}\{p}\command"))?.0.set_value("", &format!("\"{exe}\" --open \"%V\""))?;
     }
     Ok(())
@@ -47,6 +49,8 @@ fn the_menu_is_written_and_taken_away_whole() {
     assert!(there(&place));
     let line: String = user().open_subkey(format!(r"{place}\Drive\shell\shellBay\command")).unwrap().get_value("").unwrap();
     assert_eq!(line, r#""C:\Programs\shellBay\a.exe" --open "%V""#);
+    let one = |p: &str| user().open_subkey(format!(r"{place}\{p}\shell\shellBay")).unwrap().get_value::<String, _>(ONE).is_ok();
+    assert!(one("Directory") && one("Drive") && !one(r"Directory\Background"), "nothing is selected in empty space");
     erase(&place);
     assert!(!there(&place) && user().open_subkey(format!(r"{place}\Drive\shell\shellBay")).is_err());
     user().delete_subkey_all(place).unwrap();

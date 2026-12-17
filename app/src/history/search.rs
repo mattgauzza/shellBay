@@ -78,6 +78,21 @@ pub fn search(db: &Connection, text: &str, f: &Filter) -> Done<Vec<Value>> {
     Ok(found)
 }
 
+/// The last few chats of each project, the project with the latest first.
+pub fn latest(db: &Connection, projects: i64, each: i64, root: &Option<String>) -> Done<Vec<Value>> {
+    rows(db, &format!("SELECT {COLUMNS} FROM (SELECT *, dense_rank() OVER (ORDER BY top DESC, place) AS nth FROM (
+            SELECT id, lower(root) AS place, row_number() OVER (PARTITION BY lower(root) ORDER BY last DESC) AS n, max(last) OVER (PARTITION BY lower(root)) AS top
+            FROM chat WHERE root <> '' AND auto = 0 AND turns > 0 AND (:root IS NULL OR lower(root) = :root))) p
+        JOIN chat c ON c.id = p.id WHERE p.n <= :each AND p.nth <= :projects ORDER BY p.nth, p.n"), &[(":projects", &projects), (":each", &each), (":root", root)])
+}
+
+/// The folders someone worked in, the latest first. Those only scripts used are left out.
+pub fn folders(db: &Connection) -> Done<Value> {
+    let mut ask = db.prepare_cached("SELECT project, root FROM chat WHERE root <> '' AND auto = 0 AND turns > 0 GROUP BY lower(root) ORDER BY max(last) DESC LIMIT 400")?;
+    let all = ask.query_map([], |r| Ok(json!({ "name": r.get::<_, String>(0)?, "root": r.get::<_, String>(1)? })))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(json!(all))
+}
+
 /// The projects there are chats of, the largest first.
 pub fn projects(db: &Connection) -> Done<Value> {
     Ok(json!(rows(db, "SELECT max(project) AS name, max(root) AS root, count(*) AS chats, max(last) AS at FROM chat WHERE root <> '' AND auto = 0 GROUP BY lower(root) ORDER BY chats DESC LIMIT 300", &[])?))

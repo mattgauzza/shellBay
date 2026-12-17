@@ -305,6 +305,11 @@ impl Shell {
     }
 }
 
+/// Those whose folder is still there. One on another PC is not looked at, because that can take long when it is off.
+fn still_there(all: &Value) -> Vec<Value> {
+    let mut known = std::collections::HashMap::new();
+    all.as_array().into_iter().flatten().filter(|p| { let root = text(p.get("root")); *known.entry(root.to_lowercase()).or_insert_with(|| root.starts_with(r"\\") || root.starts_with("ssh://") || Path::new(root).is_dir()) }).cloned().collect()
+}
 async fn slow<T: serde::Serialize + Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<Value, Value> { work::spawn_blocking(f).await.map(|v| json!(v)).map_err(|_| json!({ "message": "That did not work" })) }
 
 /// Things that have an answer.
@@ -315,7 +320,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
     args.resize(args.len().max(3), Value::Null);
     let id = args[0].as_str().unwrap_or("").to_owned();
     match name.as_str() {
-        "info" => slow(move || json!({ "home": s.home, "folder": s.last_folder(), "build": win::build(), "keys": s.keys(), "popped": s.windows.holds(&label, "session="), "project": s.windows.holds(&label, "project=") })).await,
+        "info" => slow(move || json!({ "home": s.home, "folder": s.last_folder(), "build": win::build(), "version": env!("CARGO_PKG_VERSION"), "shells": outside::shown(), "keys": s.keys(), "popped": s.windows.holds(&label, "session="), "project": s.windows.holds(&label, "project=") })).await,
         "installed" => slow(|| {
             let has = |n: &str| Command::new("where.exe").arg(n).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
             json!({ "claude": has("claude"), "codex": has("codex"), "copilot": has("copilot") })
@@ -341,7 +346,10 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             let mut chats = work::spawn_blocking(|| recent::recent(RECENT)).await.unwrap_or_default();
             // the history knows more about which ones scripts started, but the list does not wait for it
             let ids: Vec<_> = chats.iter().map(|c| c.chat_id.clone()).collect();
-            if let Ok(Ok(known)) = timeout(Duration::from_millis(400), s.history.ask("automated", json!({ "ids": ids }), WAIT)).await { chats.retain(|c| !known.as_array().is_some_and(|k| k.iter().any(|k| *k == c.chat_id))) }
+            if let Ok(Ok(known)) = timeout(Duration::from_millis(400), s.history.ask("automated", json!({ "ids": ids }), WAIT)).await {
+                for c in &mut chats { c.auto = known.as_array().is_some_and(|k| k.iter().any(|k| *k == c.chat_id)) }
+                chats.retain(|c| !c.auto || c.is_open()); // one that is open now is something to know about
+            }
             Ok(json!(chats))
         }
         "ask" => {
@@ -357,6 +365,15 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             Ok(a)
         }
         "history" => if HISTORY.contains(&id.as_str()) { s.history.ask(&id, Some(args[1].take()).filter(Value::is_object).unwrap_or_else(|| json!({})), Duration::from_secs(if id == "move" { 3600 } else { 60 })).await } else { no() },
+        "projects" => {
+            let all = s.history.ask("folders", json!({}), WAIT).await?;
+            slow(move || still_there(&all)).await
+        }
+        // the last few chats of each project
+        "latest" => {
+            let all = s.history.ask("latest", Some(args[0].take()).filter(Value::is_object).unwrap_or_else(|| json!({})), WAIT).await?;
+            slow(move || still_there(&all)).await
+        }
         "pickFolder" => {
             let d = rfd::FileDialog::new().set_title("Choose a folder").set_parent(&window);
             let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };

@@ -8,8 +8,8 @@ const held = (c: RecentChat) => (c.elsewhere === 'working' ? 'Working now' : c.p
 
 /** Moves chats from other terminals into shellBay, and closes the windows that leaves empty. */
 export function Gather({ chats, onMove, onClose }: { chats: RecentChat[]; onMove(chats: RecentChat[], tidy: boolean): void; onClose(): void }) {
-  // one in the Claude app is not a window that is in the way
-  const [off, setOff] = useState(() => new Set(chats.filter((c) => c.place === 'app').map((c) => c.chatId))), [tidy, setTidy] = useState(true)
+  // one in the Claude app is not a window that is in the way, and one that a script started would lose its settings
+  const [off, setOff] = useState(() => new Set(chats.filter((c) => c.place === 'app' || c.auto).map((c) => c.chatId))), [tidy, setTidy] = useState(true)
   const picked = chats.filter((c) => !held(c) && !off.has(c.chatId))
   const set = (c: RecentChat, on: boolean) => setOff((was) => { const now = new Set(was); on ? now.delete(c.chatId) : now.add(c.chatId); return now })
   return (
@@ -23,7 +23,7 @@ export function Gather({ chats, onMove, onClose }: { chats: RecentChat[]; onMove
             {l.map((c) => (
               <label key={c.chatId} className="check was" title={c.asked && `Last asked: ${c.asked.slice(0, 300)}`}>
                 <input type="checkbox" disabled={!!held(c)} checked={!held(c) && !off.has(c.chatId)} onChange={(e) => set(c, e.target.checked)} />
-                <span><span>{c.title}</span><span className="soft">{agentName(c)}{c.place === 'app' && ', in the Claude app'}{c.asked && `. ${c.asked}`}</span></span>
+                <span><span>{c.title}</span><span className="soft">{agentName(c)}{c.place === 'app' && ', in the Claude app'}{c.auto && ', started by a script or schedule'}{c.asked && `. ${c.asked}`}</span></span>
                 {held(c) && <em>{held(c)}</em>}
               </label>
             ))}
@@ -33,7 +33,7 @@ export function Gather({ chats, onMove, onClose }: { chats: RecentChat[]; onMove
       <label className="check"><input type="checkbox" checked={tidy} onChange={(e) => setTidy(e.target.checked)} />Close their windows when nothing else runs in them</label>
       <div className="actions">
         <button onClick={onClose}>Cancel</button>
-        <button className="main" autoFocus disabled={!picked.length} onClick={() => onMove(picked, tidy)}>Bring in {picked.length}</button>
+        <button className="main" data-first disabled={!picked.length} onClick={() => onMove(picked, tidy)}>Bring in {picked.length}</button>
       </div>
     </Dialog>
   )
