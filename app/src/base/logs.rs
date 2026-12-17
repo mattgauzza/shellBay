@@ -45,7 +45,8 @@ pub fn log_of(agent: Agent, chat: &str, at: &Homes) -> Option<PathBuf> {
 fn s(v: &Value) -> &str { v.as_str().unwrap_or("") }
 fn list(v: &Value) -> &[Value] { v.as_array().map_or(&[], |a| a) }
 /// The files a patch changes. It may sit inside other text, where its line ends are written as \n.
-pub fn patched(patch: &str) -> Vec<String> { re!(r"\*\*\* (?:Update|Add|Delete) File: (.+?)(?=\\n|\\r|[\r\n]|$)").captures_iter(patch).flatten().map(|m| m[1].trim().to_owned()).collect() }
+/// The files a patch names. A script that makes the patch has a piece of itself in that place, and that is not a name.
+pub fn patched(patch: &str) -> Vec<String> { re!(r"\*\*\* (?:Update|Add|Delete) File: (.+?)(?=\\n|\\r|[\r\n]|$)").captures_iter(patch).flatten().map(|m| m[1].trim().to_owned()).filter(|f| !f.contains("${") && !f.contains(['\'', '"', '`'])).collect() }
 
 /// Lines that can hold nothing of use are the largest ones, so they are recognized before being parsed.
 fn wanted(agent: Agent, line: &str) -> bool {
@@ -149,6 +150,7 @@ mod tests {
     }
     #[test]
     fn each_agents_log_is_understood() {
+        assert_eq!(patched("*** Add File: '+p+'\n*** Update File: src/+page.svelte\n"), ["src/+page.svelte"]);
         let said = |a, l: &str| lines_of(a, l).into_iter().map(|f| match f { Fact::Said { who, text, .. } => format!("{who:?} {text}"), Fact::Title { text, own } => format!("title {text} {own}"), Fact::Cwd(c) => format!("in {c}"), Fact::Auto => "auto".into() }).collect::<Vec<_>>();
         assert_eq!(said(Agent::Claude, r#"{"type":"assistant","cwd":"C:\\a","message":{"content":[{"type":"text","text":" Done "},{"type":"tool_use","name":"Bash","input":{"command":"npm test"}},{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\a\\b.ts"}}]}}"#), ["in C:\\a", "Agent Done", "Ran npm test", "File C:\\a\\b.ts"]);
         assert_eq!(said(Agent::Claude, r#"{"type":"user","entrypoint":"sdk-ts","message":{"content":"<command-name>x"}}"#), ["auto"]);

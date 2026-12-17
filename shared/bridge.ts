@@ -33,7 +33,7 @@ export type Stored = {
   off: string[]
   projects: { name: string; root: string; chats: number }[]
 }
-export type FileRow = { file: string; name: string; folder: string; /** Lines, when git knows them. */ added: number | null; removed: number | null }
+export type FileRow = { /** Clicking it shows it in Explorer. */ place?: boolean; file: string; name: string; folder: string; /** Lines, when git knows them. */ added: number | null; removed: number | null }
 export type FilesView = {
   root: string
   /** Null outside a git repository. */

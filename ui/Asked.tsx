@@ -5,7 +5,7 @@ export function Asked({ text, working }: { text: string; working: boolean }) {
   const [all, setAll] = useState(false)
   return (
     <button className={`asked ${all ? 'all' : ''}`} aria-expanded={all} title={all ? 'Show less' : 'Show all of it'} onClick={() => setAll(!all)}>
-      <span>{working ? 'Working on' : 'You asked'}</span><b>{text}</b>
+      <span>{working ? 'Working on' : 'You said'}</span><b>{text}</b>
     </button>
   )
 }

@@ -35,8 +35,9 @@ test('the header has a tab for each open session, and they stay when another pro
     for (let n = 1; n < 15; n++) await p.eval(`await bay.ask('create',{command:'ping -n 90 127.0.0.1',cwd:${JSON.stringify(dirs[0])}})`)
     const arrows = () => p.eval(`return [...document.querySelectorAll('.turn')].map(b=>!b.disabled).join()`)
     await until('more on the right', async () => (await arrows()) === 'false,true')
+    assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.bar .add, .bar .turn')].map(b=>{const r=b.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height)})`), ['28x28', '28x28', '28x28'], 'they keep their size')
     await p.shot(path.join(shots, 'tabs-many.png'))
-    for (let n = 0; n < 3; n++) { await p.eval(`document.querySelectorAll('.turn')[1].click()`); await sleep(600) }
+    for (let n = 0; n < 9 && (await arrows()).endsWith('true'); n++) { await p.eval(`document.querySelectorAll('.turn')[1].click()`); await sleep(600) }
     await until('the end', async () => (await arrows()) === 'true,false')
     await p.eval(`document.querySelector('[role=tablist] ~ [aria-label="New session in shop"]').click()`)
     await until('the new session box', () => p.eval(`return document.querySelector('#folder')?.value.endsWith('shop')`))

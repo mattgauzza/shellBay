@@ -31,7 +31,7 @@ export function Cut({ all, onOpen, onDrop, onClose }: { all: Was[]; onOpen(picke
           <section key={g[0].root}>
             <label className="check"><input type="checkbox" checked={g.some((w) => !off.has(w.id))} onChange={(e) => set(g, e.target.checked)} /><b title={g[0].root}>{g[0].project}</b></label>
             {g.map((w) => (
-              <label key={w.id} className="check was" title={w.chat?.agent === 'shell' ? w.chat.asked && 'It opens in its folder with this command typed in. Press Enter to run it.' : w.asked && `Last asked: ${w.asked.slice(0, 300)}`}>
+              <label key={w.id} className="check was" title={w.chat?.agent === 'shell' ? w.chat.asked && 'It opens in its folder with this command typed in. Press Enter to run it.' : w.asked && `You said: ${w.asked.slice(0, 300)}`}>
                 <input type="checkbox" checked={!off.has(w.id)} onChange={(e) => set([w], e.target.checked)} />
                 <span><span>{w.title}</span><span className="soft">{w.what}{w.asked && `. ${w.asked}`}</span></span>
                 {w.working && <em>Was working</em>}

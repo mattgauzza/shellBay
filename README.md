@@ -49,7 +49,7 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 - New session finds a project as you type its name. "New project" picks another folder.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.
 - A session or a whole project can be moved to its own window: drag it out of the list. Closing that window, or dragging it back onto the list, puts it back.
-- The line above the terminal shows what you last asked for. "Read" shows the chat as a page.
+- The line above the terminal shows the last thing you said. "Read" shows the chat as a page.
 
 **After a power cut or a Windows update**
 

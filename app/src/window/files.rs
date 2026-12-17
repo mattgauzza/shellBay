@@ -1,5 +1,5 @@
 //! What a session is working with: from the agent's log, and from git so that changes made by commands also show.
-use super::{open::{resolve, shown, viewable}, usage::Used};
+use super::{open::{built, resolve, shown, viewable}, usage::Used};
 use crate::{base::{home::{Homes, NO_WINDOW, homes}, logs::{Fact, Who, lines_of, log_of, patched, time}, text::is_chat_id, types::Agent}, re};
 use serde::Serialize;
 use serde_json::Value;
@@ -10,12 +10,16 @@ const MOST_READ: u64 = 96 << 20;
 const MOST_ROWS: usize = 40;
 const MOST_COUNTED: usize = 60;
 const MOST_SHOWN: usize = 12;
+/// How many files and folders are looked at outside git.
+const MOST_LOOKED: usize = 4000;
+/// Folders that tools fill by themselves.
+const MADE_BY_TOOLS: [&str; 12] = ["node_modules", "target", "build", "dist", "out", "bin", "obj", "__pycache__", "venv", "vendor", "coverage", "tmp"];
 const COUNT_SIZE: u64 = 2 << 20;
 
 #[derive(Clone)]
 pub struct Asked { pub agent: Agent, pub chat: Option<String>, pub cwd: String }
 #[derive(Serialize)]
-pub struct Row { file: String, name: String, folder: String, added: Option<u64>, removed: Option<u64> }
+pub struct Row { /** Clicking it shows it in Explorer. */ place: bool, file: String, name: String, folder: String, added: Option<u64>, removed: Option<u64> }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View { root: String, branch: Option<String>, changed: usize, added: u64, removed: u64, shown: Vec<Row>, edited: Vec<Row>, read: Vec<Row>, others: Vec<Row>, more: usize, reads_known: bool }
@@ -89,13 +93,36 @@ fn decoded(t: &str) -> String {
     }
     String::from_utf8(out).unwrap_or_else(|_| t.into())
 }
+/// With the few variables that stand for a person's folders filled in.
+fn in_full(t: &str) -> String {
+    let Some(m) = re!(r"(?i)^%(temp|tmp|userprofile|localappdata|appdata)%(?=[\\/]|$)").captures(t).ok().flatten() else { return t.into() };
+    std::env::var(m[1].to_uppercase()).map_or_else(|_| t.into(), |v| format!("{v}{}", &t[m[0].len()..]))
+}
+/// Files that changed in a folder since then, the latest first. This is for folders without git, and for agents that write files in ways their log does not show.
+fn touched(root: &Path, since: i64) -> Vec<PathBuf> {
+    // a whole drive or a person's own folder has everything in it
+    if since == 0 || root.parent().is_none() || root == crate::base::home::user_folder() { return vec![] }
+    let (mut found, mut folders, mut left) = (vec![], std::collections::VecDeque::from([root.to_owned()]), MOST_LOOKED);
+    while let Some(d) = folders.pop_front() {
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            left -= 1;
+            if left == 0 { folders.clear(); break }
+            let (name, Ok(m)) = (e.file_name().to_string_lossy().to_lowercase(), e.metadata()) else { continue };
+            if name.starts_with('.') || m.is_symlink() { continue }
+            if m.is_dir() { if !MADE_BY_TOOLS.contains(&name.as_str()) { folders.push_back(e.path()) } }
+            else if let Some(t) = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t| t.as_millis() as i64).filter(|t| *t >= since) { found.push((t, e.path())) }
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    found.into_iter().map(|f| f.1).collect()
+}
 /// Files an agent points to in what it says, in order, and whether that alone makes them worth a look.
 fn pointed(agent: Agent, line: &str, cwd: &Path) -> Vec<(PathBuf, bool)> {
     let mut out: Vec<(usize, PathBuf, bool)> = vec![];
     for f in lines_of(agent, line) {
         let Fact::Said { who: Who::Agent, text, .. } = f else { continue };
         let text = text.as_str();
-        let mut add = |t: &str, at: usize, linked: bool| {
+        let mut add = |t: &str, at: usize, linked: bool, whole: bool| {
             let t = t.trim();
             let t = if t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:")) {
                 let Some(p) = tauri::Url::parse(t).ok().and_then(|u| u.to_file_path().ok()) else { return };
@@ -103,13 +130,16 @@ fn pointed(agent: Agent, line: &str, cwd: &Path) -> Vec<(PathBuf, bool)> {
             } else if linked { decoded(t) } else { t.into() };
             // an address, or a file on another PC. A single letter is a drive.
             if re!(r"(?i)^[\\/]{2}|^[a-z][a-z0-9+.-]+:").is_match(&t).unwrap_or(true) { return }
+            let t = in_full(&t);
             let file = resolve(cwd, &re!(r"(\.\w+):\d+(:\d+)?$").replace(&t, "$1"));
-            if viewable(&file) { let sure = linked || shown(&file); out.push((at, file, sure)) }
+            // a folder only counts when it is meant as one: linked, or set apart as code
+            let folder = whole && !viewable(&file) && !built(&file) && file.is_dir() && file != cwd;
+            if viewable(&file) || built(&file) || folder { let sure = linked || shown(&file); out.push((at, file, sure)) }
         };
-        for m in re!(r"\]\((?:<([^>\n]+)>|([^)\s]+))\)").captures_iter(text).flatten() { if let Some(g) = m.get(1).or_else(|| m.get(2)) { add(g.as_str(), g.start(), true) } }
-        for m in re!(r"`([^`\n]{3,300})`").captures_iter(text).flatten() { add(&m[1], m.get(0).map_or(0, |g| g.start()), false) }
-        for m in re!(r#"[A-Za-z]:[\\/][^<>:"|?*\n\r`]{1,300}?\.[A-Za-z0-9]{2,10}(?![\w.\\/])"#).find_iter(text).flatten() { add(m.as_str(), m.start(), false) }
-        for m in re!(r"(?<![\w\\/:])(?:~[\\/]|\.{1,2}[\\/])?(?:[\w@.+-]{1,120}[\\/]){0,40}[\w@+-][\w@.+-]{0,120}\.[A-Za-z]\w{0,9}(?![\w\\/])").find_iter(text).flatten() { add(m.as_str(), m.start(), false) }
+        for m in re!(r"\]\((?:<([^>\n]+)>|([^)\s]+))\)").captures_iter(text).flatten() { if let Some(g) = m.get(1).or_else(|| m.get(2)) { add(g.as_str(), g.start(), true, true) } }
+        for m in re!(r"`([^`\n]{3,300})`").captures_iter(text).flatten() { add(&m[1], m.get(0).map_or(0, |g| g.start()), false, true) }
+        for m in re!(r#"[A-Za-z]:[\\/][^<>:"|?*\n\r`]{1,300}?\.[A-Za-z0-9]{2,10}(?![\w.\\/])"#).find_iter(text).flatten() { add(m.as_str(), m.start(), false, false) }
+        for m in re!(r"(?<![\w\\/:])(?:~[\\/]|\.{1,2}[\\/])?(?:[\w@.+-]{1,120}[\\/]){0,40}[\w@+-][\w@.+-]{0,120}\.[A-Za-z]\w{0,9}(?![\w\\/])").find_iter(text).flatten() { add(m.as_str(), m.start(), false, false) }
     }
     out.sort_by_key(|x| x.0);
     out.into_iter().map(|(_, f, s)| (f, s)).collect()
@@ -126,24 +156,25 @@ impl Watch {
         let mut uses: Vec<&Use> = log.as_ref().map_or(vec![], |l| l.uses.values().collect());
         uses.sort_by_key(|u| std::cmp::Reverse(u.at));
         let wrote: HashSet<String> = uses.iter().filter(|u| u.edit).map(|u| key(&u.file)).collect();
-        let mut points: Vec<&Pointed> = log.as_ref().map_or(vec![], |l| l.shown.values().filter(|p| p.sure || wrote.contains(&key(&p.file)) || l.began > 0 && changed_since(&p.file, l.began)).collect());
+        let mut points: Vec<&Pointed> = log.as_ref().map_or(vec![], |l| l.shown.values().filter(|p| p.sure || wrote.contains(&key(&p.file)) || l.began > 0 && changed_since(&p.file, l.began, p.file.is_dir())).collect());
         points.sort_by_key(|p| std::cmp::Reverse(p.at));
         let root = repo.as_ref().map_or(cwd, |r| &r.root);
         let changes: &[Change] = repo.as_ref().map_or(&[], |r| &r.changes);
         let by: HashMap<String, &Change> = changes.iter().map(|c| (key(&c.file), c)).collect();
         let row = |file: &Path| {
             let (c, folder) = (by.get(&key(file)), file.parent().unwrap_or(file));
-            Row { file: file.display().to_string(), name: name(file), folder: inside(root, folder).unwrap_or_else(|| folder.display().to_string()), added: c.and_then(|c| c.added), removed: c.and_then(|c| c.removed) }
+            Row { place: built(file) || file.is_dir(), file: file.display().to_string(), name: name(file), folder: inside(root, folder).unwrap_or_else(|| folder.display().to_string()), added: c.and_then(|c| c.added), removed: c.and_then(|c| c.removed) }
         };
-        let shown: Vec<&Path> = points.iter().filter(|p| p.file.is_file()).take(MOST_SHOWN).map(|p| p.file.as_path()).collect();
+        let shown: Vec<&Path> = points.iter().filter(|p| p.file.exists()).take(MOST_SHOWN).map(|p| p.file.as_path()).collect();
         let listed: HashSet<String> = wrote.into_iter().chain(shown.iter().map(|f| key(f))).collect();
-        let others: Vec<&Change> = changes.iter().filter(|c| !listed.contains(&key(&c.file))).collect();
+        let loose = if repo.is_none() { log.as_ref().map_or(vec![], |l| touched(cwd, l.began)) } else { vec![] };
+        let others: Vec<&Path> = changes.iter().map(|c| c.file.as_path()).chain(loose.iter().map(PathBuf::as_path)).filter(|f| !listed.contains(&key(f))).collect();
         View {
             root: root.display().to_string(), branch: repo.as_ref().map(|r| r.branch.clone()), changed: changes.len(), added: changes.iter().filter_map(|c| c.added).sum(), removed: changes.iter().filter_map(|c| c.removed).sum(),
             shown: shown.iter().map(|f| row(f)).collect(),
             edited: uses.iter().filter(|u| u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
             read: uses.iter().filter(|u| !u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
-            others: others.iter().take(MOST_ROWS).map(|c| row(&c.file)).collect(), more: others.len().saturating_sub(MOST_ROWS), reads_known: matches!(q.agent, Agent::Claude | Agent::Copilot),
+            others: others.iter().take(MOST_ROWS).map(|f| row(f)).collect(), more: others.len().saturating_sub(MOST_ROWS), reads_known: matches!(q.agent, Agent::Claude | Agent::Copilot),
         }
     }
 
@@ -202,7 +233,7 @@ impl Log {
     }
 }
 /// A file made by a command is not in the log as written, but its own time tells.
-fn changed_since(file: &Path, at: i64) -> bool { fs::metadata(file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|t| t.as_millis() as i64 >= at) }
+fn changed_since(file: &Path, at: i64, made: bool) -> bool { fs::metadata(file).and_then(|m| if made { m.created() } else { m.modified() }).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|t| t.as_millis() as i64 >= at) }
 fn name(file: &Path) -> String { file.file_name().unwrap_or_default().to_string_lossy().into() }
 /// A folder as seen from the project's, with capitals not counting. None when it is somewhere else.
 fn inside(root: &Path, folder: &Path) -> Option<String> {
@@ -333,6 +364,19 @@ mod tests {
         File::options().write(true).open(work.join("old.csv")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)).unwrap();
         fs::write(&log, fs::read_to_string(&log).unwrap() + &say("The draft is `draft.csv`, made from old.csv").replacen('{', r#"{"timestamp":"2026-01-01T00:00:00.000Z","#, 1)).unwrap();
         assert_eq!(names(&watch.look_in(&q, &at).shown), ["/draft.csv", "/notes.md", "/my shot.png"]);
+        // what it built, and a folder it made. One that was there before is only named
+        fs::write(work.join("App.apk"), "x").unwrap();
+        fs::create_dir(work.join("inbox")).unwrap();
+        fs::write(&log, fs::read_to_string(&log).unwrap() + &say("Install `App.apk`. Reports arrive in the `inbox` folder. See run.mjs")).unwrap();
+        let v = watch.look_in(&q, &at);
+        assert_eq!((names(&v.shown)[..3].to_vec(), v.shown[0].place, v.shown[2].place), (vec!["/inbox".into(), "/App.apk".into(), "/draft.csv".into()], true, false));
+        // without git, what changed since the chat began is listed
+        let plain = dir.join("plain");
+        for d in ["src", "node_modules"] { fs::create_dir_all(plain.join(d)).unwrap(); fs::write(plain.join(d).join("made.js"), "x").unwrap() }
+        fs::write(plain.join("old.js"), "x").unwrap();
+        File::options().write(true).open(plain.join("old.js")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)).unwrap();
+        assert_eq!(touched(&plain, 1_700_000_000_000), [plain.join("src").join("made.js")]);
+        assert!(touched(&plain, 0).is_empty());
         // the same folder through a link
         let link = dir.join("link");
         assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&work).output().unwrap().status.success());

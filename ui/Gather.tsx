@@ -21,7 +21,7 @@ export function Gather({ chats, onMove, onClose }: { chats: RecentChat[]; onMove
           <section key={l[0].projectRoot}>
             <b title={l[0].projectRoot}>{l[0].project}</b>
             {l.map((c) => (
-              <label key={c.chatId} className="check was" title={c.asked && `Last asked: ${c.asked.slice(0, 300)}`}>
+              <label key={c.chatId} className="check was" title={c.asked && `You said: ${c.asked.slice(0, 300)}`}>
                 <input type="checkbox" disabled={!!held(c)} checked={!held(c) && !off.has(c.chatId)} onChange={(e) => set(c, e.target.checked)} />
                 <span><span>{c.title}</span><span className="soft">{agentName(c)}{c.place === 'app' && ', in the Claude app'}{c.auto && ', started by a script or schedule'}{c.asked && `. ${c.asked}`}</span></span>
                 {held(c) && <em>{held(c)}</em>}

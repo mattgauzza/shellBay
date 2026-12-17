@@ -164,10 +164,10 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .tab.before::after, .tab.after::after { content: ''; position: absolute; top: 4px; bottom: 4px; width: 2px; background: var(--amber) }
 .tab.before::after { left: -2px }
 .tab.after::after { right: -2px }
-.bar .turn { flex: none; width: 26px; min-height: 28px; margin-bottom: 3px; border-radius: 50% }
+.bar .turn { flex: none; width: 28px; height: 28px; min-height: 0; margin-bottom: 3px; border-radius: 50% }
 .bar .turn:hover:enabled { background: var(--edge) }
 .bar .turn:disabled { opacity: .3 }
-.bar .add { width: 28px; min-height: 28px; margin: 0 48px 3px 0; border-radius: 50% }
+.bar .add { flex: none; width: 28px; height: 28px; min-height: 0; margin: 0 48px 3px 0; border-radius: 50% }
 .address { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; background: var(--on) }
 .address span { flex: 1; min-width: 0; height: 26px; padding: 0 12px; border-radius: 13px; background: var(--side); color: var(--soft); font-size: 13px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text }
 .address .open { min-height: 26px; border: 0; border-radius: 13px; background: var(--blue); color: var(--term); font-size: 13px; font-weight: 600 }

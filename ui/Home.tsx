@@ -69,7 +69,7 @@ export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick,
             {lately.map((p) => (
               <div key={p.key} className="card">
                 <h3 title={p.root}><button onClick={() => onProject(p.root)}>{p.name}</button><button className="link" onClick={() => onMore(p.root)} aria-label={`More from ${p.name}`}>More</button></h3>
-                {p.past.slice(0, SHORT).map((c) => <button key={c.chatId} className="one past-one" title={c.asked ? `Last asked: ${c.asked.slice(0, 300)}` : c.cwd} onClick={() => onOpen(c)}><b>{c.title || 'Untitled'}</b><em>{opening === c.chatId ? 'Opening' : ago(c.at)}</em></button>)}
+                {p.past.slice(0, SHORT).map((c) => <button key={c.chatId} className="one past-one" title={c.asked ? `You said: ${c.asked.slice(0, 300)}` : c.cwd} onClick={() => onOpen(c)}><b>{c.title || 'Untitled'}</b><em>{opening === c.chatId ? 'Opening' : ago(c.at)}</em></button>)}
               </div>
             ))}
           </div>

@@ -1,6 +1,6 @@
 //! Opening files and addresses outside shellBay.
 use crate::{base::home::user_folder, re};
-use std::{ffi::OsStr, os::windows::ffi::OsStrExt, path::{Component, Path, PathBuf}, process::Command, ptr::{null, null_mut}};
+use std::{ffi::OsStr, os::windows::{ffi::OsStrExt, process::CommandExt}, path::{Component, Path, PathBuf}, process::Command, ptr::{null, null_mut}};
 use windows_sys::Win32::UI::{Shell::{ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocIsDangerous, AssocQueryStringW, ShellExecuteW}, WindowsAndMessaging::SW_SHOWNORMAL};
 
 fn wide(s: impl AsRef<OsStr>) -> Vec<u16> { s.as_ref().encode_wide().chain([0]).collect() }
@@ -31,10 +31,14 @@ const SHOWN: &str = " png jpg jpeg gif webp bmp svg tif tiff heic avif pdf docx 
 const MAYBE: &str = " html htm md txt csv tsv ";
 /// Programs of some kind. Windows' own list of dangerous kinds leaves most of them out.
 const RUNS: &str = " py pyw pyz js jse mjs cjs ts ps1 psm1 sh bash rb pl php jar ahk lua go rs jnlp application appref-ms diagcab diagcfg diagpkg ";
+/// What an agent builds for a person. It is shown in its folder and never opened, because some of these run.
+const BUILT: &str = " apk aab ipa exe msi msix appx zip 7z rar tar gz tgz whl nupkg vsix iso dmg deb rpm crx xpi ttf otf woff2 stl step 3mf blend glb gltf ";
 fn kind(file: &Path) -> String { format!(" {} ", file.extension().unwrap_or_default().to_string_lossy().to_lowercase()) }
 pub fn shown(file: &Path) -> bool { SHOWN.contains(&kind(file)) }
 /// True for pictures, documents, sound and video on this PC. Never for anything that runs when opened.
 pub fn viewable(file: &Path) -> bool { on_this_pc(file) && (shown(file) || MAYBE.contains(&kind(file))) }
+
+pub fn built(file: &Path) -> bool { on_this_pc(file) && BUILT.contains(&kind(file)) }
 
 fn execute(what: &OsStr) -> bool {
     let (verb, what) = (wide("open"), wide(what));
@@ -55,8 +59,15 @@ fn system(name: &str) -> PathBuf { PathBuf::from(std::env::var_os("SystemRoot").
 /// The file itself, when the name is a link.
 fn real(file: &Path) -> Option<PathBuf> { std::fs::canonicalize(file).ok().map(|f| PathBuf::from(f.display().to_string().trim_start_matches(r"\\?\"))).filter(|f| on_this_pc(f)) }
 
+/// Shows a file in its folder, or a folder.
+fn reveal(file: &Path) {
+    if file.is_dir() { return folder(file) }
+    let explorer = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("explorer.exe");
+    let _ = Command::new(explorer).raw_arg(format!("/select,\"{}\"", file.display())).spawn();
+}
 /// Opens a picture or document with what Windows uses for it, or asks which program to use.
 pub fn view(file: &Path, ask: bool) -> Result<(), String> {
+    if let Some(r) = real(file).filter(|r| r.is_dir() || built(r) || built(file)) { reveal(&r); return Ok(()) }
     // a link could lead to a program or to another PC
     let Some(real) = real(file).filter(|r| viewable(r) && viewable(file)) else { return Err("That file cannot be opened from here".into()) };
     if ask || !execute(real.as_os_str()) { let _ = Command::new(system("OpenWith.exe")).arg(&real).spawn(); }

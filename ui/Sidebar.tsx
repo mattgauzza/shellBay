@@ -131,13 +131,13 @@ export function Sidebar(p: Props) {
   }
 
   const other = (c: RecentChat) => (
-    <button key={c.chatId} className="session out-one" aria-current={p.watched === c.chatId ? true : undefined} title={`Look at it in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onWatch(c)}>
+    <button key={c.chatId} className="session out-one" aria-current={p.watched === c.chatId ? true : undefined} title={`Look at it in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onWatch(c)}>
       <i className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} /><b>{c.title}</b>
       <span className="under"><span>{agentName(c)}, {c.place === 'app' ? 'in the Claude app' : 'another terminal'}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{ELSEWHERE[c.elsewhere ?? 'open']}</em>}</span>
     </button>
   )
   const past = (c: Hit) => (
-    <button key={c.chatId} className="session past-one" title={`${isCommand(c) ? 'Run again' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nLast asked: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onOpen(c)}>
+    <button key={c.chatId} className="session past-one" title={`${isCommand(c) ? 'Run again' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onOpen(c)}>
       <b>{c.title || 'Untitled'}</b>{p.opening === c.chatId ? OPENING : <em>{ago(c.at)}</em>}
     </button>
   )

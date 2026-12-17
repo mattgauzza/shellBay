@@ -66,7 +66,8 @@ impl Windows {
             if let Entry::Vacant(e) = self.inner.lock().unwrap().making.entry(name.clone()) { e.insert(false); break }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let label = self.make(own.clone(), at);
+        // the browser part of a copy that just ended can still be closing, and no window can be made until it is gone
+        let label = (0..40).find_map(|n| { if n > 0 { std::thread::sleep(Duration::from_millis(500)) } self.make(own.clone(), at) });
         let unwanted = self.inner.lock().unwrap().making.remove(&name) == Some(true);
         if let (true, Some(own)) = (unwanted, own) { self.close(&own) }
         label
@@ -77,7 +78,7 @@ impl Windows {
         let (label, page) = (if own.is_some() { format!("w{n}") } else { format!("main{n}") }, own.as_ref().map_or_else(|| "index.html".into(), |o| format!("index.html#{}", o.replace('\\', "/"))));
         let win = WebviewWindowBuilder::new(&self.app, &label, WebviewUrl::App(page.into())).title("shellBay").decorations(false).visible(false).focused(false).min_inner_size(480., 320.)
             .background_color(tauri::window::Color(0x22, 0x33, 0x3f, 0xff)).data_directory(self.data.clone()).disable_drag_drop_handler()
-            .on_navigation(|u| u.scheme() == "tauri" || u.host_str() == Some("tauri.localhost")).on_new_window(|_, _| NewWindowResponse::Deny).build().ok()?;
+            .on_navigation(|u| u.scheme() == "tauri" || u.host_str() == Some("tauri.localhost")).on_new_window(|_, _| NewWindowResponse::Deny).build().inspect_err(|e| eprintln!("no window yet: {e}")).ok()?;
         harden(&win);
         let hwnd = win.hwnd().ok()?.0 as HWND;
         if self.quiet { unseen(hwnd) }

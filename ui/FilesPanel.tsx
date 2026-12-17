@@ -80,7 +80,7 @@ export function FilesPanel({ session, busy, tab, onTab: turn, helpers, helper, o
             <section>
               <h3>To look at</h3>
               {view.shown.map((f) => (
-                <button key={f.file} className="file" title={`Open ${f.file}\nRight-click to choose the program`} onClick={() => show(f.file)} onContextMenu={(e) => { e.preventDefault(); show(f.file, true) }}><b>{f.name}</b><span>{f.folder}</span></button>
+                <button key={f.file} className="file" title={f.place ? `Show ${f.file} in Explorer` : `Open ${f.file}\nRight-click to choose the program`} onClick={() => show(f.file)} onContextMenu={(e) => { e.preventDefault(); show(f.file, !f.place) }}><b>{f.name}</b><span>{f.folder}</span></button>
               ))}
             </section>
           )}
