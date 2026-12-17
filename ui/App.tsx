@@ -268,7 +268,7 @@ export function App({ info }: { info: Info }) {
   // one that goes on by itself, or that has its own banner, is no reason to ask
   const left = offered.filter((w) => !(w.session && w.session.id === now?.id && goesOn(now))), asks = left.length > 1 || !!left[0]?.chat
   useEffect(() => { if (epoch && asks && !asking.current) { asking.current = true; showPage('home') } }, [epoch, asks])
-  const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null)
+  const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null, info.version, update?.version)
   useEffect(() => { if (update?.failed) setToast({ text: 'The update could not be installed. Try again.' }) }, [update])
   /** Who the chat on screen is signed in as. */
   const [emails, setEmails] = useState<Record<string, string>>({}), own = now?.agent === 'claude' && !now.remote
@@ -313,7 +313,7 @@ export function App({ info }: { info: Info }) {
           {!alone && (
             <div className="title-tools">
               {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={() => bay.installUpdate()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
-              <Bell news={news} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
+              <Bell news={news} onUpdate={() => bay.installUpdate()} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
               <button className="tool" aria-label="Support shellBay" title="Support shellBay" onClick={() => setSupport(true)}><Heart /></button>
               <button className="tool gear" aria-label="Settings" title="Settings" aria-pressed={page === 'settings'} onClick={() => showPage('settings')}>{PAGES.settings.icon}</button>
             </div>

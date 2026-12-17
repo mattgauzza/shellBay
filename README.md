@@ -72,7 +72,7 @@ Choose which account a session uses when you start it.
 - Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for. Below that are the projects you worked in lately.
 - "Bring them in" moves Claude chats from other terminals into shellBay, and closes the windows that leaves empty.
 - Right-click a folder in Explorer and choose "Open Project in shellBay" to go to that page. In Windows 11 it's under "Show more options". You can turn it off in Settings.
-- The bell at the top lists what asked for you, finished or failed while you were looking at something else.
+- The bell at the top lists what asked for you, finished or failed while you were looking at something else. A new version of shellBay shows up there too.
 
 **Sessions**
 

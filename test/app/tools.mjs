@@ -51,6 +51,27 @@ test('a project is found by typing, and the bell keeps what happened meanwhile',
     await until('the session', () => p.eval(`return document.querySelector('[data-session="${bad}"]').getAttribute('aria-current')==='true'`))
     assert.deepEqual([await count(), await p.eval(`return !!document.querySelector('.news')`)], ['', false])
 
+    // a new version is news too, once for each version
+    const offer = (version) => p.eval(`shellbayHear({t:'update',version:'${version}'})`), listed = () => p.eval(`return [...document.querySelectorAll('.news div button')].map(b=>b.innerText).filter(t=>/^shellBay /.test(t))`)
+    const bell = () => p.eval(`document.querySelector('.bell .tool').click()`)
+    await p.eval(`window.installs=0;bay.installUpdate=()=>{window.installs++}`)
+    await offer('99.0.0'); await until('the bell', async () => await count() === '1')
+    await bell(); assert.match((await listed()).join(), /^shellBay 99\.0\.0 is ready\s+now\s+Click to update\. Your sessions keep running\.$/)
+    await sleep(300); await p.shot(path.join(shots, 'bell-update.png'))
+    await bell(); await offer('99.0.0'); await sleep(300)
+    assert.equal(await count(), '', 'it was told already')
+    const again = async () => { await p.eval(`window.old=1;setTimeout(()=>location.reload(),50)`); await until('the window again', () => p.eval(`return !window.old&&document.querySelectorAll('[data-session]').length===2`)) }
+    await again(); await offer('99.0.0'); await sleep(300)
+    assert.equal(await count(), '', 'nor when the window opens again')
+    await bell(); assert.equal((await listed()).length, 1); await bell()
+    await p.eval(`localStorage.setItem('news-version','0.0.1 99.0.0')`); await again(); await sleep(300)
+    await bell(); assert.deepEqual(await listed(), [], 'it is installed'); await bell()
+    await p.eval(`window.installs=0;bay.installUpdate=()=>{window.installs++}`)
+    await offer('99.0.1'); await until('the next one', async () => await count() === '1')
+    await bell(); assert.equal((await listed()).length, 1, 'only the newest is offered')
+    await p.eval(`[...document.querySelectorAll('.news div button')].find(b=>/^shellBay/.test(b.innerText)).click()`)
+    assert.equal(await p.eval(`return window.installs`), 1)
+
     // the panel on the right is as wide as someone wants it
     const wide = () => p.eval(`return document.querySelector('.files')?.offsetWidth ?? 0`)
     const drag = (by) => p.eval(`const e=document.querySelector('.files .edge'),r=e.getBoundingClientRect(),x=r.left+3,y=r.top+200,f=(t,x)=>new PointerEvent(t,{pointerId:1,clientX:x,clientY:y,bubbles:true});e.setPointerCapture=()=>{};e.dispatchEvent(f('pointerdown',x));e.dispatchEvent(f('pointermove',x+(${by})));await new Promise(r=>setTimeout(r,100));e.dispatchEvent(f('lostpointercapture',x))`)

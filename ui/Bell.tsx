@@ -3,12 +3,12 @@ import type { RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 
 type News = { key: string; /** The session, or a chat in another terminal. */ id: string; outside?: boolean; title: string; project: string; text: string; needs: boolean; at: number; unread: boolean }
-const KEPT = 50, NAME = 'news'
+const KEPT = 50, NAME = 'news', TOLD = 'news-version', UPDATE = 'update'
 const read = (): News[] => { try { const l = JSON.parse(localStorage.getItem(NAME) ?? '[]'); return Array.isArray(l) ? l : [] } catch { return [] } }
 const ago = (at: number) => { const m = Math.floor((Date.now() - at) / 60_000); return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d` }
 
 /** What happened while the person was looking at something else: who asked, who finished, and what ended with an error. */
-export function useNews(sessions: Session[], outside: RecentChat[], seen: string | null) {
+export function useNews(sessions: Session[], outside: RecentChat[], seen: string | null, running: string, version: string | undefined) {
   const [list, setList] = useState(read), before = useRef<Map<string, string> | null>(null), chats = useRef(new Map<string, string>())
   useEffect(() => { localStorage.setItem(NAME, JSON.stringify(list)) }, [list])
   const add = (n: Omit<News, 'key' | 'at' | 'unread'>, unread: boolean) => setList((l) => [{ ...n, at: Date.now(), key: `${n.id} ${Date.now()}`, unread }, ...l.filter((x) => x.id !== n.id)].slice(0, KEPT))
@@ -33,6 +33,14 @@ export function useNews(sessions: Session[], outside: RecentChat[], seen: string
     chats.current = now
     for (const c of outside) if (was.get(c.chatId) === 'working' && c.elsewhere === 'open') add({ id: c.chatId, outside: true, title: c.title, project: c.project, needs: false, text: 'Stopped working, in another terminal' }, true)
   }, [outside])
+  // a version is told once, and goes from the list when it is installed
+  useEffect(() => {
+    const told = localStorage.getItem(TOLD)
+    if (told && told.split(' ')[0] !== running) { localStorage.removeItem(TOLD); setList((l) => l.filter((n) => n.id !== UPDATE)) }
+    if (!version || told === `${running} ${version}`) return
+    localStorage.setItem(TOLD, `${running} ${version}`)
+    add({ id: UPDATE, title: `shellBay ${version} is ready`, project: '', needs: false, text: 'Click to update. Your sessions keep running.' }, true)
+  }, [version])
   // looking at it is reading it
   useEffect(() => {
     const look = () => { if (seen && document.hasFocus()) setList((l) => (l.some((n) => n.unread && n.id === seen) ? l.map((n) => (n.id === seen ? { ...n, unread: false } : n)) : l)) }
@@ -43,7 +51,7 @@ export function useNews(sessions: Session[], outside: RecentChat[], seen: string
   return { list, readAll: () => setList((l) => (l.some((n) => n.unread) ? l.map((n) => ({ ...n, unread: false })) : l)), clear: () => setList([]) }
 }
 
-export function Bell({ news, onPick }: { news: ReturnType<typeof useNews>; onPick(n: { id: string; outside?: boolean }): void }) {
+export function Bell({ news, onPick, onUpdate }: { news: ReturnType<typeof useNews>; onPick(n: { id: string; outside?: boolean }): void; onUpdate(): void }) {
   const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), unread = news.list.filter((n) => n.unread).length
   const close = () => { setOpen(false); news.readAll() }
   useEffect(() => {
@@ -63,11 +71,11 @@ export function Bell({ news, onPick }: { news: ReturnType<typeof useNews>; onPic
       {open && (
         <div className="news" role="dialog" aria-label="Notifications">
           <header><h2>Notifications</h2>{news.list.length > 0 && <button className="link" onClick={news.clear}>Clear</button>}</header>
-          {!news.list.length && <p>Nothing yet. When an agent needs you or finishes, it shows up here.</p>}
+          {!news.list.length && <p>Nothing yet. When an agent needs you or finishes, or shellBay has an update, it shows up here.</p>}
           <div>
             {news.list.map((n) => (
-              <button key={n.key} className={n.unread ? 'unread' : ''} onClick={() => { close(); onPick(n) }}>
-                <b>{n.title}</b><em>{ago(n.at)}</em><span className={n.needs ? 'needs' : ''}>{n.text}</span><span>{n.project}</span>
+              <button key={n.key} className={n.unread ? 'unread' : ''} onClick={() => { close(); if (n.id === UPDATE) onUpdate(); else onPick(n) }}>
+                <b>{n.title}</b><em>{ago(n.at)}</em><span className={n.needs ? 'needs' : ''}>{n.text}</span>{n.project && <span>{n.project}</span>}
               </button>
             ))}
           </div>
