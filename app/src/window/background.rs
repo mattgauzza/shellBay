@@ -1,0 +1,122 @@
+//! Programs that an agent left running: a server, a watcher, a long job. They have no window and belong to no terminal, so nothing else shows them.
+use super::outside::{self, AGENTS, SHELLS};
+use crate::base::{home::user_folder, win::{self, Port, Processes}};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, io::{Read, Write}, net::{TcpStream, ToSocketAddrs}, path::Path, time::Duration};
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Program {
+    pid: u32,
+    /// As text, because it is too large a number for the window.
+    began: String,
+    at: i64,
+    /// The command, without passwords or keys.
+    runs: String,
+    folder: String,
+    /// Which of the projects that were asked about it is in.
+    root: String,
+    ports: Vec<Port>,
+    memory: u64,
+}
+#[derive(Deserialize)]
+pub struct Which { pid: u32, began: String, root: String }
+
+/// Something without a port counts once it has run for this long.
+const LASTS_MS: i64 = 60_000;
+/// Helpers that programs keep for themselves and that nobody started on purpose.
+const OWN: [&str; 4] = ["conhost.exe", "git.exe", "openconsole.exe", "explorer.exe"];
+fn is(name: &str, all: &[&str]) -> bool { all.iter().any(|n| n.eq_ignore_ascii_case(name)) }
+
+/// The programs that run by themselves in these projects, the latest first.
+pub fn list(roots: &[String], keeper: Option<u32>) -> Vec<Program> {
+    // everything is in a whole drive or in a person's own folder
+    let roots: Vec<&String> = roots.iter().filter(|r| { let p = Path::new(r); p.is_absolute() && p.parent().is_some() && p != user_folder() }).collect();
+    if roots.is_empty() { return vec![] }
+    let root_of = |folder: &str| {
+        let f = folder.to_lowercase();
+        roots.iter().filter(|r| { let r = r.to_lowercase(); f == r || f.strip_prefix(&r).is_some_and(|rest| rest.starts_with('\\')) }).max_by_key(|r| r.len()).map(|r| (*r).clone())
+    };
+    let (all, ports) = (Processes::now(), win::ports());
+    let agent = |p: u32| all.name(p).is_some_and(|n| AGENTS.iter().any(|a| a.0.eq_ignore_ascii_case(n)));
+    let mut found: BTreeMap<u32, Vec<Port>> = all.all().filter(|p| all.alone(*p)).map(|p| (p, vec![])).collect();
+    for (pid, open) in ports {
+        let above = all.above(pid);
+        // in a terminal it is what that terminal runs, which is listed already. Under an agent, or by itself, it is not
+        let at = if above.iter().any(|p| agent(*p)) { pid } else { above.last().copied().unwrap_or(pid) };
+        let to = found.entry(at).or_default();
+        for p in open { if !to.iter().any(|t| t.port == p.port) { to.push(p) } }
+    }
+    let (tops, shown) = (outside::tops(), win::with_windows());
+    let mut out: Vec<Program> = found.into_iter().filter_map(|(pid, mut ports)| {
+        let name = all.name(pid)?;
+        if Some(pid) == keeper || agent(pid) || is(name, &OWN) || name.to_lowercase().starts_with("shellbay") { return None }
+        let folder = win::folder_of(pid)?;
+        let root = root_of(&folder)?;
+        let shell = SHELLS.iter().any(|s| s.0.eq_ignore_ascii_case(name));
+        // what has a window is seen already
+        if ports.is_empty() && shown.contains(&pid) || shell && outside::window_of(pid, &all, &tops).is_some() { return None }
+        // an agent that runs by itself is a session
+        if all.under(pid).into_iter().any(agent) { return None }
+        let runs = if shell {
+            // what the shells in it are there for
+            let inner = all.under(pid).into_iter().find(|p| all.name(*p).is_some_and(|n| !is(n, &OWN) && !SHELLS.iter().any(|s| s.0.eq_ignore_ascii_case(n))))?;
+            outside::as_typed(&win::command_of(inner)?)
+        } else { outside::as_typed(&win::command_of(pid)?) };
+        if runs.is_empty() { return None }
+        ports.sort_by_key(|p| p.port);
+        let began = win::started(pid)?;
+        // commands of an agent come and go by themselves
+        if ports.is_empty() && crate::base::now() - win::unix(began) < LASTS_MS { return None }
+        Some(Program { pid, began: began.to_string(), at: win::unix(began), runs, folder, root, ports, memory: win::load_in(pid, &all).map_or(0, |l| l.memory()) })
+    }).collect();
+    out.sort_by_key(|p| std::cmp::Reverse(p.at));
+    out
+}
+
+/// Ends one of them with everything it started. Only what is in the list can be ended, and only as the one that was seen.
+pub fn stop(w: &Which, keeper: Option<u32>) -> bool {
+    if !list(std::slice::from_ref(&w.root), keeper).iter().any(|p| p.pid == w.pid && p.began == w.began) { return false }
+    win::end_tree(w.pid);
+    win::started(w.pid).map(|b| b.to_string()).as_deref() != Some(&w.began)
+}
+
+/// The web address of a port, after asking it whether it speaks plainly. None when nobody answers.
+pub fn address(host: &str, port: u16) -> Option<String> {
+    let wait = Duration::from_millis(1500);
+    let mut to = (host, port).to_socket_addrs().ok()?.find_map(|a| TcpStream::connect_timeout(&a, wait).ok())?;
+    let _ = (to.set_read_timeout(Some(wait)), to.set_write_timeout(Some(wait)));
+    let mut said = [0; 5];
+    let plain = write!(to, "GET / HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n").is_ok() && match to.read_exact(&mut said) {
+        Ok(()) => &said == b"HTTP/",
+        // a slow page is still a page. One that hangs up wants to be spoken to in secret
+        Err(e) => matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+    };
+    let host = if host.contains(':') { format!("[{host}]") } else { host.into() };
+    Some(format!("{}://{host}:{port}", if plain { "http" } else { "https" }))
+}
+
+#[test]
+fn a_program_left_running_is_found_and_stopped() {
+    use std::os::windows::process::CommandExt;
+    let dir = std::env::temp_dir().join(format!("shellbay-test-left-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    let root = std::fs::canonicalize(&dir).unwrap().display().to_string().trim_start_matches(r"\\?\").to_owned();
+    // a shell starts it hidden and ends, as agents do
+    let js = "require('http').createServer((q,s)=>s.end('hi')).listen(0,'127.0.0.1');setTimeout(()=>{},6e4)";
+    let script = format!("Start-Process node -WindowStyle Hidden -WorkingDirectory '{root}\\in' -ArgumentList '-e','\"{js}\"','--','--token','abc123'", js = js.replace('\'', "''"));
+    assert!(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).creation_flags(0x0800_0000).status().unwrap().success());
+    let roots = [root.clone()];
+    let mut one = None;
+    for _ in 0..100 { one = list(&roots, None).into_iter().find(|p| !p.ports.is_empty()); if one.is_some() { break } std::thread::sleep(Duration::from_millis(100)) }
+    let p = one.expect("it is found");
+    assert!(p.runs.starts_with("node -e") && !p.runs.contains("abc123") && p.folder.ends_with(r"\in") && p.root == root, "{p:?}");
+    assert!(!p.ports[0].open);
+    assert_eq!(address("127.0.0.1", p.ports[0].port), Some(format!("http://127.0.0.1:{}", p.ports[0].port)));
+    assert!(list(&[format!("{root}-other")], None).is_empty());
+    let which = |began: &str| Which { pid: p.pid, began: began.into(), root: root.clone() };
+    assert!(!stop(&which("1"), None), "another program with its number stays");
+    assert!(stop(&which(&p.began), None));
+    assert!(list(&roots, None).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

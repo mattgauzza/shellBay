@@ -1,10 +1,11 @@
 import { ALL, icon, PAGES, type Page } from './pages.tsx'
 import { useState, type DragEvent, type ReactNode } from 'react'
-import type { Helper, Hit, RecentChat } from '../shared/bridge.ts'
+import type { Helper, Hit, Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
 import { SHORT, type Place } from './useProjects.ts'
 import { Working } from './Agents.tsx'
+import { portText } from './Programs.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { letGoOutside } from './Tabs.tsx'
 import { titleOf } from './useOutside.ts'
@@ -52,6 +53,9 @@ type Props = {
   helpers: Record<string, Helper[]> | null
   helper: string | null
   onHelper(s: Session, h: Helper | null): void
+  /** Programs that run by themselves, by project. */
+  programs: Map<string, Program[]>
+  onPrograms(g: Place): void
   onPopOut(id: string): void
   onMove(id: string, before: string | null): void
 }
@@ -72,7 +76,8 @@ const working = (g: Place) => g.windows.filter((t) => t.agent || t.runs)
 const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3h4v4M13 3 7.5 8.5" /></svg>
 
 export function Sidebar(p: Props) {
-  const opened = (g: Place) => g.sessions.length > 0 || g.outside.length > 0 || working(g).length > 0
+  const left = (g: Place) => p.programs.get(g.key) ?? []
+  const opened = (g: Place) => left(g).length > 0 || g.sessions.length > 0 || g.outside.length > 0 || working(g).length > 0
   const flat = p.places.flatMap((g) => g.sessions), shown = p.places.filter((g, i) => opened(g) || (i < LISTED && g.past.length > 0)), movable = p.places.flatMap((g) => g.outside).filter((c) => !c.auto).length
   const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '[]') } catch { return [] } })
   const fold = (key: string) => setFolded((l) => { const now = l.includes(key) ? l.filter((k) => k !== key) : [...l, key]; localStorage.setItem(FOLDED, JSON.stringify(now)); return now })
@@ -180,6 +185,12 @@ export function Sidebar(p: Props) {
               )}
               {!shut && g.sessions.map(item)}
               {!p.narrow && !shut && <>
+                {left(g).slice(0, 3).map((x) => (
+                  <button key={x.began + x.pid} className="session out-one" title={`Runs in the background in ${x.folder}`} onClick={() => p.onPrograms(g)}>
+                    <i className="dot running" /><b>{x.runs}</b><span className="under"><span>In the background</span><em>{portText(x)}</em></span>
+                  </button>
+                ))}
+                {left(g).length > 3 && <button className="more" onClick={() => p.onPrograms(g)}>{left(g).length - 3} more running</button>}
                 {g.outside.map(other)}
                 {working(g).map((t) => (
                   <button key={t.pid} className="session out-one" title={`Show its window. It runs in ${t.folder}`} onClick={() => p.onShowWindow(t.pid)}>

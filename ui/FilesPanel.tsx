@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import type { FileRow, FilesView, Helper } from '../shared/bridge.ts'
+import type { FileRow, FilesView, Helper, Program } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Agents } from './Agents.tsx'
+import { Programs } from './Programs.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { isAgent } from './store.ts'
 import { Usage, type Busy } from './Usage.tsx'
@@ -34,7 +35,7 @@ function useWidth(onClose: () => void) {
 }
 
 /** What the session on screen is working with. */
-export function FilesPanel({ session, busy, tab, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError }: { session: Session; busy: Busy | null; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
+export function FilesPanel({ session, busy, programs, onPrograms, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError }: { session: Session; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
   const key = `${session.id} ${session.chatId}`, [view, setView] = useState<FilesView | null>(before.get(key) ?? null), { id } = session
   useEffect(() => {
     let off = false, timer: ReturnType<typeof setTimeout>
@@ -64,7 +65,7 @@ export function FilesPanel({ session, busy, tab, onTab: turn, helpers, helper, o
     </section>
   )
   const show = (file: string, ask = false) => void bay.view(id, file, ask).then((wrong) => { if (wrong) onError(wrong) }, (e) => onError(e.message))
-  const agent = isAgent(session), working = helpers?.filter((h) => h.state === 'working').length
+  const tab = wanted === 'running' && !programs.length ? 'files' : wanted, agent = isAgent(session), working = helpers?.filter((h) => h.state === 'working').length
   return (
     <aside className="files" aria-label="Files" ref={panel} style={{ width }}>
       <div className="edge" role="separator" aria-orientation="vertical" aria-label="Width of the files panel" aria-valuenow={width} tabIndex={0} title="Drag to change the width. Double-click for wide" {...edge} />
@@ -72,8 +73,8 @@ export function FilesPanel({ session, busy, tab, onTab: turn, helpers, helper, o
         <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view ? view.branch && <span>Branch: {view.branch}</span> : <span>&nbsp;</span>}</div>
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
-      <div className="views" role="group" aria-label="Show">{[['files', 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage']].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
-      {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
+      <div className="views" role="group" aria-label="Show">{[['files', 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
+      {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
         {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}
         <div className="scroll">
           {view.shown.length > 0 && (

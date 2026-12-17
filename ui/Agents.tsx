@@ -64,7 +64,7 @@ export function Agents({ session, all, now, onOpen }: { session: Session; all: H
         : <>
           <p>{working ? `${working} working, ` : ''}{rows.length - working} finished</p>
           {rows.map((h) => (
-            <button key={h.id} className="agent" aria-current={now === h.id ? true : undefined} style={{ paddingLeft: 8 + h.depth * 16 }} title="Read what it said and did" onClick={() => onOpen(h)}>
+            <button key={h.id} className="agent-row" aria-current={now === h.id ? true : undefined} style={{ paddingLeft: 8 + h.depth * 16 }} title="Read what it said and did" onClick={() => onOpen(h)}>
               <i className={`dot ${DOT[h.state]}`} /><b>{h.title || h.kind}</b><em className={h.state}>{h.state === 'working' ? took(h) : [STATE[h.state], took(h)].filter(Boolean).join(', ')}</em>
               <span>{[h.title && h.kind, h.model].filter(Boolean).join(', ')}</span>
               {h.state === 'working' && h.doing && <span className="now">{h.doing}</span>}

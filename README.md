@@ -63,6 +63,7 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 **Beside the terminal**
 
 - Drag the edge of the panel to make it wider. A double click makes it wide and back.
+- Running: servers and other programs an agent left running in the project, with their ports. You can open or stop each one. They are in the list and on the page of the project too.
 - Files: the branch, changed lines, documents and pictures the agent made or wants you to look at, and the files it is editing and reading. A click opens a file with the program Windows uses for it. A right-click chooses the program. Review shows the changes inside shellBay.
 - Agents: the agents a Claude or Codex chat started, each under the one that started it, with what it is doing. A click shows what it said and did. The ones still working are also under their session in the list. Copilot doesn't write these down.
 - Usage: what the chat holds and has used, what is left of your plan where the agent writes that down, and the processor and memory the session uses.

@@ -5,8 +5,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 use windows_sys::Win32::{Foundation::{HWND, LPARAM}, UI::WindowsAndMessaging::*};
 
-const SHELLS: [(&str, &str); 6] = [("pwsh.exe", "PowerShell"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "Command Prompt"), ("bash.exe", "Bash"), ("wsl.exe", "Linux"), ("nu.exe", "Nushell")];
-const AGENTS: [(&str, Agent); 3] = [("claude.exe", Agent::Claude), ("codex.exe", Agent::Codex), ("copilot.exe", Agent::Copilot)];
+pub const SHELLS: [(&str, &str); 6] = [("pwsh.exe", "PowerShell"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "Command Prompt"), ("bash.exe", "Bash"), ("wsl.exe", "Linux"), ("nu.exe", "Nushell")];
+pub const AGENTS: [(&str, Agent); 3] = [("claude.exe", Agent::Claude), ("codex.exe", Agent::Codex), ("copilot.exe", Agent::Copilot)];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,8 +32,8 @@ pub struct Terminal {
     working: bool,
 }
 
-struct Top { id: isize, pid: u32, class: String, title: String, visible: bool }
-fn tops() -> Vec<Top> {
+pub struct Top { id: isize, pid: u32, class: String, title: String, visible: bool }
+pub fn tops() -> Vec<Top> {
     unsafe extern "system" fn each(w: HWND, to: LPARAM) -> i32 {
         unsafe {
             let mut pid = 0;
@@ -47,7 +47,7 @@ fn tops() -> Vec<Top> {
     all
 }
 /// The terminal window a process is in. With several windows or tabs of one terminal, it may be another of them.
-fn window_of<'a>(pid: u32, all: &Processes, tops: &'a [Top]) -> Option<&'a Top> {
+pub fn window_of<'a>(pid: u32, all: &Processes, tops: &'a [Top]) -> Option<&'a Top> {
     let shown = |t: &&Top| t.visible && TERMINALS.contains(&t.class.as_str());
     // Windows says a console window belongs to the program in it
     tops.iter().filter(shown).find(|t| t.pid == pid)
@@ -114,12 +114,12 @@ pub fn plain(keeper: Option<u32>, all: &Processes) -> Vec<Plain> {
     }).collect()
 }
 /// What was started in a shell and still runs, and the command for it.
-fn running_in(shell: u32, all: &Processes) -> (Option<u32>, String) {
+pub fn running_in(shell: u32, all: &Processes) -> (Option<u32>, String) {
     let child = all.under(shell).into_iter().find(|p| all.name(*p).is_some_and(|n| !n.eq_ignore_ascii_case("conhost.exe")));
     (child, child.and_then(win::command_of).map(|c| as_typed(&c)).unwrap_or_default())
 }
 /// A command as someone would type it, on one line and without passwords or keys.
-fn as_typed(command: &str) -> String {
+pub fn as_typed(command: &str) -> String {
     let c = clean_line(command, 1000);
     let c = re!(r#"(?i)^"?[^"]*?\\node(?:\.exe)?"?\s+"?[^"]*?\\(npm|npx)-cli\.js"?"#).replace(&c, "$1").into_owned();
     let c = re!(r#"^(?:"[^"]*\\([\w.+-]+?)(?:\.exe|\.EXE)?"|[^"\s]*\\([\w.+-]+?)(?:\.exe|\.EXE)?)(?=\s|$)"#).replace(&c, "$1$2").into_owned();

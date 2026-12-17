@@ -467,18 +467,18 @@ aside nav .skeleton { padding: 8px 10px }
 /* agents that an agent started */
 .helpers { margin: 2px 0 6px 22px; padding-left: 4px; border-left: 1px solid var(--edge) }
 .helper { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 8px; border: 0; border-radius: 6px; background: none; text-align: left; font-size: 13px }
-.helper:hover, .agent:hover { background: #223542 }
-.helper[aria-current], .agent[aria-current] { background: var(--on) }
-.helper .dot, .agent .dot { width: 7px; height: 7px; margin: 0 }
+.helper:hover, .agent-row:hover { background: #223542 }
+.helper[aria-current], .agent-row[aria-current] { background: var(--on) }
+.helper .dot, .agent-row .dot { width: 7px; height: 7px; margin: 0 }
 .helper span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .helper em { color: var(--soft); font-style: normal; font-variant-numeric: tabular-nums }
 .helper.more { grid-template-columns: 1fr; color: var(--soft) }
 .agents > p { margin-bottom: 10px }
-.agent { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; width: calc(100% + 8px); min-height: 0; margin: 0 0 4px -8px; padding: 7px 8px; border: 0; border-radius: 6px; background: none; text-align: left }
-.agent b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.agent em { color: var(--soft); font-size: 13px; font-style: normal; font-variant-numeric: tabular-nums }
-.agent em.working { color: var(--blue) }
-.agent > span { grid-column: 2 / -1; color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.agent-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; width: calc(100% + 8px); min-height: 0; margin: 0 0 4px -8px; padding: 7px 8px; border: 0; border-radius: 6px; background: none; text-align: left }
+.agent-row b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.agent-row em { color: var(--soft); font-size: 13px; font-style: normal; font-variant-numeric: tabular-nums }
+.agent-row em.working { color: var(--blue) }
+.agent-row > span { grid-column: 2 / -1; color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 /* settings */
 .settings section { max-width: 720px }
@@ -554,3 +554,17 @@ input[role=switch]:disabled { opacity: .45 }
 .commit em { color: var(--soft); font-style: normal }
 @container (max-width: 760px) { .halves { grid-template-columns: minmax(0, 1fr) } }
 main { container-type: inline-size }
+
+/* programs an agent left running */
+.program { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 9px; padding: 8px }
+.program .dot { margin: 0 }
+.program b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.program > span { grid-column: 2; color: var(--soft); font-size: 13px }
+.program > div { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px }
+.program button { flex: none; min-height: 28px; height: 28px; padding: 0 10px; font-size: 13px }
+.program .stop { color: var(--amber) }
+.files .program { padding: 6px 0 12px }
+.live .program { padding: 10px 0; border-bottom: 1px solid var(--line) }
+.files .views button { flex: 0 1 auto; min-width: 0; white-space: nowrap }
+.files .views:has(:nth-child(4)) { gap: 0; padding: 0 8px }
+.files .views:has(:nth-child(4)) button { padding: 0 8px }

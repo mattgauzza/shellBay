@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { About, Hit } from '../shared/bridge.ts'
+import type { About, Hit, Program } from '../shared/bridge.ts'
+import { Programs } from './Programs.tsx'
 import { Marked } from './Past.tsx'
 import { Review } from './Review.tsx'
 import { Elsewhere, Here, type Opens } from './Rows.tsx'
@@ -15,6 +16,7 @@ type Props = Opens & {
   hidden: boolean; of: Opened
   /** What runs and ran in it. Missing when nothing has yet. */
   place: Place | null
+  programs: Program[]; onPrograms(): void
   installed: Record<string, boolean>; opening: string | null
   onStart(command: string, folder: string, account?: string): Promise<void>
   /** Asks what to run. */
@@ -25,7 +27,7 @@ const EVERY_MS = 15_000, SAVE_MS = 600
 const AGENTS = [['claude', 'Claude'], ['codex', 'Codex'], ['copilot', 'Copilot']] as const
 
 /** Everything about one project: what is open, what was before, and ways to start. */
-export function Project({ hidden, of, place, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
+export function Project({ hidden, of, place, programs, onPrograms, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
   const far = of.root.startsWith('ssh://'), folder = of.folder || of.root
   const [about, setAbout] = useState<About | null | undefined>(undefined), [accounts, setAccounts] = useState<string[]>([]), [text, setText] = useState(''), [reviewing, setReviewing] = useState(false), [starting, setStarting] = useState(false)
   useEffect(() => { void bay.accounts().then(setAccounts, () => {}) }, [])
@@ -80,6 +82,12 @@ export function Project({ hidden, of, place, installed, opening, onStart, onNew,
               {!sessions.length && !elsewhere && <p className="none">Nothing is open in this project.</p>}
             </div>
           </section>
+          {programs.length > 0 && (
+            <section>
+              <header><h2>Running in the background</h2></header>
+              <div className="card"><Programs all={programs} onChange={onPrograms} onError={onError} /></div>
+            </section>
+          )}
           <section>
             <header><h2>Previous sessions</h2><input type="search" aria-label={`Search what was said in ${of.name}`} placeholder="Search what was said" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} /></header>
             <div className="card">

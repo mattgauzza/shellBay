@@ -68,6 +68,12 @@ impl Processes {
         }
         out
     }
+    /// What started it is gone, so it runs by itself.
+    pub fn alone(&self, pid: u32) -> bool {
+        let Some(&(parent, _)) = self.0.get(&pid) else { return false };
+        let Some(began) = started(pid) else { return false };
+        parent != 0 && started(parent).map_or(!self.0.contains_key(&parent), |p| p > began)
+    }
     /// What a process started itself and still runs.
     pub fn under(&self, pid: u32) -> Vec<u32> { self.tree(pid).into_iter().map(|p| p.0).filter(|p| *p != pid).collect() }
     /// A process and everything it started that is still connected to it, with when each began.
@@ -91,7 +97,7 @@ impl Processes {
 pub fn end_tree(pid: u32) { for (p, b) in Processes::now().tree_without(pid, &with_windows()) { end(p, b); } }
 
 /// The processes that show a window.
-fn with_windows() -> HashSet<u32> {
+pub fn with_windows() -> HashSet<u32> {
     use windows_sys::Win32::{Foundation::{HWND, LPARAM}, UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible}};
     unsafe extern "system" fn each(w: HWND, all: LPARAM) -> i32 {
         unsafe {
@@ -110,6 +116,7 @@ fn with_windows() -> HashSet<u32> {
 /// What a process and everything it started use. Processor time is in milliseconds, all cores together.
 #[derive(serde::Serialize)]
 pub struct Load { cpu: u64, memory: u64, processes: usize, cores: usize }
+impl Load { pub fn memory(&self) -> u64 { self.memory } }
 pub fn load(pid: u32) -> Option<Load> { load_in(pid, &Processes::now()) }
 pub fn load_in(pid: u32, all: &Processes) -> Option<Load> {
     let tree = all.tree(pid);
@@ -144,6 +151,34 @@ fn setting(pid: u32, at: usize) -> Option<String> {
     let mut text = vec![0u16; (folder[0] & 0xffff) / 2];
     if text.is_empty() || unsafe { ReadProcessMemory(p.0, folder[1] as *const c_void, text.as_mut_ptr().cast(), text.len() * 2, null_mut()) } == 0 { return None }
     Some(String::from_utf16_lossy(&text))
+}
+
+/// A port a program listens on.
+#[derive(serde::Serialize, Debug)]
+pub struct Port { pub port: u16, /** Where to reach it from here. */ pub host: String, /** Other devices can reach it, if the firewall lets them. */ pub open: bool }
+/// The ports every process listens on.
+pub fn ports() -> HashMap<u32, Vec<Port>> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER};
+    let mut out: HashMap<u32, Vec<Port>> = HashMap::new();
+    // each row is a number of 32-bit values: state, address, port, far address, far port, process. The newer kind has longer addresses and the state near the end
+    for (family, row) in [(2, 6), (23, 14)] {
+        let (mut size, mut table) = (0u32, vec![0u32; 0]);
+        for _ in 0..5 {
+            if unsafe { GetExtendedTcpTable(table.as_mut_ptr().cast(), &mut size, 0, family, TCP_TABLE_OWNER_PID_LISTENER, 0) } == 0 { break }
+            size += 1024;
+            table = vec![0; size as usize / 4 + 1];
+            size = table.len() as u32 * 4;
+        }
+        let Some((&count, rows)) = table.split_first() else { continue };
+        for r in rows.chunks_exact(row).take(count as usize) {
+            let (ip, port) = if row == 6 { (IpAddr::V4(Ipv4Addr::from(r[1].to_ne_bytes())), r[2]) } else { (IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(r[..4].iter().flat_map(|n| n.to_ne_bytes()).collect::<Vec<_>>()).unwrap())), r[5]) };
+            let port = u16::from_be_bytes([port.to_ne_bytes()[0], port.to_ne_bytes()[1]]);
+            let host = if ip.is_unspecified() { "localhost".into() } else { ip.to_string() };
+            out.entry(r[row - 1]).or_default().push(Port { port, host, open: !ip.is_loopback() });
+        }
+    }
+    out
 }
 
 /// The build number of Windows, which the terminal display wants to know.

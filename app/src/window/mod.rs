@@ -1,5 +1,6 @@
 //! The part a person sees. It holds no sessions: those are the keeper's, so closing or losing it ends nothing.
 mod about;
+mod background;
 mod drag;
 mod files;
 pub mod helpers;
@@ -331,6 +332,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }).await,
         "elsewhere" => slow(recent::elsewhere).await,
         "outside" => slow(move || outside::list(s.keeper_pid())).await,
+        "background" => slow(move || background::list(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).take(200).map(str::to_owned).collect::<Vec<_>>(), s.keeper_pid())).await,
+        "stopProgram" => slow(move || serde_json::from_value(args[0].clone()).is_ok_and(|w| background::stop(&w, s.keeper_pid()))).await,
+        "portAddress" => slow(move || background::address(args[0].as_str()?, args[1].as_u64()?.try_into().ok()?)).await,
         "accounts" => slow(|| home::homes().names()).await,
         "addAccount" => slow(move || home::homes().add_account(&id).map(|_| home::homes().names())).await.and_then(|v| v.get("Ok").cloned().ok_or_else(|| json!({ "message": v["Err"] }))),
         "shells" => slow(move || outside::shells(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>(), s.keeper_pid())).await,

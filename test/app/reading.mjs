@@ -35,6 +35,7 @@ test('A chat can be read as a page, with what it used, and a command keeps what 
     await click('Read', '.address')
     await until('the page', async () => /Why is the total <b>off<\/b>\?[\s\S]*Ran 1 command, used 1 file[\s\S]*Rounding/.test(await p.eval(`return document.querySelector('.reading-view')?.innerText??''`)))
     assert.deepEqual(await p.eval(`const r=document.querySelector('.reading-view');return [r.querySelectorAll('img,script').length,!!window.bad,r.querySelectorAll('td').length,[...r.querySelectorAll('button.link')].map(b=>b.innerText)]`), [0, false, 2, ['cart.ts']], 'nothing is loaded and nothing runs')
+    assert.ok(await p.eval(`const a=document.querySelector('.reading-view article.agent'),w=a.clientWidth;return [...a.children].every((c,i,l)=>c.offsetWidth>w*.9&&(!i||c.offsetTop>=l[i-1].offsetTop+l[i-1].offsetHeight))`), 'one thing under the other, over the whole width')
     await p.shot(path.join(shots, 'reading.png'))
     await click('Terminal', '.address')
     await until('the terminal again', () => p.eval(`return !!document.querySelector('.term')&&!document.querySelector('.reading-view')`))

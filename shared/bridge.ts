@@ -104,6 +104,8 @@ export type OutsideTerminal = {
   runs: string
   load: Load | null; window: boolean; chat: string | null; working: boolean
 }
+export type Port = { port: number; host: string; /** Other devices can reach it. */ open: boolean }
+export type Program = { pid: number; began: string; at: number; runs: string; folder: string; root: string; ports: Port[]; memory: number }
 export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
 export type Info = { home: string; folder: string; build: number; version: string; /** Other terminals are listed. */ shells: boolean; keys: Record<string, string>; popped: string | null; project: string | null }
 export type Event =
@@ -145,6 +147,11 @@ export type Bay = {
   /** Claude accounts besides the default one. */
   accounts(): Promise<string[]>
   addAccount(name: string): Promise<string[]>
+  /** Programs that run by themselves in these projects, such as a server an agent started. */
+  background(roots: string[]): Promise<Program[]>
+  stopProgram(p: Program): Promise<boolean>
+  /** The web address of a port. Null when nothing answers there. */
+  portAddress(host: string, port: number): Promise<string | null>
   /** Brings the window of an outside terminal forward. */
   showWindow(pid: number): Promise<boolean>
   /** The servers named in the SSH settings. */
