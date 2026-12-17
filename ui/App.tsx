@@ -9,6 +9,7 @@ import { Heart, Support } from './Support.tsx'
 import { Home } from './Home.tsx'
 import { useHelpers } from './Agents.tsx'
 import { Asked } from './Asked.tsx'
+import { addToMessage, Chat } from './Chat.tsx'
 import { Cut, cutOff, type Was } from './Cut.tsx'
 import { FilesPanel } from './FilesPanel.tsx'
 import { NewSession } from './NewSession.tsx'
@@ -22,6 +23,7 @@ import { Prompts, type Open } from './Prompts.tsx'
 import { Project, type Opened } from './Project.tsx'
 import { Review } from './Review.tsx'
 import { Reading } from './Reading.tsx'
+import { useAsChat } from './useAsChat.ts'
 import { hostOf, Sidebar } from './Sidebar.tsx'
 import { answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
 import { Menu } from './Menu.tsx'
@@ -49,7 +51,7 @@ const UNDO_MS = 10_000
 const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 
 export function App({ info }: { info: Info }) {
-  const [reviewing, setReviewing] = useState<string | null>(null), [reading, setReading] = useState<string | null>(null)
+  const [reviewing, setReviewing] = useState<string | null>(null), asChat = useAsChat()
   const filesKey = info.popped ? 'files alone' : 'files'
   const { sessions: everything, popped, projects, link, linkText, saving, tunnels, update, history, historyText, epoch, asked } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
@@ -70,6 +72,8 @@ export function App({ info }: { info: Info }) {
   const roots = useMemo(() => places.map((g) => g.root).filter((r) => r && !r.startsWith('ssh://')), [places]), { programs, lookAgain } = usePrograms(roots)
   const list = useMemo(() => (alone ? grouped(sessions).flatMap((g) => g.sessions) : places.flatMap((g) => g.sessions)), [sessions, places])
   const now = (alone ? sessions.find((s) => s.id === alone) : list.find((s) => s.id === picked) ?? list[0]) ?? null
+  /** The session on screen is shown as messages instead of its terminal. */
+  const chatting = asChat.is(now)
   // every open session, project by project. They stay where they are while the list follows what happened last
   const tabs = useMemo(() => (alone ? (now ? [now] : []) : grouped(sessions).flatMap((g) => g.sessions)), [sessions, now])
   // "Quiet 12 min" has to move on by itself
@@ -245,7 +249,7 @@ export function App({ info }: { info: Info }) {
     ] : []),
     { name: 'Reopen the last closed session', keys: 'Ctrl+Shift+T', run: () => run('reopen-last') },
     { name: narrow ? 'Show the list' : 'Collapse the list', keys: 'Ctrl+B', run: () => run('toggle-sidebar') },
-    ...(now && isAgent(now) && now.chatId ? [{ name: reading === now.id ? 'Show the terminal' : 'Read this chat as a page', run: () => { setPage(null); setReading(reading === now.id ? null : now.id) } }] : []),
+    ...(asChat.can(now) ? [{ name: chatting ? 'Show the terminal' : 'Show this as a chat', run: () => { setPage(null); asChat.set(now!, !chatting) } }] : []),
     { name: files ? 'Hide files' : 'Show files', run: () => setFiles(!files) },
     { name: 'Change shortcuts', run: () => bay.openKeys() }
   ]
@@ -292,7 +296,7 @@ export function App({ info }: { info: Info }) {
   }
   const pastMenu = (e: MouseEvent, c: Hit) => { e.preventDefault(); setMenu({ name: c.title, x: e.clientX, y: e.clientY, items: [[isAgent(c) ? 'Continue the chat' : 'Run again', () => openPast(c)], ...about(toldOfPast(c)), ['Open its folder', () => bay.openFolder(c.cwd)]] }) }
   /** A session is being dragged onto the agent on screen. */
-  const [telling, setTelling] = useState(false), hears = !!now && isAgent(now) && now.endedAt === null && reading !== now.id && !helper
+  const [telling, setTelling] = useState(false), hears = !!now && isAgent(now) && now.endedAt === null && !helper
   const tell = (e: DragEvent) => { if (!hears || !e.dataTransfer.types.includes('application/x-shellbay')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setTelling(true) }
   const told = (e: DragEvent) => {
     setTelling(false)
@@ -300,7 +304,7 @@ export function App({ info }: { info: Info }) {
     if (!hears || !s) return
     e.preventDefault()
     if (s.id === now!.id) return
-    if (t) void noteOf(t).then((text) => putText(`${text} `)); else setToast({ text: 'There is no chat in that session to tell about' })
+    if (t) void noteOf(t).then((text) => (chatting ? addToMessage(now!.id, `${text} `) : putText(`${text} `))); else setToast({ text: 'There is no chat in that session to tell about' })
   }
   const work = useFiles(page ? null : now, files)
   const busy = useLoad(page ? null : now), away = !!now && !alone && popped.includes(now.id), ended = !!now && now.endedAt !== null
@@ -330,19 +334,19 @@ export function App({ info }: { info: Info }) {
             <span title={now.cwd}>{now.cwd}</span>
             {who && <em className="who" title={`This chat runs as ${who}${now.account ? `, your "${now.account}" Claude account` : ', your default Claude account'}`}>{who}</em>}
             {busy && <em title={`The session and everything it started: ${busy.processes} ${busy.processes === 1 ? 'program' : 'programs'}`}>{busyText(busy)}</em>}
-            {isAgent(now) && now.chatId && !away && <button className="read" aria-pressed={reading === now.id} onClick={() => setReading(reading === now.id ? null : now.id)}>{reading === now.id ? 'Terminal' : 'Read'}</button>}
+            {asChat.can(now) && !away && <button className="read" title={chatting ? 'Show what the agent draws in its terminal' : 'Show messages and a box to type in'} onClick={() => { setHelper(null); asChat.set(now, !chatting) }}>{chatting ? 'Terminal' : 'Chat'}</button>}
             {host && !ended && <button className="open" onClick={() => bay.openLink(now.url!)}>Open {host}</button>}
             {!away && !now.remote && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : work.waiting ? `Show files. ${work.waiting} to look at` : 'Show files'}>{!files && work.waiting > 0 && <i className="count">{work.waiting}</i>}<svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
           </div>
         )}
-        {!page && now?.asked && isAgent(now) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
+        {!page && now?.asked && isAgent(now) && (!chatting || !!reads) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
         {link === 'lost' && epoch > 0 && <div className="banner" role="alert">Connecting to your sessions again</div>}
         {link === 'version' && <div className="banner" role="alert">Your sessions are held by another version of shellBay. {linkText} <button onClick={() => bay.restartKeeper()}>End them and continue</button></div>}
         {!history && <div className="banner" role="alert">Past sessions cannot be read or saved right now. {historyText} Your open sessions are not affected.</div>}
         {!saving && <div className="banner" role="alert">The session list cannot be saved. Check that the disk is not full.</div>}
         {now && ended && !away && !page && busyWith !== now.id && (
           <div className="banner">
-            {now.remote?.lost ? `Disconnected from ${now.remote.host}.${now.remote.chat && now.started ? '' : ' What ran there may have stopped.'}` : now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This stopped with code ${now.exitCode}.` : 'This session has ended.'}{goesOn(now) && ' Press a key to continue.'}
+            {now.remote?.lost ? `Disconnected from ${now.remote.host}.${now.remote.chat && now.started ? '' : ' What ran there may have stopped.'}` : now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This stopped with code ${now.exitCode}.` : 'This session has ended.'}{goesOn(now) && (chatting ? ' Send a message to continue.' : ' Press a key to continue.')}
             <button onClick={() => void reopen(now)}>{now.remote?.lost ? 'Reconnect' : (isAgent(now) || now.remote?.chat) && now.started ? 'Continue the chat' : 'Run again'}</button>
           </div>
         )}
@@ -366,7 +370,7 @@ export function App({ info }: { info: Info }) {
         {page ? null
           : away ? <div className="empty"><p>This session is in a separate window.</p><span><button onClick={() => bay.popOut(now.id)}>Show it</button> <button onClick={() => bay.putBack(`session=${now.id}`)}>Put it back here</button></span></div>
           : now && reviewing === now.id ? <Review of={now.id} back="Back to the session" onClose={() => setReviewing(null)} />
-          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />}{files && !now.remote && <FilesPanel session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : <div className="stage"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} behind={chatting} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />{chatting && <Chat key={`chat ${now.id}`} session={now} branch={work.view?.branch ?? null} starting={busyWith === now.id} lost={link === 'lost'} onWake={goesOn(now) ? () => { if (busyWith !== now.id) void reopen(now) } : null} onTerminal={() => asChat.set(now, false)} />}</div>}{files && !now.remote && <FilesPanel session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch && !alone ? null
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}

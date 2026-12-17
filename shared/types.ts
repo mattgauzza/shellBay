@@ -40,6 +40,8 @@ export type Session = {
   asked?: string
   /** When it last printed anything, for a session that has gone quiet. */
   quietSince?: number | null
+  /** When it goes on by itself, while a usage limit holds it up. */
+  resumesAt?: number | null
   /** True when permission prompts cannot be detected. */
   weak: boolean
 }

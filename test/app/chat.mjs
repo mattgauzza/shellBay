@@ -1,0 +1,92 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
+
+const shots = process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots')
+const ID = '00000001-0000-4000-8000-000000000000'
+
+test('A chat is written in like a message, and a question is answered with a click', async () => {
+  const home = newHome(), shop = path.join(home, 'shop'), folder = path.join(home, 'c', 'projects', 'a'), bin = path.join(home, 'bin'), log = path.join(folder, `${ID}.jsonl`), told = path.join(home, 'told.txt')
+  for (const d of [shop, folder, bin]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(shop, 'cart.ts'), 'x'); fs.writeFileSync(told, '')
+  fs.writeFileSync(path.join(bin, 'claude.cmd'), `@node "${path.join(import.meta.dirname, 'pretend.mjs')}" "${log}" "${told}" %*\r\n`)
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: path.join(home, 'c'), CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p'), SHELLBAY_HISTORY: '1' })
+  const stamp = new Date(Date.now() - 3_600_000).toISOString()
+  fs.writeFileSync(log, [
+    { type: 'user', entrypoint: 'cli', cwd: shop, message: { content: 'Why is the total off?' } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'npm test' } }] } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Each line was **rounded** first. See [cart.ts](cart.ts).' }] } },
+    { type: 'user', message: { content: '<cross-session-message from="uds:x" from-name="The painter" from-mode="prompting">\nWhich build has the new colors?\n</cross-session-message>' } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'The painter asked which build has the new colors. I told it 0.4.' }] } },
+    { type: 'ai-title', aiTitle: 'Cart total' }
+  ].map((l) => JSON.stringify({ timestamp: stamp, ...l })).join('\n') + '\n')
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify, got = () => fs.readFileSync(told, 'utf8')
+    const page = () => p.eval(`return document.querySelector('.reading-view')?.innerText??''`), field = () => p.eval(`return document.querySelector('.composer textarea')?.value??null`)
+    const click = (text, within = 'body') => p.eval(`const b=[...document.querySelectorAll(${q(within + ' button')})].find(b=>b.innerText.trim()===${q(text)}||b.getAttribute('aria-label')===${q(text)});if(!b)throw new Error('no button '+${q(text)});b.click()`)
+    const put = (text) => p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${q(text)});t.dispatchEvent(new Event('input',{bubbles:true}));t.focus()`)
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const id = await p.eval(`const s=await bay.ask('create',{command:${q(`& '${path.join(bin, 'claude.cmd')}'`)},chatId:${q(ID)},cwd:${q(shop)},title:'Cart total'});return s.id`)
+    await p.eval(`document.querySelector('[data-session]').click()`)
+    const size = () => p.eval(`const t=window.shellbayTerminal;return [t.cols,t.rows]`)
+    await until('its box', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;return !!b&&/fix the tests/.test(b.getLine(b.baseY+3)?.translateToString()??'')`))
+    const before = await size()
+    await click('Chat', '.address')
+    await until('the messages', async () => /Why is the total off\?[\s\S]*Ran 1 command[\s\S]*Each line was rounded first[\s\S]*Message from The painter[\s\S]*I told it 0\.4/.test(await page()))
+    assert.deepEqual(await size(), before, 'the terminal behind it keeps its size')
+    assert.ok(await p.eval(`return document.activeElement===document.querySelector('.composer textarea')`), 'it can be typed in at once')
+
+    // two lines, sent with Enter
+    await p.type('fix the cart'); await p.key('Shift+Enter'); await put('fix the cart\nand "test" it'); await p.key('Enter')
+    await until('the message', () => got().includes(q('fix the cart\nand "test" it')))
+    assert.equal(await field(), '')
+    await until('that it works', async () => /Working/.test(await page()), 8000)
+    await until('the answer', async () => /Done with fix the cart/.test(await page()) && !/Working/.test(await page()))
+    assert.equal(await p.eval(`return document.querySelectorAll('.reading-view article.you').length`), 2, 'it is there once')
+    await until('the model', async () => /shop[\s\S]*Opus 5\.5/.test(await p.eval(`return document.querySelector('.composer footer').innerText`)))
+    await p.shot(path.join(shots, 'chat.png'))
+
+    // a question: nothing can be sent into it
+    await put('ask'); await p.key('Enter')
+    await until('the question', async () => /Do you want to proceed\?/.test(await page()))
+    assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.asks-you div button span')].map(b=>b.innerText)`), ['Yes', 'Yes, and do not ask again for: npm *', 'No'])
+    await put('not an answer'); await p.key('Enter'); await sleep(700)
+    assert.ok(!/picked|not an answer/.test(got()), 'Enter does not answer it')
+    await p.shot(path.join(shots, 'chat-question.png'))
+    await p.eval(`document.querySelectorAll('.asks-you div button')[2].click()`)
+    await until('the third answer', () => got().includes('[picked 3]'))
+    await until('the question to leave', async () => !/Do you want to proceed/.test(await page()))
+    assert.equal(await field(), 'not an answer', 'what was typed is kept')
+
+    // stop, a command, and text that was left in the terminal
+    await put('slow'); await p.key('Enter')
+    await until('the stop button', () => p.eval(`return !!document.querySelector('.composer [aria-label=Stop]')`))
+    await p.shot(path.join(shots, 'chat-working.png'))
+    await click('Stop', '.composer')
+    await until('it to stop', () => got().includes('[stopped]'))
+    await put('/compact'); await until('the send button', () => p.eval(`return !!document.querySelector('.composer [aria-label=Send]:enabled')`)); await p.key('Enter')
+    await until('the command', async () => got().includes('"/compact"') && /Sent \/compact\./.test(await page()))
+    await p.eval(`bay.write(${q(id)},'half a thou')`); await until('it in the box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return /half a thou/.test(b.getLine(b.baseY+3).translateToString())`))
+    await put('hello'); await p.key('Enter')
+    await until('why it was not sent', async () => /text in the terminal that was not sent/.test(await page()))
+    assert.equal(await field(), 'hello'); assert.ok(!got().includes('hello'))
+
+    // the terminal and back, also after it ended
+    await click('Terminal', '.address')
+    await until('the terminal', () => p.eval(`return !document.querySelector('.reading-view')&&getComputedStyle(document.querySelector('.term')).visibility==='visible'`))
+    await click('Chat', '.address')
+    await until('what was typed', async () => (await field()) === 'hello')
+    await p.eval(`bay.write(${q(id)},'\\x03')`)
+    await until('that it ended', async () => /Send a message to continue/.test(await p.text()))
+    await put('are you back?'); await p.key('Enter')
+    await until('it to go on and get the message', () => got().includes('"are you back?"'), 30_000)
+    p.close()
+  } catch (e) {
+    const p = await app.page().catch(() => null)
+    if (p) { await p.shot(path.join(shots, 'chat-failed.png')); e.message += '\n' + await p.eval(`return document.querySelector('main').innerText`) + '\n' + fs.readFileSync(told, 'utf8') }
+    throw e
+  } finally { app.killTree(); await endKeeper(home) }
+})

@@ -65,6 +65,14 @@ impl Keeper {
             "create" | "task" => return self.create(m),
             "process" => return Ok(json!(self.live.get(&id).map(|l| l.pty.pid))),
             "output" => return Ok(json!(saved::screen(&self.home, &id).map(|s| s.text))),
+            "resumes" => {
+                if let Some(on) = m["on"].as_bool() {
+                    done(super::resume::choose(&self.home, text(m, "agent"), on))?;
+                    // what waits already follows the choice
+                    if !on { for id in self.sessions.iter().filter(|s| s.agent.name() == text(m, "agent")).map(|s| s.id.clone()).collect::<Vec<_>>() { self.wait(&id, None) } }
+                }
+                return Ok(Value::Object(super::resume::choices(&self.home)));
+            }
             "save-tunnel" => return done(self.tunnels.put(Tunnel { id, host: text(m, "host").into(), port: m["port"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0), to: text(m, "to").into(), auto: m["auto"] == true })),
             "drop-tunnel" => return done(self.tunnels.forget(&id)),
             "tunnel" => return done(self.tunnels.turn(&id, m["on"] == true)),
@@ -80,7 +88,7 @@ impl Keeper {
             "detach" => { if let Some(p) = self.peers.get_mut(&peer) { p.1.remove(&id); } return Ok(Value::Null) }
             "write" => { self.write(&id, text(m, "data")); return Ok(Value::Null) }
             "resize" => { self.resize(&id, m); return Ok(Value::Null) }
-            "reopen" | "close" | "undo" | "rename" | "move" | "seen" | "forget" | "attach" => {}
+            "reopen" | "close" | "undo" | "rename" | "move" | "leave" | "seen" | "forget" | "attach" => {}
             _ => return refuse(&format!("The keeper does not know \"{}\"", clean_line(what, 40))),
         }
         let Some(s) = self.session(&id).cloned() else { return refuse("That session is no longer here") };
@@ -238,8 +246,12 @@ impl Keeper {
         let Some(l) = self.live.get_mut(id) else { return };
         l.pty.write(data);
         l.typed = now();
+        let cancels = super::resume::types(data);
+        if cancels { l.resumed = 0 }
         if re!(r"(?i)^(\r|\x1b|\d|[yn])$").is_match(data).unwrap_or(false) { l.answered = true }
         if data == "\x1b" || data == "\x03" { l.stop_at = now() }
+        if cancels { self.wait(id, None) }
+        let Some(l) = self.live.get_mut(id) else { return };
         if data.contains('\r') && l.sent_at == 0 { l.sent_at = now(); self.change(id, true, |s| s.started |= s.remote.is_some()) }
     }
     /// Ends every session and then this process.

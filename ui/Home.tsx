@@ -4,6 +4,7 @@ import type { Was } from './Cut.tsx'
 import { Elsewhere, Here } from './Rows.tsx'
 import { ago } from './Sidebar.tsx'
 import { SHORT, type Place } from './useProjects.ts'
+import { Worked } from './Worked.tsx'
 
 type Props = {
   hidden: boolean; places: Place[]
@@ -22,11 +23,13 @@ const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick, onWatch, onShow, onOpen, onOpenAll, onMore, onGather, onNew, onProject, onFindProject }: Props) {
   const open = places.filter((p) => p.sessions.length || p.outside.length || p.windows.length), lately = places.filter((p) => !open.includes(p)).slice(0, RECENT)
   const here = places.some((p) => p.sessions.length), outside = places.flatMap((p) => p.outside), needy = places.flatMap((p) => p.sessions).filter((s) => s.status === 'needs-you').length
+  const busyOf = (agent: string, account: string) => places.flatMap((p) => [...p.sessions.filter((s) => s.status === 'working'), ...p.outside.filter((c) => c.elsewhere === 'working')]).filter((s) => s.agent === agent && (s.account ?? '') === account).length
   const projects = new Set(cut.map((w) => w.root.toLowerCase())).size, busy = cut.filter((w) => w.working).length
   // with nothing open, the last time something was is worth going back to
   const [last, setLast] = useState<Moment | null>(null), idle = !here && !cut.length
   useEffect(() => { if (!hidden && idle) void bay.history('moments', { limit: 1 }).then((l: Moment[]) => setLast(l[0] ?? null), () => {}) }, [hidden, idle])
   const before = idle && last ? last.items.filter((c) => !outside.some((o) => o.chatId === c.chatId)) : []
+  const activity = <Worked hidden={hidden} busy={busyOf} />
   return (
     <div className="page home" hidden={hidden}>
       {cut.length > 0 && (
@@ -48,6 +51,7 @@ export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick,
           <button className="main" disabled={!!opening} onClick={() => onOpenAll(before)}>{before.length === 1 ? 'Load it' : `Load all ${before.length}`}</button>
         </section>
       )}
+      {open.length > 0 && activity}
       <section>
         {open.length ? <header><h2>Open now{needy > 0 && <em>{needy} {needy === 1 ? 'needs' : 'need'} you</em>}</h2>{outside.some((c) => !c.auto) && <button onClick={onGather}>Bring them in</button>}<button onClick={onFindProject}>Open a project</button><button className={here ? '' : 'main'} onClick={() => onNew()}>New session</button></header>
           : <div className="start"><h2>Start a session</h2><p>Run Claude, Codex, Copilot or any command. It keeps running when you close this window.</p><div className="two"><button onClick={onFindProject}>Open a project</button><button className="main" onClick={() => onNew()}>New session</button></div></div>}
@@ -62,6 +66,7 @@ export function Home({ hidden, places, cut, onCut, onReopenAll, opening, onPick,
           ))}
         </div>
       </section>
+      {!open.length && activity}
       {lately.length > 0 && (
         <section>
           <header><h2>Recent projects</h2></header>

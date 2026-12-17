@@ -17,6 +17,8 @@ export function useKeys({ run, list, now, info }: Props) {
     const on = row ? list.find((s) => s.id === row.dataset.session) ?? null : now
     if (name === 'type') {
       if (!shown || on?.id !== now?.id) return
+      const message = document.querySelector<HTMLElement>('.composer textarea')
+      if (message) return message.focus() // the key itself lands there
       shown.term.focus()
       bay.write(shown.session.id, e.key)
     } else {

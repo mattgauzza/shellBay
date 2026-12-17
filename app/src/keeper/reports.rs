@@ -68,7 +68,8 @@ impl Reports {
         Ok(Self { keys, root, base: format!("http://127.0.0.1:{port}") })
     }
 
-    pub fn files_for(&self, agent: Agent, id: &str) -> io::Result<Hooks> {
+    /// "goes_on" is whether Claude continues after a usage limit. Without it, Claude's own settings decide.
+    pub fn files_for(&self, agent: Agent, id: &str, goes_on: Option<bool>) -> io::Result<Hooks> {
         if !matches!(agent, Agent::Claude | Agent::Copilot) { return Ok(Hooks::default()) }
         let (key, dir, base) = (hex(&random(24)), self.root.join(id), &self.base);
         self.keys.lock().unwrap().insert(id.into(), key.clone());
@@ -76,7 +77,9 @@ impl Reports {
         if agent == Agent::Claude {
             let hook = json!([{ "hooks": [{ "type": "http", "url": format!("{base}/{id}"), "headers": { "x-shellbay": key }, "timeout": 2 }] }]);
             let file = dir.join("claude.json");
-            fs::write(&file, json!({ "hooks": CLAUDE.iter().map(|e| (e.to_string(), hook.clone())).collect::<Map<_, _>>() }).to_string())?;
+            let mut settings = json!({ "hooks": CLAUDE.iter().map(|e| (e.to_string(), hook.clone())).collect::<Map<_, _>>() });
+            if let Some(on) = goes_on { settings["autoContinueAtUsageLimit"] = on.into() }
+            fs::write(&file, settings.to_string())?;
             return Ok(Hooks { request: None, claude_settings: Some(file.display().to_string()), copilot_plugin: None });
         }
         // A Copilot hook that fails can block the agent's tool, so this always succeeds.

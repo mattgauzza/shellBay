@@ -126,6 +126,7 @@ fn take(db: &Connection, id: i64, facts: Vec<Fact>, cwd: &mut String, left_out: 
     for f in facts {
         match f {
             Fact::Title { text, own } => title(db, id, &text, own)?,
+            Fact::Heard { .. } => {} // it is in the chat that sent it
             Fact::Auto => { run(db, "UPDATE chat SET auto = 1 WHERE id = ?", &[&id])?; }
             Fact::Cwd(_) if !cwd.is_empty() => {} // where it began is where it is continued
             Fact::Cwd(c) => {

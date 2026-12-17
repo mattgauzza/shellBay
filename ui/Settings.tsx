@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Info } from '../shared/bridge.ts'
+import { allAsChat } from './useAsChat.ts'
 
 const RESTORE = 'restore'
 /** Whether chats and shells that were open come back when shellBay starts. */
@@ -10,11 +11,16 @@ type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number)
 
 const Line = ({ name, why, children }: { name: string; why?: string; children: ReactNode }) => <label className="option"><span><b>{name}</b>{why && <span>{why}</span>}</span>{children}</label>
 const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null} onChange={(e) => set(e.target.checked)} />
+/** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
+const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.', true], ['codex', 'Codex', 'shellBay asks it to continue.', false], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.', false]] as const
 
 export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport }: Props) {
   // null in a copy that is not installed
-  const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [looked, setLooked] = useState('')
-  useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}) }, [hidden])
+  const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [chat, setChat] = useState(() => allAsChat()), [looked, setLooked] = useState('')
+  // null until it is known. An older part of shellBay that still runs does not know it at all
+  const [goesOn, setGoesOn] = useState<Record<string, boolean> | 'old' | null>(null)
+  const resumes = (o: object = {}) => void bay.ask('resumes', o).then(setGoesOn, () => setGoesOn('old'))
+  useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}); resumes() }, [hidden])
   return (
     <div className="page settings" hidden={hidden}>
       <section>
@@ -27,6 +33,15 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
       <section>
         <h2>Explorer</h2>
         <div className="options"><Line name="Open Project in shellBay" why="Adds it to the menu when you right-click a folder or the space inside one."><Switch on={menu} set={(on) => void bay.inExplorer(on).then(setMenu, () => {})} /></Line></div>
+      </section>
+      <section>
+        <h2>Agents</h2>
+        <div className="options"><Line name="Open agents as a chat" why="Shows messages and a box to type in instead of the terminal. Each session can still be switched."><Switch on={chat} set={(on) => { allAsChat(on); setChat(on) }} /></Line></div>
+      </section>
+      <section>
+        <h2>Continue when a usage limit resets</h2>
+        {goesOn === 'old' && <p className="note">This needs a restart of shellBay. When your sessions can end, choose "Quit and end all sessions" from its icon near the clock and open it again.</p>}
+        <div className="options">{GOES_ON.map(([agent, name, why, first]) => <Line key={agent} name={name} why={why}><Switch on={goesOn && goesOn !== 'old' ? goesOn[agent] ?? first : null} set={(on) => resumes({ agent, on })} /></Line>)}</div>
       </section>
       <section>
         <h2>Terminal and keyboard</h2>

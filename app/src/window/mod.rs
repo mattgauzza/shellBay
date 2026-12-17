@@ -16,6 +16,7 @@ mod talks;
 mod tray;
 mod update;
 mod usage;
+mod worked;
 mod windows;
 mod with;
 mod with_windows;
@@ -37,8 +38,10 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How much output may wait for a page before the keeper is made to wait too.
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
-const ASKS: [&str; 15] = ["save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
+const ASKS: [&str; 16] = ["resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
 const HISTORY: [&str; 17] = ["days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
+/// Agents that are looked for on this PC. The window has their names.
+const AGENTS: [&str; 13] = ["claude", "codex", "copilot", "agy", "gemini", "opencode", "aider", "qwen", "cursor-agent", "crush", "kimi", "droid", "auggie"];
 const INSTALL: [(&str, &str); 3] = [("claude", "https://code.claude.com/docs"), ("codex", "https://github.com/openai/codex"), ("copilot", "https://github.com/github/copilot-cli")];
 
 pub struct Shell {
@@ -335,8 +338,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
     match name.as_str() {
         "info" => slow(move || json!({ "home": s.home, "folder": s.last_folder(), "build": win::build(), "version": env!("CARGO_PKG_VERSION"), "shells": outside::shown(), "keys": s.keys(), "popped": s.windows.holds(&label, "session="), "project": s.windows.holds(&label, "project=") })).await,
         "installed" => slow(|| {
-            let has = |n: &str| Command::new("where.exe").arg(n).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success());
-            json!({ "claude": has("claude"), "codex": has("codex"), "copilot": has("copilot") })
+            let found = Command::new("where.exe").args(AGENTS).stderr(Stdio::null()).creation_flags(NO_WINDOW).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default();
+            let there: std::collections::HashSet<&str> = found.lines().filter_map(|l| std::path::Path::new(l.trim()).file_stem()?.to_str()).collect();
+            json!(AGENTS.iter().map(|a| (*a, there.contains(a))).collect::<HashMap<_, _>>())
         }).await,
         "elsewhere" => slow(recent::elsewhere).await,
         "outside" => slow(move || outside::list(s.keeper_pid())).await,
@@ -397,6 +401,11 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };
             slow(move || d.pick_folder()).await
         }
+        "pickFiles" => {
+            let d = rfd::FileDialog::new().set_title("Choose files to name in your message").set_parent(&window);
+            let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };
+            slow(move || d.pick_files().unwrap_or_default()).await
+        }
         "filesExist" => slow(move || args[1].as_array().into_iter().flatten().take(50).map(|n| s.target(args.first(), Some(n)).is_some_and(|f| f.is_file())).collect::<Vec<_>>()).await,
         "files" => slow(move || { let q = s.here(&id)?; Some(s.files.look(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd })) }).await,
         "helpers" => slow(move || {
@@ -409,6 +418,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "turnTask" => said(slow(move || schedule::turn(&id, args[1] == true)).await),
         "runTask" => said(slow(move || schedule::run_now(&id)).await),
         "talks" => slow(move || s.talks.among(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).take(100).map(str::to_owned).collect::<Vec<_>>())).await,
+        "worked" => slow(worked::worked).await,
         "used" => slow(move || { let q = s.here(&id)?; s.files.used(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd }) }).await,
         "load" => {
             let pid = s.keeper.ask("process", json!({ "id": id }), WAIT).await?;

@@ -2,14 +2,18 @@ import { useEffect, useState } from 'react'
 import type { Project } from '../shared/bridge.ts'
 import { Dialog } from './Dialog.tsx'
 import { ProjectPicker } from './ProjectPicker.tsx'
+import { OTHER_AGENTS } from './store.ts'
 
-const KINDS: Record<string, string | null> = { Claude: 'claude', Codex: 'codex', Copilot: 'copilot', PowerShell: '', 'Other command': null }
+const kindsOf = (installed: Record<string, boolean>): Record<string, string | null> => ({
+  Claude: 'claude', Codex: 'codex', Copilot: 'copilot', ...Object.fromEntries(OTHER_AGENTS.filter(([c]) => installed[c]).map(([c, name]) => [name, c])), PowerShell: '', 'Other command': null,
+})
 
 const ADD = '+'
 const HERE = 'This PC', OTHER = 'Another server'
 type Props = { folder: string; /** Projects that are open now. */ known: Project[]; kind?: string; /** Empty to type one. */ server?: string; installed: Record<string, boolean>; onStart(command: string, cwd: string, server?: string, account?: string): Promise<void>; onClose(): void }
 
 export function NewSession({ folder, known, kind: first, server: there, installed, onStart, onClose }: Props) {
+  const KINDS = kindsOf(installed)
   const [kind, setKind] = useState(() => first ?? Object.keys(KINDS).find((k) => installed[KINDS[k] ?? '']) ?? 'PowerShell')
   const [command, setCommand] = useState(KINDS[kind] ?? ''), [cwd, setCwd] = useState(folder), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [hosts, setHosts] = useState<string[]>(there ? [there] : []), [where, setWhere] = useState(there === undefined ? HERE : there || OTHER), [typed, setTyped] = useState('')

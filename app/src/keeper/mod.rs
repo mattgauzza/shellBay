@@ -5,6 +5,7 @@ mod helper;
 pub mod launch;
 mod pty;
 mod reports;
+mod resume;
 mod saved;
 mod screen;
 mod shell;
@@ -39,6 +40,8 @@ enum Msg {
     Output { id: String, run: u64, text: String },
     Over { id: String, run: u64, code: i64 },
     Asked(String, String),
+    /// When the usage limit that stopped a session ends.
+    Limit(String, i64),
     /// The folder a request needs has been looked at.
     Looked { peer: u64, m: Value, found: actions::Looked },
     Tunnel { id: String, run: u64, said: tunnels::Said },
@@ -65,6 +68,8 @@ struct Live {
     heard: bool, sent_at: i64,
     /// When it began, and when what it printed was last kept.
     began: i64, kept: i64,
+    /// For its usage limit to end, and how often it went on by itself since the person typed.
+    wait: Option<resume::Wait>, resumed: u8,
 }
 /// A session whose program is being started, with what was asked of it and what it printed meanwhile.
 struct Starting { run: u64, size: Size, waiting: Vec<(u64, Value)>, early: Vec<Msg> }
@@ -204,6 +209,7 @@ impl Keeper {
                 self.looked = None;
                 for (peer, m) in m["id"].as_str().and_then(|id| self.looking.remove(id)).unwrap_or_default() { self.answer(peer, m) }
             }
+            Msg::Limit(id, at) => self.wait(&id, Some(at)),
             Msg::Asked(id, text) => self.change(&id, true, |s| s.asked = text),
             Msg::Tunnel { id, run, said } => self.tunnels.heard(&id, run, said),
             Msg::NoHistory(why) => { self.tell(&json!({ "t": "history", "ok": false, "text": why })); self.no_history = Some(why) }
@@ -226,6 +232,7 @@ impl Keeper {
     fn signal(&mut self, id: &str, mut x: Signal, at: i64) {
         let Some(l) = self.live.get_mut(id) else { return };
         if !matches!(x, Signal::Tick | Signal::Output | Signal::Seen | Signal::PromptGone) { l.heard = true }
+        let heard = x.clone();
         if let Signal::TurnEnd { text: text @ None, .. } = &mut x { *text = Some(last_words(&l.screen.visible())) }
         if matches!(x, Signal::Prompt { .. }) { l.prompt_seen = false; l.answered = false }
         let began = if let Signal::TurnStart { text } = &x { Some(text.clone()) } else { None };
@@ -243,6 +250,7 @@ impl Keeper {
         // which ones were working has to be known after a power cut too
         let keep = (was.status == Status::Working) != (s.status == Status::Working) || (&was.chat_id, was.started, &was.title, &was.asked) != (&s.chat_id, s.started, &s.title, &s.asked);
         self.change(id, keep, |x| *x = s);
+        self.limited(id, &heard);
     }
     fn read_asked(&self, id: &str, chat: Option<String>) {
         let (me, id) = (self.me.clone(), id.to_owned());
@@ -255,9 +263,9 @@ impl Keeper {
 
     fn start(&mut self, id: &str, size: Size, resume: bool) {
         self.last.remove(id);
-        self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, ..s.clone() });
+        self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, resumes_at: None, ..s.clone() });
         let Some(s) = self.session(id).cloned() else { return };
-        let mut hooks = self.reports.files_for(s.agent, id);
+        let mut hooks = self.reports.files_for(s.agent, id, resume::choices(&self.home).get("claude").and_then(Value::as_bool));
         if let (Ok(h), Some(r)) = (&mut hooks, self.first.remove(id)) { h.request = Some(r) }
         self.runs += 1;
         let (run, me) = (self.runs, self.me.clone());
@@ -298,7 +306,7 @@ impl Keeper {
                 let mut state = State::new(agent, now());
                 if !far { state.chat = chat.clone() }
                 if self.quitting { pty.kill() }
-                self.live.insert(id.into(), Live { run, pty, screen: Screen::new(begun.size, if agent.chats() { FEW } else { MANY }), state, codex: (agent == Agent::Codex).then(Codex::default), group: String::new(), last_output: now(), typed: 0, tail: String::new(), closing: (!open).then(|| Instant::now() + actions::UNDO), prompt_seen: false, answered: false, stop_at: 0, trust: false, heard: false, sent_at: 0, began: now(), kept: now() });
+                self.live.insert(id.into(), Live { run, pty, screen: Screen::new(begun.size, if agent.chats() { FEW } else { MANY }), state, codex: (agent == Agent::Codex).then(Codex::default), group: String::new(), last_output: now(), typed: 0, tail: String::new(), closing: (!open).then(|| Instant::now() + actions::UNDO), prompt_seen: false, answered: false, stop_at: 0, trust: false, heard: false, sent_at: 0, began: now(), kept: now(), wait: None, resumed: 0 });
                 self.change(id, true, |s| if let Some(r) = &mut s.remote { r.chat = chat } else { s.chat_id = chat });
             }
         }
@@ -361,6 +369,7 @@ impl Keeper {
             s.midway = cut && s.status == Status::Working;
             (s.status, s.note, s.ended_at, s.exit_code) = (Status::Ended, String::new(), Some(now()), (!cut).then_some(code));
             s.interrupted |= cut;
+            s.resumes_at = None;
             if let Some(r) = &mut s.remote {
                 r.lost = !cut && code == 255; // what ssh itself ends with
                 // the agent did not know the chat, so the next start begins a new one
@@ -424,6 +433,7 @@ impl Keeper {
             if let Some(t) = output { self.signal(&id, Signal::Output, t) }
             for x in then { self.signal(&id, x, at) }
             self.signal(&id, Signal::Tick, at);
+            self.go_on(&id, at);
         }
     }
 }

@@ -64,7 +64,7 @@ export type Used = {
 }
 /** What a session and everything it started use. Processor time is in milliseconds since each began. */
 export type Load = { cpu: number; memory: number; processes: number; cores: number }
-export type Said = { who: 'you' | 'agent' | 'ran' | 'file'; text: string; at: number }
+export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other'; /** The agent that sent it, for "other". */ from?: string; text: string; at: number }
 /** A port on this PC that leads to one on a server. */
 export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
 /** An agent that a chat started. */
@@ -143,7 +143,9 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in'] as const
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes'] as const
+/** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
+export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]
 
 export type Bay = {
@@ -196,6 +198,7 @@ export type Bay = {
   note(root: string, text: string): Promise<boolean>
   openFolder(folder: string): void
   pickFolder(at: string): Promise<string | null>
+  pickFiles(at: string): Promise<string[]>
   filesExist(id: string, names: string[]): Promise<boolean[]>
   openFile(id: string, name: string): void
   /** Opens a picture or document with what Windows uses for it, or asks which program to use. */
@@ -220,6 +223,8 @@ export type Bay = {
   /** The last message between each two of these chats, the latest first. */
   talks(chats: string[]): Promise<Talk[]>
   used(id: string): Promise<Used | null>
+  /** What each agent did in the last 8 days. Asked again, it knows more until it is ready. */
+  worked(): Promise<Worked>
   load(id: string): Promise<Load | null>
   /** What a command had printed when it ended. */
   output(id: string): Promise<string | null>

@@ -48,7 +48,7 @@ fn back(agent: Agent, end: u64, mut read: impl FnMut(u64, u64) -> Done<Vec<u8>>)
         let bytes = read(from, end)?;
         // the first line is whole only at the beginning of the chat
         let skip = if from == 0 { Some(0) } else { bytes.iter().position(|b| *b == b'\n').map(|i| i + 1) };
-        let said: Vec<Value> = skip.map_or(vec![], |s| String::from_utf8_lossy(&bytes[s..]).lines().flat_map(|l| lines_of(agent, l)).filter_map(|f| match f { Fact::Said { who, text, at } => Some(json!({ "who": who.name(), "text": text, "at": at })), _ => None }).collect());
+        let said: Vec<Value> = skip.map_or(vec![], |s| String::from_utf8_lossy(&bytes[s..]).lines().flat_map(|l| lines_of(agent, l)).filter_map(|f| match f { Fact::Said { who, text, at } => Some(json!({ "who": who.name(), "text": text, "at": at })), Fact::Heard { from, text, at } => Some(json!({ "who": "other", "from": from, "text": text, "at": at })), _ => None }).collect());
         if from == 0 || said.len() >= FEW || step > 64 * PAGE { return Ok(json!({ "said": said, "from": from + skip.unwrap_or(0) as u64 })) }
         step *= 4;
     }

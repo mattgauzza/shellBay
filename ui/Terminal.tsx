@@ -21,6 +21,18 @@ const MOST_WRAPPED = 30
 export let shown: { term: Xterm; session: Session } | null = null
 /** Arrow keys in the list change the terminal without moving the focus into it. */
 export const opening = { focus: true }
+/** As many columns and lines as fit, with one column left empty so the text does not touch the scroll bar. */
+function fitted(term: Xterm, fit: FitAddon) {
+  const d = fit.proposeDimensions()
+  if (!d || !Number.isFinite(d.cols) || !Number.isFinite(d.rows)) return
+  const cols = Math.max(2, d.cols - 1)
+  if (cols !== term.cols || d.rows !== term.rows) term.resize(cols, d.rows)
+}
+/** Puts the cursor where a message is typed, but never while a name is being typed. */
+export function takeFocus(focus: () => void) {
+  if (opening.focus && !document.activeElement?.matches('input')) focus()
+  opening.focus = true
+}
 
 export function pasteText() {
   const at = shown
@@ -55,12 +67,13 @@ function leaveAnswersToTheKeeper(term: Xterm) {
   p.registerOscHandler(4, (d) => d.includes('?'))
 }
 
-export function Terminal({ session, epoch, fontSize, build, loading, off, onWake }: { /** Nothing takes what is typed. */ off: boolean; /** Goes on with a chat that stopped. */ onWake(): void; /** It was asked to continue, and has not started yet. */ loading: boolean; session: Session; epoch: number; fontSize: number; build: number }) {
+export function Terminal({ session, epoch, fontSize, build, loading, off, behind = false, onWake }: { /** The chat page is in front of it. It keeps its size and goes on drawing, because that page reads it. */ behind?: boolean; /** Nothing takes what is typed. */ off: boolean; /** Goes on with a chat that stopped. */ onWake(): void; /** It was asked to continue, and has not started yet. */ loading: boolean; session: Session; epoch: number; fontSize: number; build: number }) {
   const box = useRef<HTMLDivElement>(null), made = useRef<{ term: Xterm; fit: FitAddon } | null>(null), latest = useRef(session), seen = useRef(false)
   const [hint, setHint] = useState(''), [blank, setBlank] = useState(true)
   /** How far the view is from the ends, when it is not at the bottom. */
   const [away, setAway] = useState<{ top: boolean } | null>(null)
   latest.current = session
+  const hidden = useRef(behind); hidden.current = behind
   const wake = useRef(onWake); wake.current = onWake
   const { id } = session, running = session.endedAt === null
 
@@ -84,7 +97,7 @@ export function Terminal({ session, epoch, fontSize, build, loading, off, onWake
       gpu.onContextLoss(() => gpu.dispose())
       term.loadAddon(gpu)
     } catch { /* the slower drawing still works */ }
-    fit.fit()
+    fitted(term, fit)
     made.current = { term, fit }
     shown = { term, session: latest.current }
     Object.assign(window, { shellbayTerminal: term }) // read by the app tests
@@ -127,13 +140,12 @@ export function Terminal({ session, epoch, fontSize, build, loading, off, onWake
       if (e.t !== 'snapshot') return
       term.reset()
       if (term.cols !== e.cols || term.rows !== e.rows) term.resize(e.cols, e.rows)
-      term.write(e.data, () => { look(); if (made.current?.term === term) fit.fit() })
+      term.write(e.data, () => { look(); if (made.current?.term === term) fitted(term, fit) })
     })
     let wait: ReturnType<typeof setTimeout>
-    const size = new ResizeObserver(() => { clearTimeout(wait); wait = setTimeout(() => fit.fit(), 60) })
+    const size = new ResizeObserver(() => { clearTimeout(wait); wait = setTimeout(() => fitted(term, fit), 60) })
     size.observe(box.current!)
-    if (opening.focus && !document.activeElement?.matches('input')) term.focus() // never while a name is being typed
-    opening.focus = true
+    if (!hidden.current) takeFocus(() => term.focus())
     return () => {
       clearTimeout(wait)
       size.disconnect()
@@ -146,6 +158,8 @@ export function Terminal({ session, epoch, fontSize, build, loading, off, onWake
   }, [id])
 
   useEffect(() => { if (shown && shown.session.id === id) shown.session = session }, [session])
+  const was = useRef(behind)
+  useEffect(() => { if (was.current && !behind) made.current?.term.focus(); was.current = behind }, [behind])
   useEffect(() => { if (running) { seen.current = false; setBlank(true) } }, [running])
   useEffect(() => {
     const t = made.current?.term
@@ -155,12 +169,12 @@ export function Terminal({ session, epoch, fontSize, build, loading, off, onWake
     const m = made.current
     if (m && m.term.options.fontSize !== fontSize) {
       m.term.options.fontSize = fontSize
-      m.fit.fit()
+      fitted(m.term, m.fit)
     }
   }, [fontSize])
 
   return (
-    <div className={`term ${off ? 'off' : ''}`} onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
+    <div aria-hidden={behind || undefined} className={`term ${off ? 'off' : ''} ${behind ? 'behind' : ''}`} onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
       <div className="screen" ref={box} />
       {((blank && running) || loading) && <div className="starting" role="status"><Waves /><p>{session.agent === 'command' ? 'Starting' : isAgent(session) && session.started ? 'Loading the chat' : `Starting ${agentName(session)}`}<i className="cursor" /></p></div>}
       {away && (

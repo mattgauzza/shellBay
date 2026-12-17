@@ -33,7 +33,18 @@ pub fn set(on: bool) {
     if on { let _ = own.delete_value(OFF); let _ = write(CLASSES, &exe.display().to_string()); } else { let _ = own.set_value(OFF, &1u32); erase(CLASSES) }
 }
 /// What the installer runs, also for an update.
-pub fn add() { if !user().open_subkey(OWN).is_ok_and(|k| k.get_raw_value(OFF).is_ok()) { set(true) } }
+pub fn add() { show_icon(); if !user().open_subkey(OWN).is_ok_and(|k| k.get_raw_value(OFF).is_ok()) { set(true) } }
+
+/// The taskbar keeps drawing the icon it had before an update until it is told about each thing that has a new one. Saying that "something changed" is not enough.
+fn show_icon() {
+    use windows_sys::Win32::UI::Shell::{SHCNE_UPDATEITEM, SHCNF_FLUSH, SHCNF_PATHW, SHChangeNotify};
+    let (true, Ok(exe)) = (installed(), std::env::current_exe()) else { return };
+    let links = [("APPDATA", r"Microsoft\Windows\Start Menu\Programs\shellBay.lnk"), ("APPDATA", r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\shellBay.lnk"), ("USERPROFILE", r"Desktop\shellBay.lnk")];
+    for f in links.iter().filter_map(|(of, rest)| Some(PathBuf::from(std::env::var_os(of)?).join(rest))).filter(|f| f.is_file()).chain([exe]) {
+        let name = super::open::wide(&f);
+        unsafe { SHChangeNotify(SHCNE_UPDATEITEM as i32, SHCNF_PATHW | SHCNF_FLUSH, name.as_ptr().cast(), std::ptr::null()) }
+    }
+}
 
 /// The folder Explorer names. It ends a drive with \" and that reads as a quote.
 pub fn folder_of(said: &str) -> Option<PathBuf> {

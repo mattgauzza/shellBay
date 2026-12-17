@@ -93,7 +93,13 @@ export function grouped(sessions: Session[]): Group[] {
 export const closedOnes = (sessions: Session[]) => sessions.filter((s) => !s.open).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
 
 const WORDS: Record<Status, string> = { 'needs-you': 'Needs you', working: 'Working', running: 'Running', quiet: 'Quiet', done: 'Done', idle: 'Idle', ended: 'Ended' }
+/** "at 3:45 PM", with the day when that is not today. */
+const when = (t: number) => {
+  const d = new Date(t), today = d.toDateString() === new Date().toDateString()
+  return `${today ? '' : `${d.toLocaleDateString(undefined, { weekday: 'short' })} `}at ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+}
 export function statusText(s: Session): string {
+  if (s.resumesAt && s.status !== 'ended' && s.status !== 'working') return `Continues ${when(s.resumesAt)}`
   if (s.status === 'quiet') {
     const m = s.quietSince ? Math.floor((Date.now() - s.quietSince) / 60_000) : 0
     return s.weak ? 'Quiet, may need you' : m < 1 ? 'Quiet' : m < 60 ? `Quiet ${m} min` : `Quiet ${Math.floor(m / 60)} h`
@@ -104,6 +110,8 @@ export function statusText(s: Session): string {
 }
 const NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', shell: 'PowerShell', command: 'Command' }
 /** With the account, when it is not the default one. */
+/** Other agents that are offered when they are on this PC. They run as a command, so shellBay can't follow them as closely. */
+export const OTHER_AGENTS = [['agy', 'Antigravity'], ['gemini', 'Gemini'], ['opencode', 'OpenCode'], ['aider', 'Aider'], ['qwen', 'Qwen'], ['cursor-agent', 'Cursor'], ['crush', 'Crush'], ['kimi', 'Kimi'], ['droid', 'Droid'], ['auggie', 'Auggie']] as const
 export const agentName = (s: { agent: Session['agent']; account?: string | null }) => NAMES[s.agent] + (s.account ? ` ${s.account}` : '')
 /** The agent's name, or the command itself. */
 export const whatRuns = (s: Session) => s.remote ? `${s.command && s.command !== s.title ? `${s.command} on` : 'On'} ${s.remote.host}` : (s.agent === 'command' && s.command !== s.title ? s.command : agentName(s))

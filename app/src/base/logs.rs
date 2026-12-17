@@ -9,7 +9,7 @@ pub enum Who { You, Agent, Ran, File }
 impl Who { pub fn name(self) -> &'static str { match self { Who::You => "you", Who::Agent => "agent", Who::Ran => "ran", Who::File => "file" } } }
 /// Something one line of an agent's log says. "Auto" means a script started the chat. "Own" titles were chosen by the person.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Fact { Said { who: Who, text: String, at: i64 }, Title { text: String, own: bool }, Cwd(String), Auto }
+pub enum Fact { Said { who: Who, text: String, at: i64 }, Title { text: String, own: bool }, Cwd(String), Auto, /** Another agent on this PC sent it. */ Heard { from: String, text: String, at: i64 } }
 
 const MOST_COMMAND: usize = 2000;
 const MOST_TEXT: usize = 100_000;
@@ -30,6 +30,20 @@ pub fn time(text: &str) -> i64 {
 pub fn queued(m: &Value) -> String {
     let a = &m["attachment"];
     if m["type"] == "attachment" && a["type"] == "queued_command" && a["commandMode"] == "prompt" { typed(a["prompt"].as_str().unwrap_or("")) } else { String::new() }
+}
+
+const OTHER: &str = "<cross-session-message ";
+/// A message from another Claude on this PC: who sent it, and what it says. The same words in what a program printed are not one.
+fn heard(m: &Value) -> Option<(String, String)> {
+    let (a, c) = (&m["attachment"], &m["message"]["content"]);
+    let text = match m["type"].as_str()? {
+        "attachment" if a["type"] == "queued_command" => a["prompt"].as_str()?,
+        "user" => c.as_str().or_else(|| c.as_array()?.iter().find_map(|b| b["text"].as_str().filter(|t| t.starts_with(OTHER))))?,
+        _ => return None,
+    };
+    let (head, said) = text.strip_prefix(OTHER)?.split_once('>')?;
+    let name = head.split_once("from-name=\"").and_then(|r| r.1.split_once('"')).map_or("", |r| r.0);
+    Some((name.into(), said.split("</cross-session-message>").next()?.trim().chars().take(MOST_TEXT).collect()))
 }
 
 /// The log of one chat.
@@ -80,6 +94,7 @@ fn claude(m: &Value, o: &mut Said) {
     let kind = s(&m["type"]);
     for (k, name, own) in [("ai-title", "aiTitle", false), ("custom-title", "customTitle", true)] { if kind == k && !s(&m[name]).is_empty() { o.out.push(Fact::Title { text: s(&m[name]).into(), own }) } }
     o.say(Who::You, &queued(m));
+    if let Some((from, text)) = heard(m) { let at = o.at; return o.out.push(Fact::Heard { from, text, at }) }
     if (kind != "user" && kind != "assistant") || m["isMeta"] == true { return }
     o.cwd(&m["cwd"]);
     if s(&m["entrypoint"]).starts_with("sdk") { o.out.push(Fact::Auto) }
@@ -151,13 +166,17 @@ mod tests {
     #[test]
     fn each_agents_log_is_understood() {
         assert_eq!(patched("*** Add File: '+p+'\n*** Update File: src/+page.svelte\n"), ["src/+page.svelte"]);
-        let said = |a, l: &str| lines_of(a, l).into_iter().map(|f| match f { Fact::Said { who, text, .. } => format!("{who:?} {text}"), Fact::Title { text, own } => format!("title {text} {own}"), Fact::Cwd(c) => format!("in {c}"), Fact::Auto => "auto".into() }).collect::<Vec<_>>();
+        let said = |a, l: &str| lines_of(a, l).into_iter().map(|f| match f { Fact::Said { who, text, .. } => format!("{who:?} {text}"), Fact::Heard { from, text, .. } => format!("{from}: {text}"), Fact::Title { text, own } => format!("title {text} {own}"), Fact::Cwd(c) => format!("in {c}"), Fact::Auto => "auto".into() }).collect::<Vec<_>>();
         assert_eq!(said(Agent::Claude, r#"{"type":"assistant","cwd":"C:\\a","message":{"content":[{"type":"text","text":" Done "},{"type":"tool_use","name":"Bash","input":{"command":"npm test"}},{"type":"tool_use","name":"Edit","input":{"file_path":"C:\\a\\b.ts"}}]}}"#), ["in C:\\a", "Agent Done", "Ran npm test", "File C:\\a\\b.ts"]);
         assert_eq!(said(Agent::Claude, r#"{"type":"user","entrypoint":"sdk-ts","message":{"content":"<command-name>x"}}"#), ["auto"]);
         assert_eq!(said(Agent::Claude, r#"{"type":"custom-title","customTitle":"Mine"}"#), ["title Mine true"]);
         assert_eq!(said(Agent::Codex, r#"{"type":"response_item","payload":{"type":"function_call","arguments":"{\"command\":[\"git\",\"status\"]}"}}"#), ["Ran git status"]);
         assert_eq!(said(Agent::Codex, r#"{"type":"response_item","payload":{"type":"custom_tool_call","input":"*** Begin Patch\n*** Update File: src/a.ts\n@@"}}"#), ["File src/a.ts"]);
         assert_eq!(said(Agent::Copilot, r#"{"type":"tool.execution_start","data":{"toolName":"view","arguments":{"path":"C:\\x.md"}}}"#), ["File C:\\x.md"]);
+        let other = r#"<cross-session-message from=\"uds:x\" from-name=\"The painter\" from-mode=\"prompting\">\nWhich build?\n</cross-session-message>"#;
+        assert_eq!(said(Agent::Claude, &format!(r#"{{"type":"user","message":{{"content":"{other}"}}}}"#)), ["The painter: Which build?"]);
+        assert_eq!(said(Agent::Claude, &format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","commandMode":"prompt","prompt":"{other}"}}}}"#)), ["The painter: Which build?"]);
+        assert!(said(Agent::Claude, &format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","content":"{other}"}}]}}}}"#)).is_empty());
         assert!(said(Agent::Codex, "broken \"type\":\"message\"").is_empty());
     }
 }

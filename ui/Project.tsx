@@ -6,7 +6,7 @@ import { Review } from './Review.tsx'
 import { Elsewhere, Here, type Opens } from './Rows.tsx'
 import { ago, hostOf } from './Sidebar.tsx'
 import { Skeleton } from './Skeleton.tsx'
-import { agentName } from './store.ts'
+import { OTHER_AGENTS, agentName } from './store.ts'
 import { useHistory } from './useHistory.ts'
 import type { Place } from './useProjects.ts'
 
@@ -68,6 +68,7 @@ export function Project({ hidden, of, place, programs, onPrograms, onProgram, in
         <section className="starts" aria-label="Start new">
           <h2>Start new</h2>
           {!far && AGENTS.filter(([c]) => installed[c]).flatMap(([c, name]) => [undefined, ...(c === 'claude' ? accounts : [])].map((a) => <button key={c + a} className="main" disabled={starting} onClick={() => void start(c, a)}>{name}{a && ` ${a}`}</button>))}
+          {!far && OTHER_AGENTS.filter(([c]) => installed[c]).map(([c, name]) => <button key={c} className="main" disabled={starting} onClick={() => void start(c)}>{name}</button>)}
           {!far && <button disabled={starting} onClick={() => void start('')}>PowerShell</button>}
           <button onClick={() => onNew(far ? of.root : folder)}>{far ? 'New session' : 'Something else'}</button>
         </section>

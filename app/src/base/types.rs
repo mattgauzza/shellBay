@@ -74,6 +74,8 @@ pub struct Session {
     pub asked: String,
     /// When it last printed anything, for a session that has gone quiet.
     pub quiet_since: Option<i64>,
+    /// When it goes on by itself, while a usage limit holds it up.
+    pub resumes_at: Option<i64>,
     /// True when permission prompts cannot be detected.
     pub weak: bool,
 }

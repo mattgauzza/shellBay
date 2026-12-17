@@ -70,6 +70,7 @@ Choose which account a session uses when you start it.
 **Home**
 
 - Everything that runs in shellBay and in your other terminals, by project, with what each was last asked for. Below that are the projects you worked in lately.
+- Agent activity shows how long each agent and account worked today and in the last 7 days, or how many tokens it used. Chats outside shellBay count too. Copilot doesn't write down its tokens.
 - "Bring them in" moves Claude chats from other terminals into shellBay, and closes the windows that leaves empty.
 - Right-click a folder in Explorer and choose "Open Project in shellBay" to go to that page. In Windows 11 it's under "Show more options". You can turn it off in Settings.
 - The bell at the top lists what asked for you, finished or failed while you were looking at something else. A new version of shellBay shows up there too.
@@ -87,7 +88,10 @@ Choose which account a session uses when you start it.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.
 - A session or a whole project can be moved to its own window: drag it out of the list. "Put back", closing that window or dragging it by its tab onto the list or the tabs brings it back.
 - To tell one agent about another session, drag that session onto the agent's terminal. It types a note with the session ID and where its transcript is, and you decide when to send it. You can also right-click a session and choose "Copy a note for another agent".
-- The line above the terminal shows the last thing you said. "Read" shows the chat as a page.
+- The line above the terminal shows the last thing you said.
+- "Chat" shows a Claude, Codex or Copilot session as messages with a box to type in, and "Terminal" goes back. A question from the agent shows up as buttons. You can have every agent open this way in Settings.
+- When Codex or Copilot stops at a usage limit, shellBay can tell it to continue once the limit resets. Turn it on for each one in Settings. Claude does this by itself and the switch there turns it off. Typing in the session cancels the wait.
+- Other agents on this PC get a button too: Antigravity, Gemini, OpenCode, Aider, Qwen, Cursor, Crush, Kimi, Droid and Auggie. They run like any other command, so shellBay doesn't know when one needs you.
 
 **After a power cut or a Windows update**
 

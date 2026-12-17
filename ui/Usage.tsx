@@ -38,6 +38,8 @@ export function useLoad(s: Session | null): Busy | null {
   if (off || !b) return null
   return { percent: a ? percentOf(b.cpu - a.cpu, b.at - a.at, b.cores) : null, memory: size(b.memory), processes: b.processes }
 }
+/** The model a chat uses and how full its context is. */
+export const useUsed = (s: Session) => useWatched<Used | null>(() => bay.used(s.id), `${s.id} ${s.chatId}`).value
 export const busyText = (b: Busy) => `${b.percent === null ? '' : `${b.percent < 10 ? b.percent.toFixed(1) : Math.round(b.percent)}% CPU, `}${b.memory}`
 
 const count = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n))
