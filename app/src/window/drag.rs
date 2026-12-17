@@ -49,12 +49,13 @@ impl Over {
     fn update(&mut self, shell: &Shell, lists: &[(String, isize)], m: Mouse, drop: bool, mut what: Value) {
         let at = lists.iter().find_map(|(label, w)| unsafe {
             let mut r: RECT = zeroed();
-            (GetWindowRect(*w as HWND, &mut r) != 0 && m.x >= r.left && m.x < r.right && m.y >= r.top && m.y < r.bottom).then(|| (label.clone(), f64::from(m.x - r.left) * 96. / f64::from(GetDpiForWindow(*w as HWND).max(96))))
+            (GetWindowRect(*w as HWND, &mut r) != 0 && m.x >= r.left && m.x < r.right && m.y >= r.top && m.y < r.bottom).then(|| (label.clone(), { let by = 96. / f64::from(GetDpiForWindow(*w as HWND).max(96)); (f64::from(m.x - r.left) * by, f64::from(m.y - r.top) * by) }))
         });
         if drop || self.0 != at.as_ref().map(|a| a.0.clone()) { self.leave(shell) }
-        let Some((label, x)) = at else { return };
+        let Some((label, (x, y))) = at else { return };
         what["t"] = if drop { "drop" } else { "drag" }.into();
         what["x"] = x.into();
+        what["y"] = y.into();
         shell.windows.tell(&label, &what);
         if !drop { self.0 = Some(label) }
     }

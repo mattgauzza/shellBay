@@ -42,7 +42,7 @@ test('the files panel follows the session on screen, and the list shows commands
     await until('it to close', async () => (await menu()) === '')
     const server = `node -e "console.log('http://localhost:5173/ up');setInterval(()=>{},1000)"`
     await p.eval(`await bay.ask('create',{command:${JSON.stringify(server)},cwd:${JSON.stringify(shop)}})`)
-    await until('its address in the list', async () => /node -e[\s\S]*localhost:5173/.test(await p.eval(`return [...document.querySelectorAll('[data-session]')].at(-1).innerText`)))
+    await until('its address in the list', async () => /node -e[\s\S]*localhost:5173/.test(await p.eval(`return document.querySelector('[data-session]').innerText`)))
     await p.shot(path.join(shots, 'files.png'))
     await p.eval(`document.querySelector('[aria-label="Hide files"]').click()`)
     await until('the panel to go', async () => (await panel()) === '')

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type DragEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import type { Session } from '../shared/types.ts'
 import { PAGES, type Page } from './pages.tsx'
 import { agentName, projectKey, statusText } from './store.ts'
@@ -12,13 +12,14 @@ type Props = {
   onPick(id: string): void
   onClose(s: Session): void
   onMove(id: string, before: string | null): void
+  onMenu(e: MouseEvent, s: Session): void
   onNew(): void
   /** Tabs that are not a session, such as History. */
   pages: Page[]
   page: Page | null
   onPage(p: Page): void
   /** The project that has a page now. */
-  project: string | null
+  project: { name: string; key: string } | null
   /** What the program runs that has a page now. */
   program: string | null
   /** Shows the page of a project. */
@@ -42,8 +43,8 @@ export function Tabs(p: Props) {
   const strip = useRef<HTMLDivElement>(null), [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
   /** Brings the whole tab into view, with its close button. */
   // in braces: scrolling gives back a promise, which is nothing an effect may return
-  const whole = () => { void strip.current?.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
-  useEffect(whole, [p.now, p.sessions.length, p.page, p.pages.length, p.project, p.program])
+  const whole = () => { void strip.current?.querySelector('.tab.on, .of.here')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
+  useEffect(whole, [p.now, p.sessions.length, p.page, p.pages.length, p.project?.key, p.program])
 
   // arrows show on the side where there are more tabs than fit
   const [more, setMore] = useState({ left: false, right: false })
@@ -67,25 +68,29 @@ export function Tabs(p: Props) {
     const key = projectKey(p.sessions.find((s) => s.id === dragged)!), rest = p.sessions.filter((s) => s.id !== dragged && projectKey(s) === key), i = rest.findIndex((s) => s.id === drop.id)
     p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
   }
-  const called = (x: Page) => (x === 'project' && p.project) || (x === 'program' && p.program) || PAGES[x].name
-  const name = p.sessions.find((s) => s.id === p.now)?.project, several = new Set(p.sessions.map(projectKey)).size > 1
+  const called = (x: Page) => (x === 'project' && p.project?.name) || (x === 'program' && p.program) || PAGES[x].name
+  const name = p.sessions.find((s) => s.id === p.now)?.project
+  /** Its page is on screen. */
+  const here = (s: Session) => p.page === 'project' && projectKey(s) === p.project?.key
+  // the page of a project that has open sessions is its name in front of them. Another has a tab of its own
+  const named = !p.alone && p.sessions.some((s) => projectKey(s) === p.project?.key)
   return (
     <>
       {(more.left || more.right) && arrow(-1)}
-      <div className="tabs" onScroll={look} role="tablist" aria-label="Tabs" ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
+      <div className={`tabs ${p.alone ? 'alone' : ''}`} onScroll={look} role="tablist" aria-label="Tabs" ref={strip} onWheel={(e) => { if (strip.current) strip.current.scrollLeft += e.deltaY + e.deltaX }}>
         {p.sessions.map((s, i) => (
           <Fragment key={s.id}>
-          {several && (i === 0 || projectKey(p.sessions[i - 1]) !== projectKey(s)) && <button className={`of ${s.project === name ? 'on' : ''}`} tabIndex={-1} title={`Show the project ${s.projectRoot}`} onClick={() => p.onProject(s.projectRoot)}>{s.project}</button>}
+          {!p.alone && (i === 0 || projectKey(p.sessions[i - 1]) !== projectKey(s)) && <button role="tab" aria-selected={here(s)} className={`of ${s.project === name ? 'on' : ''} ${here(s) ? 'here' : ''}`} title={`Show everything in ${s.projectRoot}`} onClick={() => { whole(); p.onProject(s.projectRoot) }}>{here(s) && PAGES.project.icon}{s.project}</button>}
           <div role="presentation" className={`tab ${s.id === p.now ? 'on' : ''} ${dragged === s.id ? 'dragged' : ''} ${drop?.id === s.id && dragged !== s.id ? (drop.after ? 'after' : 'before') : ''}`}
             draggable={!p.alone} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); pressed(e); setDragged(s.id) }}
             onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popOut(s.id, at); else if (barelyMoved(e)) p.onPick(s.id); setDragged(null); setDrop(null) }}
-            onAuxClick={(e) => { if (e.button === 1 && !p.alone) p.onClose(s) }}>
+            onContextMenu={(e) => p.onMenu(e, s)} onAuxClick={(e) => { if (e.button === 1 && !p.alone) p.onClose(s) }}>
             <button role="tab" aria-selected={s.id === p.now} title={`${s.title}\n${agentName(s)}, ${statusText(s).toLowerCase()}`} onClick={() => { whole(); p.onPick(s.id) }}><i className={`dot ${s.status}`} />{s.title}</button>
             {!p.alone && <button className="icon" tabIndex={-1} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)" onClick={() => p.onClose(s)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>}
           </div>
           </Fragment>
         ))}
-        {p.pages.map((x) => (
+        {p.pages.filter((x) => x !== 'project' || !named).map((x) => (
           <div key={x} role="presentation" className={`tab ${p.page === x ? 'on' : ''}`} onAuxClick={(e) => { if (e.button === 1) p.onClosePage(x) }}>
             <button role="tab" aria-selected={p.page === x} title={called(x)} onClick={() => { whole(); p.onPage(x) }}>{PAGES[x].icon}{called(x)}</button>
             <button className="icon" tabIndex={-1} aria-label={`Close ${called(x)}`} title="Close" onClick={() => p.onClosePage(x)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>
@@ -94,6 +99,7 @@ export function Tabs(p: Props) {
       </div>
       {(more.left || more.right) && arrow(1)}
       {!p.alone && <button className="icon add" aria-label={name ? `New session in ${name}` : 'New session'} title={`New session${name ? ` in ${name}` : ''} (Ctrl+Shift+N)`} onClick={p.onNew}>+</button>}
+      <div className="grip" />
     </>
   )
 }

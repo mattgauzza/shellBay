@@ -68,7 +68,9 @@ pub fn again(db: &Connection, agent: Agent, chat: &str, o: &Options) -> Done<Opt
 fn read_file(db: &Connection, f: &ChatFile, named: &str, off: &[String], o: &Options) -> Done<bool> {
     let known = db.prepare_cached("SELECT id, read, changed, head, cwd, trimmed FROM chat WHERE agent = ? AND chat_id = ?")?
         .query_row([f.agent.name(), &f.chat_id], |r| Ok(Known { id: r.get(0)?, read: r.get::<_, i64>(1)? as u64, changed: r.get(2)?, head: r.get(3)?, cwd: r.get(4)?, trimmed: r.get(5)? })).optional()?;
-    if known.as_ref().is_some_and(|c| c.changed == f.changed) { return Ok(false) }
+    // the time alone is not enough: something can be added in the same tick of the clock
+    let same = known.as_ref().is_some_and(|c| c.changed == f.changed);
+    if same && known.as_ref().is_some_and(|c| c.trimmed || fs::metadata(&f.file).is_ok_and(|m| m.len() == c.read)) { return Ok(false) }
     let mut h = fs::File::open(&f.file)?;
     let (size, mut head, path) = (h.metadata()?.len(), vec![], f.file.display().to_string());
     h.by_ref().take(HEAD).read_to_end(&mut head)?;
@@ -84,6 +86,7 @@ fn read_file(db: &Connection, f: &ChatFile, named: &str, off: &[String], o: &Opt
         }
         Some(c) => (c.id, c.read, c.cwd),
     };
+    let start = at;
     let mark = |at: u64, changed: i64| run(db, "UPDATE chat SET read = ?, changed = ?, head = ?, file = ? WHERE id = ?", &[&(at as i64), &changed, &head, &path, &id]);
     h.seek(SeekFrom::Start(at))?;
     // "held" begins at "at"
@@ -109,7 +112,7 @@ fn read_file(db: &Connection, f: &ChatFile, named: &str, off: &[String], o: &Opt
         // an unfinished last line is left for next time, so the file counts as read only up to there
         mark(at, f.changed)
     })?;
-    Ok(true)
+    Ok(!same || at != start)
 }
 pub fn wipe(db: &Connection, id: i64) -> Done<()> {
     run(db, "DELETE FROM said WHERE rowid IN (SELECT id FROM part WHERE chat = ?)", &[&id])?;

@@ -31,6 +31,8 @@ export function pasteText() {
     else if (isAgent(at.session)) bay.write(at.session.id, at.session.agent === 'claude' ? '\x1bv' : '\x16')
   })
 }
+/** Types something into the terminal on screen, without sending it. */
+export function putText(text: string) { shown?.term.paste(text); shown?.term.focus() }
 export function copyText() {
   if (!shown?.term.hasSelection()) return
   bay.copy(shown.term.getSelection())

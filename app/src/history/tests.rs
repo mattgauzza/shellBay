@@ -197,6 +197,19 @@ fn a_copy_grows_and_is_put_back_exactly() {
     assert_eq!((back(), p.file(1).exists()), ("gone", false));
 }
 
+/// Windows' clock can stand still for 15 ms, so what is written right after a chat was read can carry the same time.
+#[test]
+fn what_is_added_at_the_same_moment_is_not_missed() {
+    let p = place();
+    p.add(1, &[you("the first", 1)]); p.read();
+    let at = fs::metadata(p.file(1)).unwrap().modified().unwrap();
+    p.add(1, &[you("a zebra crossed", 1)]);
+    fs::OpenOptions::new().write(true).open(p.file(1)).unwrap().set_modified(at).unwrap();
+    p.read();
+    assert_eq!(p.lines("zebra"), 1);
+    assert_eq!(p.import().files, 0, "and then there is nothing new");
+}
+
 #[test]
 fn a_replaced_chat_keeps_the_copy_made_before() {
     let p = place();

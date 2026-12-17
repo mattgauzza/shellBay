@@ -132,8 +132,8 @@ export type Event =
   | { t: 'show'; id: string }
   | { t: 'folder'; folder: string; root: string }
   /** A terminal, or one of shellBay's own windows, is over this window. x is measured from its left edge. */
-  | { t: 'drag'; x: number | null; title?: string; own?: string }
-  | { t: 'drop'; x: number; title: string; own?: string }
+  | { t: 'drag'; x: number | null; /** From the top of the window. */ y?: number; title?: string; own?: string }
+  | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
 export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in'] as const
@@ -217,6 +217,8 @@ export type Bay = {
   /** Puts the newer version in place and opens it. Sessions go on. */
   installUpdate(): void
   copy(text: string): void
+  /** The file an agent keeps a chat in. */
+  transcript(agent: string, chatId: string): Promise<string | null>
   paste(): Promise<string>
   popOut(id: string, at?: { x: number; y: number }): void
   /** Gives a project its own window, or brings that window forward. */

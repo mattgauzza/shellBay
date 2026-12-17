@@ -42,13 +42,14 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 
 **Sessions**
 
-- The list is by project, with the latest at the top. Each has what's open in shellBay, what's open in other terminals and the last few chats. More shows the rest of that project in History, and View more at the bottom shows every project.
-- Click a project's name for its own page. It has what's open, every previous session in it and buttons to start a new one. It also has the commands from package.json, what isn't committed yet, the last commits and a note you can write to yourself.
+- The list is by project, with the latest at the top. In a project, what needs you comes first, then what's working, then the latest. Each has what's open in shellBay, what's open in other terminals and the last few chats. More shows the rest of that project in History, and View more at the bottom shows every project.
+- Click a project's name, in the list or in front of its tabs, for its own page. It has what's open, every previous session in it and buttons to start a new one. It also has the commands from package.json, what isn't committed yet, the last commits and a note you can write to yourself.
 - Each session says what it is doing: needs you, working, running, quiet, done. The top of the window has a tab for each open session, project by project.
 - Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
 - New session finds a project as you type its name. "New project" picks another folder.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.
-- A session or a whole project can be moved to its own window: drag it out of the list. "Put back", closing that window or dragging it onto the list brings it back.
+- A session or a whole project can be moved to its own window: drag it out of the list. "Put back", closing that window or dragging it by its tab onto the list or the tabs brings it back.
+- To tell one agent about another session, drag that session onto the agent's terminal. It types a note with the session ID and where its transcript is, and you decide when to send it. You can also right-click a session and choose "Copy a note for another agent".
 - The line above the terminal shows the last thing you said. "Read" shows the chat as a page.
 
 **After a power cut or a Windows update**

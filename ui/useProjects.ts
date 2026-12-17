@@ -23,6 +23,8 @@ const EACH = 8, PROJECTS = 100, PAUSE_MS = 5000, LOOK_MS = 4000
 const fromChat = (c: RecentChat): Hit => ({ agent: c.agent, chatId: c.chatId, title: c.title, cwd: c.cwd, project: c.project, root: c.projectRoot, asked: c.asked ?? '', began: c.at, at: c.at, turns: 1 })
 const fromSession = (s: Session): Hit => ({ agent: s.agent, chatId: s.chatId ?? s.id, title: s.title, cwd: s.cwd, project: s.project, root: s.projectRoot, asked: s.asked || s.command, began: s.createdAt, at: s.closedAt ?? s.endedAt ?? s.createdAt, turns: 1 })
 
+const rank = (s: Session) => (s.status === 'needs-you' ? 0 : s.status === 'working' ? 1 : 2)
+
 /** The terminals outside shellBay. It only changes when one opens, closes or does something else. */
 function useWindows(off: boolean) {
   const [all, setAll] = useState<OutsideTerminal[]>([])
@@ -69,8 +71,10 @@ export function useProjects({ sessions, outside, recent, project, apart, shells,
     const listed = new Set<string>()
     for (const g of grouped(sessions)) {
       const p = of(g.root, g.name)
-      p.sessions = g.sessions
-      for (const s of g.sessions) { listed.add(s.id); if (s.chatId) listed.add(s.chatId); p.at = Math.max(p.at, moved(s.id, `${s.status} ${s.asked}`, s.endedAt ?? s.createdAt)) }
+      // what needs the person first, then what works, then the latest. The tabs keep their own order
+      const when = new Map(g.sessions.map((s) => [s.id, s.movedAt || moved(s.id, `${s.status} ${s.asked}`, s.endedAt ?? s.createdAt)]))
+      p.sessions = [...g.sessions].sort((a, b) => rank(a) - rank(b) || when.get(b.id)! - when.get(a.id)!)
+      for (const s of g.sessions) { listed.add(s.id); if (s.chatId) listed.add(s.chatId); p.at = Math.max(p.at, when.get(s.id)!) }
     }
     for (const c of outside) { if (listed.has(c.chatId)) continue; listed.add(c.chatId); const p = of(c.projectRoot, c.project); p.outside.push(c); p.at = Math.max(p.at, moved(c.chatId, c.elsewhere ?? '', c.elsewhere === 'working' ? Date.now() : c.at)) }
     for (const t of windows) if (!(t.chat && listed.has(t.chat))) of(t.projectRoot, t.project).windows.push(t)

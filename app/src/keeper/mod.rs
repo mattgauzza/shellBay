@@ -168,6 +168,9 @@ impl Keeper {
         let before = s.clone();
         f(s);
         if s.status != before.status { s.quiet_since = if s.status == Status::Quiet { quiet } else { None } }
+        // looking at what is done is no news, and a server that prints now and then is not either
+        let news = s.status != before.status && !matches!((before.status, s.status), (Status::Done, Status::Idle) | (Status::Running, Status::Quiet) | (Status::Quiet, Status::Running));
+        if news || s.asked != before.asked { s.moved_at = now() }
         if *s == before { return }
         let m = json!({ "t": "session", "session": s });
         self.tell(&m);

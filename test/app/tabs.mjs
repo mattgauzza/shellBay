@@ -15,11 +15,11 @@ test('the header has a tab for each open session, and they stay when another pro
     await until('the window', async () => /Start a session/.test(await p.text()))
     const start = async (name, cwd) => { const id = await p.eval(`return (await bay.ask('create',{command:${JSON.stringify(STAY(name))},cwd:${JSON.stringify(cwd)}})).id`); await p.eval(`await bay.ask('rename',{id:'${id}',title:'${name}'})`); return id }
     const [a, b] = [await start('Cart', dirs[0]), await start('Server', dirs[0])], c = await start('Posts', dirs[1])
-    const tabs = () => p.eval(`return [...document.querySelectorAll('[role=tab]')].map(t=>t.innerText.trim()+(t.ariaSelected==='true'?'*':''))`)
+    const tabs = () => p.eval(`return [...document.querySelectorAll('.tab [role=tab]')].map(t=>t.innerText.trim()+(t.ariaSelected==='true'?'*':''))`)
     await p.eval(`document.querySelector('[data-session="${a}"]').click()`)
     await until('all tabs', async () => (await tabs()).join() === 'Cart*,Server,Posts')
     assert.equal(await p.eval(`return [...document.querySelectorAll('.tabs .of')].map(s=>s.innerText).join()`), 'shop,blog')
-    await p.eval(`document.querySelectorAll('[role=tab]')[1].click()`)
+    await p.eval(`document.querySelectorAll('.tab [role=tab]')[1].click()`)
     await until('the second tab', async () => (await tabs()).join() === 'Cart,Server*,Posts')
     await until('its terminal', () => p.eval(`return /Server/.test(window.shellbayTerminal?.buffer.active.getLine(0)?.translateToString())`))
     await sleep(300); await p.shot(path.join(shots, 'tabs.png'))

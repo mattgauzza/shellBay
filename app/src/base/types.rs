@@ -54,6 +54,8 @@ pub struct Session {
     pub account: Option<String>,
     pub remote: Option<Remote>,
     pub created_at: i64,
+    /// When it last got a request, began or stopped working, or ended. 0 when it never did.
+    pub moved_at: i64,
     pub ended_at: Option<i64>,
     pub exit_code: Option<i64>,
     pub order: i64,

@@ -1,9 +1,10 @@
 import { ALL, icon, PAGES, type Page } from './pages.tsx'
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Helper, Hit, Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
 import { SHORT, type Place } from './useProjects.ts'
+import { toldOf, toldOfPast, type Told } from './note.ts'
 import { Working } from './Agents.tsx'
 import { portText } from './Programs.tsx'
 import { Skeleton } from './Skeleton.tsx'
@@ -62,7 +63,10 @@ type Props = {
   /** The one whose page is on screen. */
   program: string | null
   onPopOut(id: string): void
-  onMove(id: string, before: string | null): void
+  onMenu(e: MouseEvent, s: Session): void
+  onPastMenu(e: MouseEvent, c: Hit): void
+  /** Copies a note about a chat that another agent can be given. */
+  onNote(t: Told): void
 }
 
 /** Projects that are always listed. Those where something is open come on top of that. */
@@ -80,6 +84,8 @@ export const ago = (at: number) => {
 const working = (g: Place) => g.windows.filter((t) => t.agent || t.runs)
 const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3h4v4M13 3 7.5 8.5" /></svg>
 
+const COPY = <svg viewBox="0 0 16 16" aria-hidden><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.5v-1h-8v8h1" /></svg>
+
 export function Sidebar(p: Props) {
   const left = (g: Place) => p.programs.get(g.key) ?? []
   const opened = (g: Place) => left(g).length > 0 || g.sessions.length > 0 || g.outside.length > 0 || working(g).length > 0
@@ -87,7 +93,7 @@ export function Sidebar(p: Props) {
   const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '[]') } catch { return [] } })
   const fold = (key: string) => setFolded((l) => { const now = l.includes(key) ? l.filter((k) => k !== key) : [...l, key]; localStorage.setItem(FOLDED, JSON.stringify(now)); return now })
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
-  const [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
+  const [dragged, setDragged] = useState<string | null>(null)
 
   // the list follows what is on screen. After a click on a tab its project is shown from the top
   const nav = useRef<HTMLElement>(null), sought = useRef(p.seek)
@@ -101,42 +107,32 @@ export function Sidebar(p: Props) {
     if (seen(one) && seen(head)) return
     const top = place.getBoundingClientRect().top - box.top, low = one ? one.getBoundingClientRect().bottom - box.top : 0
     // a session far down in its project matters more than the name of the project
-    n.scrollBy({ top: Math.max(top, low - box.height + 8), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    n.scrollTo({ top: n.scrollTop + Math.max(top, low - box.height + 8) })
   }, [p.now, p.shown, p.program, p.seek])
 
-  const over = (e: DragEvent, id: string) => {
-    // projects are in the order of what happened last, so a session only moves within its own
-    if (!dragged || !p.places.some((g) => g.sessions.some((s) => s.id === dragged) && g.sessions.some((s) => s.id === id))) return
-    e.preventDefault()
-    const r = e.currentTarget.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2
-    if (drop?.id !== id || drop.after !== after) setDrop({ id, after })
-  }
-  const dropped = () => {
-    if (!dragged || !drop || drop.id === dragged) return
-    const rest = p.places.find((g) => g.sessions.some((s) => s.id === dragged))!.sessions.filter((s) => s.id !== dragged), i = rest.findIndex((s) => s.id === drop.id)
-    p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
-  }
   const released = (e: DragEvent, id: string) => {
     const at = letGoOutside(e)
     if (at) bay.popOut(id, at)
     else if (barelyMoved(e)) p.onPick(id)
     setDragged(null)
-    setDrop(null)
   }
+
+  /** Ctrl+C, while the list has the keyboard. */
+  const copies = (t: Told | null) => (e: KeyboardEvent) => { if (t && e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); p.onNote(t) } }
 
   const item = (s: Session) => {
     if (p.renaming === s.id && !p.narrow) return (
       <input key={s.id} className="rename" aria-label="Session title" autoFocus defaultValue={s.title} onFocus={(e) => e.target.select()} onBlur={(e) => p.onRename(s.id, e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') p.onRename(s.id, null) }} />
     )
-    const mark = drop?.id === s.id && dragged !== s.id ? (drop.after ? 'drop-after' : 'drop-before') : ''
+    const told = toldOf(s)
     return (
       <div key={s.id} className="item">
-      <button data-session={s.id} aria-current={p.now === s.id} draggable className={`session ${dragged === s.id ? 'dragged' : ''} ${mark}`}
+      <button data-session={s.id} aria-current={p.now === s.id} draggable className={`session ${dragged === s.id ? 'dragged' : ''}`}
         {...(p.narrow && { title: `${s.title}, ${statusText(s).toLowerCase()}`, 'aria-label': `${s.title}, ${statusText(s)}` })}
         onClick={() => p.onPick(s.id)} onDoubleClick={() => p.onStartRename(s.id)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); pressed(e); setDragged(s.id) }}
-        onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => released(e, s.id)}>
+        onDragEnd={(e) => released(e, s.id)} onContextMenu={(e) => p.onMenu(e, s)} onKeyDown={copies(told)}>
         <i className={`dot ${s.status}`} />
         {!p.narrow && <>
           <b>{s.title}</b>
@@ -147,6 +143,7 @@ export function Sidebar(p: Props) {
       </button>
       {!p.narrow && (
         <span className="tools">
+          {told && <button className="icon" tabIndex={-1} onClick={() => p.onNote(told)} aria-label={`Copy a note about ${s.title} for another agent`} title="Copy a note about this for another agent">{COPY}</button>}
           {!p.popped.includes(s.id) && <button className="icon" tabIndex={-1} onClick={() => p.onPopOut(s.id)} aria-label={`Move ${s.title} to its own window`} title="Move to its own window">{OUT}</button>}
           <button className="icon" tabIndex={-1} onClick={() => p.onClose(s)} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
         </span>
@@ -163,7 +160,7 @@ export function Sidebar(p: Props) {
     </button>
   )
   const past = (c: Hit) => (
-    <button key={c.chatId} className="session past-one" title={`${isCommand(c) ? 'Run again' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onOpen(c)}>
+    <button key={c.chatId} className="session past-one" title={`${isCommand(c) ? 'Run again' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onOpen(c)} onContextMenu={(e) => p.onPastMenu(e, c)} onKeyDown={copies(toldOfPast(c))}>
       <b>{c.title || 'Untitled'}</b>{p.opening === c.chatId ? OPENING : <em>{ago(c.at)}</em>}
     </button>
   )

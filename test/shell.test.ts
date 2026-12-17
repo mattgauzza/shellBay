@@ -26,3 +26,13 @@ test('a chat that something else ended counts as cut off, and one the person end
   assert.deepEqual([a, b].map((i) => [c.sessions.get(i)!.interrupted, c.sessions.get(i)!.exitCode ?? null]), [[true, null], [false, 3]])
   await c.quit()
 })
+
+test('an agent that is replacing itself is waited for', async () => {
+  const home = newHome(), c = await client(home)
+  const id = await c.start('.\\claude.ps1', home)
+  await until('it to say so', () => c.has(id, /keeps\s+trying/i), 60_000)
+  fs.writeFileSync(path.join(home, 'claude.ps1'), `"STARTED with $($args.Count)"`)
+  await until('it to start', () => c.has(id, /STARTED with [1-9]/))
+  assert.doesNotMatch(c.text.get(id)!, /not recognized/)
+  await c.quit()
+})

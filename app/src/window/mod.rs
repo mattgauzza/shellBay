@@ -19,7 +19,7 @@ mod with;
 mod with_windows;
 pub mod explorer;
 
-use crate::base::{project::project_of, home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
+use crate::base::{logs::log_of, text::is_chat_id, project::project_of, home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
 use link::Link;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
@@ -406,6 +406,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "view" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| open::view(&f, args[2] == true)).err()).await,
         "programs" => slow(move || s.target(args.first(), args.get(1)).map_or_else(Vec::new, |f| with::programs(&f))).await,
         "openWith" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| with::open_with(&f, args.get(2).and_then(Value::as_str))).err()).await,
+        "transcript" => slow(move || { let (agent, chat) = (serde_json::from_value(args[0].clone()).ok()?, args[1].as_str().filter(|c| is_chat_id(c))?); log_of(agent, chat, &home::homes()) }).await,
         "reveal" => slow(move || match s.target(args.first(), args.get(1)).filter(|f| f.exists()) { Some(f) => { open::reveal(&f); None } None => Some("That file is not there anymore") }).await,
         "review" => work::spawn_blocking(move || files::review(&s.folder_at(&id).ok_or("That folder is gone")?.display().to_string())).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
         "checkUpdate" => update::look(&s).await.map(|v| json!(v)).map_err(|e| json!({ "message": e })),

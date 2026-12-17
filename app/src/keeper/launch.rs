@@ -128,10 +128,15 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
         }
         _ => {}
     }
+    // An agent that updates itself is gone for some seconds. Only a plain name is put in the script
+    let program = words(&command, '`').0.first().copied().unwrap_or_default().to_owned();
+    let wait = if agent.chats() && re!(r"^[A-Za-z0-9_.\\-]+$").is_match(&program).unwrap_or(false) {
+        format!("if (-not (Get-Command '{program}' -ErrorAction Ignore)) {{ Write-Host '{program} is not there right now. It may be updating itself, so shellBay keeps trying again for a minute.'; for ($shellbay = 0; $shellbay -lt 60 -and -not (Get-Command '{program}' -ErrorAction Ignore); $shellbay++) {{ Start-Sleep 1 }} }}\n")
+    } else { String::new() };
     // Only the user's own command is script text. shellBay's values travel separately and are never read as script.
-    let script = if extra.is_empty() { format!("{command}\nexit $LASTEXITCODE") } else {
+    let script = if extra.is_empty() { format!("{wait}{command}\nexit $LASTEXITCODE") } else {
         env.push(("SHELLBAY_ARGS", serde_json::to_string(&extra).map_err(|e| e.to_string())?));
-        format!("[string[]]$shellbay = ConvertFrom-Json $env:SHELLBAY_ARGS; Remove-Item Env:SHELLBAY_ARGS\n{command} @shellbay\nexit $LASTEXITCODE")
+        format!("{wait}[string[]]$shellbay = ConvertFrom-Json $env:SHELLBAY_ARGS; Remove-Item Env:SHELLBAY_ARGS\n{command} @shellbay\nexit $LASTEXITCODE")
     };
     Ok(Plan { file, args: strings(&["-NoLogo", "-Command", &script]), env, chat: id })
 }
@@ -225,7 +230,7 @@ mod tests {
         assert_eq!(sent(&p), ["--resume", ID]);
         assert!(p.args[2].contains("\nclaude --model haiku @shellbay\n"), "{}", p.args[2]);
         let own = plan(Agent::Claude, "claude -c", None, false, Hooks::default()).unwrap();
-        assert!(own.chat.is_none() && own.args[2].starts_with("claude -c\n"));
+        assert!(own.chat.is_none() && own.args[2].contains("\nclaude -c\n"));
         assert!(plan(Agent::Claude, "claude", Some("x; rm"), true, Hooks::default()).is_err());
         assert_eq!(plan(Agent::Codex, "codex resume --last", Some(ID), true, Hooks::default()).map(|p| sent(&p)[9..].to_vec()).unwrap(), ["resume", ID]);
     }

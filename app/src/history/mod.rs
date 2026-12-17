@@ -25,6 +25,8 @@ use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, process::e
 
 const EVERY: Duration = Duration::from_secs(600);
 const LIVE: Duration = Duration::from_secs(2);
+/// Reading for longer than this is a lot of reading.
+const LONG: Duration = Duration::from_secs(5);
 const SOON: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(1500);
 const MOST: i64 = 5000;
@@ -97,8 +99,12 @@ impl Reader {
     }
     /// Reads what is new, then brings copies and the backup up to date.
     fn refresh(&self) -> Done<()> {
+        // Reading thousands of chats must never be felt in a terminal. What is asked for, and the few new lines of a chat, must not wait on a busy PC
+        struct Back;
+        impl Drop for Back { fn drop(&mut self) { give_way(false) } }
+        let (began, _back) = (Instant::now(), Back);
         let told = Mutex::new(Instant::now());
-        let progress = |done, total| { let mut t = told.lock().unwrap(); if t.elapsed() > Duration::from_millis(500) { *t = Instant::now(); self.at.reading(done, total) } };
+        let progress = |done, total| { if began.elapsed() > LONG { give_way(true) } let mut t = told.lock().unwrap(); if t.elapsed() > Duration::from_millis(500) { *t = Instant::now(); self.at.reading(done, total) } };
         let read = importer::import_all(&self.db, &homes(), &Options { stop: &|| self.at.hurry(), pause: Duration::from_millis(2), progress: &progress })?;
         if read.failed > 0 { log(&self.at.home, &format!("{} chats could not be read", read.failed)) }
         if read.files > 0 { self.at.changed() }
@@ -272,12 +278,13 @@ impl Desk {
     }
 }
 
+/// Whether the thread this is called from gives way to everything else on the PC.
+fn give_way(on: bool) { unsafe { use windows_sys::Win32::System::Threading::*; SetThreadPriority(GetCurrentThread(), if on { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL }); } }
+
 pub fn run() {
     let home = home::home();
     let at = home.clone();
     std::panic::set_hook(Box::new(move |p| give_up(&at, &format!("error {p}"))));
-    // reading thousands of chats must never be felt in a terminal
-    unsafe { use windows_sys::Win32::System::Threading::*; SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS); }
     if let Err(e) = start(&home) { give_up(&home, &e.to_string()) }
     exit(0)
 }

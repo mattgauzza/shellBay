@@ -85,6 +85,7 @@ const bay: Bay = {
   checkUpdate: () => ask('checkUpdate'),
   installUpdate: () => tell('installUpdate'),
   copy: (text) => tell('copy', text),
+  transcript: (agent, chatId) => ask('transcript', agent, chatId),
   paste: () => ask('paste'),
   popOut: (id, at) => tell('popOut', id, at),
   popProject: (root, at) => tell('popProject', root, at),

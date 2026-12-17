@@ -74,7 +74,7 @@ test('a project can have its own window, and closing it brings the project back'
     await until('only blog here', async () => (await ids(p)).join() === b)
     await until('its output', () => own.eval(`return /in shop/.test(window.shellbayTerminal?.buffer.active.getLine(0).translateToString())`))
     const more = await start(own, STAY(`'second'`), shop)
-    await until('a new one in its own window', async () => (await ids(own)).join() === [a, more].join())
+    await until('a new one in its own window, on top', async () => (await ids(own)).join() === [more, a].join())
     await own.shot(path.join(shots, 'project.png')); await p.shot(path.join(shots, 'project-main.png'))
     await own.eval(`document.querySelector('.put-back').click()`)
     await until('all back', async () => (await ids(p)).length === 3)

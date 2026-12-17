@@ -81,8 +81,6 @@ section h2 { font-size: 13px; font-weight: 600; color: var(--soft); overflow: hi
 .tools .icon { width: 28px; min-height: 26px }
 .tools .icon:hover { background: var(--edge) }
 .dragged { opacity: .45 }
-.drop-before::before, .drop-after::before { content: ''; position: absolute; left: 4px; right: 4px; top: -2px; height: 2px; background: var(--amber) }
-.drop-after::before { top: auto; bottom: -2px }
 .rename { height: 52px; width: 100%; padding: 0 10px; border: 1px solid var(--edge); border-radius: 6px; background: var(--term); font-weight: 600 }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--soft) }
 .dot.needs-you { border-color: var(--amber); background: var(--amber) }
@@ -148,14 +146,24 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .picker li span { min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .picker li.new { position: sticky; bottom: -4px; margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 5px 5px; background: var(--term) }
 .picker li.new[aria-selected=true] { background: var(--on) }
-.tabs { min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none }
-.tab { -webkit-app-region: no-drag; position: relative; flex: 0 1 auto; width: 220px; min-width: 136px; height: 34px; display: flex; align-items: center; border-radius: 8px 8px 0 0; color: var(--soft) }
+/* the strip as a whole, because a tab that is scrolled out of sight would still keep the window from being dragged where it is */
+.tabs { -webkit-app-region: no-drag; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none }
+.bar .tabs * { -webkit-app-region: initial }
+/* the only tab of a separate window moves that window */
+.bar .tabs.alone, .bar .tabs.alone * { -webkit-app-region: drag }
+/* always some room to drag the window by. It comes after the tabs, so it counts even where one of them reaches under it */
+.grip { -webkit-app-region: drag; flex: 1 0 80px; align-self: stretch }
+.held .grip { -webkit-app-region: no-drag }
+.tab { position: relative; flex: 0 1 auto; width: 220px; min-width: 136px; height: 34px; display: flex; align-items: center; border-radius: 8px 8px 0 0; color: var(--soft) }
 .tab:hover { background: #223542 }
 /* the project the tabs after it belong to */
-.tabs .of { -webkit-app-region: no-drag; flex: none; min-height: 24px; border: 0; background: none; align-self: center; max-width: 130px; padding: 0 4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 12px }
+.tabs .of { flex: none; min-height: 24px; border: 0; background: none; align-self: center; max-width: 130px; padding: 0 4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 12px }
 .tabs .of:not(:first-child) { border-radius: 0; margin-left: 8px; border-left: 1px solid var(--edge) }
 .tabs .of:hover { color: var(--text) }
 .tabs .of.on { color: var(--text); font-weight: 600 }
+/* the name of a project is the tab of its page */
+.tabs .of.here { align-self: flex-end; height: 34px; max-width: 220px; padding: 0 14px; margin-left: 4px; border: 0; border-radius: 8px 8px 0 0; background: var(--on) }
+.tabs .of svg { width: 14px; margin-right: 8px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4 }
 .tab.on { background: var(--on); color: var(--text) }
 .tab [role=tab] { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .tab .dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; vertical-align: 1px }
@@ -167,7 +175,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .bar .turn { flex: none; width: 28px; height: 28px; min-height: 0; margin-bottom: 3px; border-radius: 50% }
 .bar .turn:hover:enabled { background: var(--edge) }
 .bar .turn:disabled { opacity: .3 }
-.bar .add { flex: none; width: 28px; height: 28px; min-height: 0; margin: 0 48px 3px 0; border-radius: 50% }
+.bar .add { flex: none; width: 28px; height: 28px; min-height: 0; margin: 0 0 3px; border-radius: 50% }
 .address { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; background: var(--on) }
 .address span { flex: 1; min-width: 0; height: 26px; padding: 0 12px; border-radius: 13px; background: var(--side); color: var(--soft); font-size: 13px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text }
 .address .open { min-height: 26px; border: 0; border-radius: 13px; background: var(--blue); color: var(--term); font-size: 13px; font-weight: 600 }
@@ -184,6 +192,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .term { position: relative; flex: 1; min-height: 0; background: var(--term); padding: 8px 4px 4px 12px }
 /* where a dragged terminal can be let go */
 .zone { position: absolute; left: 0; top: 0; bottom: 0; padding: 60px 20px; border: 2px dashed var(--edge); background: rgb(26 41 51 / .97); color: var(--text); font-weight: 600; text-align: center; pointer-events: none; z-index: 8 }
+.zone.top { right: 0; bottom: auto; height: 42px; padding: 8px; border-left: 0 }
 .zone.inside { border-color: var(--amber); background: rgb(49 72 87 / .98) }
 .which { max-height: 46vh; margin-top: 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent }
 .which .session { grid-template-columns: minmax(0, 1fr) }
@@ -211,7 +220,7 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .toast button:hover { background: #cfdbe3 }
 
 /* what the session is working with */
-.work { flex: 1; min-height: 0; display: flex }
+.work { position: relative; flex: 1; min-height: 0; display: flex }
 .work .term { min-width: 0 }
 .show-files { min-height: 26px }
 .show-files.on { background: var(--edge) }
@@ -633,3 +642,6 @@ main { container-type: inline-size }
 .file-row:hover .over, .file-row .over:focus-within { opacity: 1; pointer-events: auto }
 .over .dots3 { opacity: 1 }
 .files .changes { border-top: 0 }
+
+/* a session dragged onto an agent */
+.tell { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; border: 2px dashed var(--amber); background: rgb(26 41 51 / .9); color: var(--text); font-weight: 600; pointer-events: none; z-index: 7 }

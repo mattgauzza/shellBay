@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import type { Info, RecentChat, CutChat, Helper, Program } from '../shared/bridge.ts'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import type { Hit, Info, RecentChat, CutChat, Helper, Program } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { chatCalled } from '../shared/drag.ts'
 import { Gather } from './Gather.tsx'
@@ -22,6 +22,8 @@ import { Review } from './Review.tsx'
 import { Reading } from './Reading.tsx'
 import { hostOf, Sidebar } from './Sidebar.tsx'
 import { answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { Menu } from './Menu.tsx'
+import { noteOf, toldOf, toldOfPast, type Told } from './note.ts'
 import { restores, Settings } from './Settings.tsx'
 import { Storage } from './Storage.tsx'
 import { Tabs } from './Tabs.tsx'
@@ -32,7 +34,7 @@ import { useFiles } from './useFiles.ts'
 import { usePrograms } from './Programs.tsx'
 import { useProjects } from './useProjects.ts'
 import { useRecent } from './useRecent.ts'
-import { copyText, pasteText, shown, Terminal, scrollTo } from './Terminal.tsx'
+import { copyText, pasteText, putText, shown, Terminal, scrollTo } from './Terminal.tsx'
 import { busyText, useLoad } from './Usage.tsx'
 import { WindowButtons } from './WindowButtons.tsx'
 
@@ -168,10 +170,10 @@ export function App({ info }: { info: Info }) {
     setOpen(null)
     showProject(asked.root, asked.folder)
   }, [asked, epoch])
-  const zone = narrow ? 220 : width, [dragged, setDragged] = useState<{ own: boolean; inside: boolean } | null>(null)
+  const zone = narrow ? 220 : width, /** On the list or on the tabs. */ lands = (e: Dragged) => e.x !== null && (e.x < zone || (e.y ?? 99) < 44), [dragged, setDragged] = useState<{ own: boolean; inside: boolean } | null>(null)
   const drag = async (e: Dragged) => {
-    setDragged(e.t === 'drag' && e.x !== null ? { own: !!e.own, inside: e.x < zone } : null)
-    if (e.t !== 'drop' || e.x >= zone) return
+    setDragged(e.t === 'drag' && e.x !== null ? { own: !!e.own, inside: lands(e) } : null)
+    if (e.t !== 'drop' || !lands(e)) return
     if (e.own) return bay.putBack(e.own)
     const c = chatCalled(e.title, [...outside, ...(recent ?? [])]) ?? chatCalled(e.title, await refresh())
     if (c) void resume(c)
@@ -272,18 +274,42 @@ export function App({ info }: { info: Info }) {
   const [emails, setEmails] = useState<Record<string, string>>({}), own = now?.agent === 'claude' && !now.remote
   useEffect(() => { if (own) void bay.signedIn().then(setEmails, () => {}) }, [now?.id, now?.status, own])
   const who = own ? emails[now!.account ?? ''] ?? now!.account ?? '' : ''
+  /** What can be done with a session, at the pointer. */
+  const [menu, setMenu] = useState<{ name: string; x: number; y: number; items: [string, () => void][] } | null>(null)
+  const copyNote = (t: Told) => void noteOf(t).then((text) => { bay.copy(text); setToast({ text: 'Copied. Paste it to another agent, and it can look into this session.' }) })
+  const about = (t: Told | null): [string, () => void][] => (t ? [['Copy a note for another agent', () => copyNote(t)], ['Copy the session ID', () => bay.copy(t.chatId)]] : [])
+  const menuOf = (e: MouseEvent, s: Session) => {
+    e.preventDefault()
+    const items = about(toldOf(s))
+    if (!alone) items.push(['Rename', () => { setNarrow(false); setRenaming(s.id) }])
+    if (!s.remote) items.push(['Open its folder', () => bay.openFolder(s.cwd)])
+    if (!alone) items.push(popped.includes(s.id) ? ['Put it back here', () => bay.putBack(`session=${s.id}`)] : ['Move to a separate window', () => bay.popOut(s.id)], ['Close', () => close(s)])
+    if (items.length) setMenu({ name: s.title, x: e.clientX, y: e.clientY, items })
+  }
+  const pastMenu = (e: MouseEvent, c: Hit) => { e.preventDefault(); setMenu({ name: c.title, x: e.clientX, y: e.clientY, items: [[isAgent(c) ? 'Continue the chat' : 'Run again', () => openPast(c)], ...about(toldOfPast(c)), ['Open its folder', () => bay.openFolder(c.cwd)]] }) }
+  /** A session is being dragged onto the agent on screen. */
+  const [telling, setTelling] = useState(false), hears = !!now && isAgent(now) && now.endedAt === null && reading !== now.id && !helper
+  const tell = (e: DragEvent) => { if (!hears || !e.dataTransfer.types.includes('application/x-shellbay')) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setTelling(true) }
+  const told = (e: DragEvent) => {
+    setTelling(false)
+    const s = everything.find((x) => x.id === e.dataTransfer.getData('application/x-shellbay')), t = s && toldOf(s)
+    if (!hears || !s) return
+    e.preventDefault()
+    if (s.id === now!.id) return
+    if (t) void noteOf(t).then((text) => putText(`${text} `)); else setToast({ text: 'There is no chat in that session to tell about' })
+  }
   const work = useFiles(page ? null : now, files)
   const busy = useLoad(page ? null : now), away = !!now && !alone && popped.includes(now.id), ended = !!now && now.endedAt !== null
   return (
     <div className="app" style={{ gridTemplateColumns: alone ? '1fr' : `${narrow ? 56 : width}px minmax(0, 1fr)` }}>
       {!alone && (
         <Sidebar seek={seek} onProgram={showProgram} program={page === 'program' && shownProgram ? shownProgram.began + shownProgram.pid : null} programs={programs} onPrograms={(g) => { if (!page && now && projectKey(now) === g.key) { setFiles(true); turnTo('running') } else showProject(g.root) }} helpers={helpers} helper={page ? null : reads?.id ?? null} onHelper={openHelper} places={places} reading={finding} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={bare ? 'home' : page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={showProject} shown={page === 'project' ? shownProject?.root.toLowerCase() ?? null : null} onNew={newIn}
-          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onOpen={openPast} onMore={showMore} onShowWindow={showWindow} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={move} />
+          onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onOpen={openPast} onMore={showMore} onShowWindow={showWindow} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onClose={close} onPopOut={(id) => bay.popOut(id)} onMenu={menuOf} onPastMenu={pastMenu} onNote={copyNote} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
         <header className="bar">
-          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject?.name ?? null} program={shownProgram?.runs ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={closePage} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} /> : <h1>shellBay</h1>}
+          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject && { name: shownProject.name, key: shownProject.root.toLowerCase() }} program={shownProgram?.runs ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={closePage} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} onMenu={menuOf} /> : <h1>shellBay</h1>}
           {!alone && (
             <div className="title-tools">
               {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={() => bay.installUpdate()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
@@ -335,15 +361,17 @@ export function App({ info }: { info: Info }) {
         {page ? null
           : away ? <div className="empty"><p>This session is in a separate window.</p><span><button onClick={() => bay.popOut(now.id)}>Show it</button> <button onClick={() => bay.putBack(`session=${now.id}`)}>Put it back here</button></span></div>
           : now && reviewing === now.id ? <Review of={now.id} back="Back to the session" onClose={() => setReviewing(null)} />
-          : now ? <div className="work">{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />}{files && !now.remote && <FilesPanel session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />}{files && !now.remote && <FilesPanel session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch && !alone ? null
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
       </main>
+      {menu && <Menu name={menu.name} x={menu.x} y={menu.y} onClose={() => setMenu(null)}>{menu.items.map(([name, go]) => <button key={name} role="menuitem" onClick={() => { setMenu(null); go() }}>{name}</button>)}</Menu>}
       {support && <Support onClose={() => setSupport(false)} />}
       {open?.t === 'gather' && <Gather chats={outside} onMove={(l, tidy) => { setOpen(null); void gather(l, tidy) }} onClose={() => setOpen(null)} />}
       {open?.t === 'cut' && <Cut all={offered} onOpen={(w) => void settleCut(w)} onDrop={() => void settleCut([])} onClose={() => setOpen(null)} />}
       {open?.t === 'new' && <NewSession key={open.folder} folder={open.folder} known={grouped(sessions).filter((g) => !g.root.startsWith('ssh://')).map((g) => ({ name: g.name, root: g.root }))} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
+      {dragged && <div className={`zone top ${dragged.inside ? 'inside' : ''}`} style={{ left: zone }}>Or here</div>}
       {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
       <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onReopen={(s) => void reopen(s, { confirm: true })}
         onShell={() => setOpen({ t: 'new', folder: near0(), kind: 'PowerShell' })} />
