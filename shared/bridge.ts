@@ -148,6 +148,9 @@ export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'see
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]
 
+/** A command or skill of an agent. */
+export type Offer = { name: string; about: string; /** What it wants after its name. */ hint: string }
+
 export type Bay = {
   info(): Promise<Info>
   installed(): Promise<Record<string, boolean>>
@@ -201,6 +204,12 @@ export type Bay = {
   /** A website in a tab: show (with something to ask), place (where it is, or null for out of sight), go (new, back, again or browser) and close. */
   site(what: 'show' | 'place' | 'go' | 'close', site: string, more?: string | { x: number; y: number; width: number; height: number } | null): Promise<void>
   pickFiles(at: string): Promise<string[]>
+  /** The commands and skills the agent of a session has, as it says itself. Null when it did not answer. */
+  offers(id: string): Promise<Offer[] | null>
+  /** Files and folders below a session's folder that fit what was typed. */
+  findFiles(id: string, typed: string): Promise<{ path: string; folder: boolean }[]>
+  /** Makes a copy of a session's chat that ends with the message said at that time, and gives its ID. */
+  forkChat(id: string, at: number): Promise<string>
   filesExist(id: string, names: string[]): Promise<boolean[]>
   openFile(id: string, name: string): void
   /** Opens a picture or document with what Windows uses for it, or asks which program to use. */

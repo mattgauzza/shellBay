@@ -48,6 +48,12 @@ fn git_with(cwd: &Path, args: &[&str], settings: &[(String, String)]) -> Option<
     // looking for settings that are not there is not a failure
     (out.status.success() || args[0] == "config" && out.status.code() == Some(1)).then_some(out.stdout)
 }
+/// The files git knows or would add, as paths below the folder. None outside a repository.
+pub fn listed(cwd: &Path, most: usize) -> Option<Vec<String>> {
+    let out = git(cwd, &["ls-files", "-co", "--exclude-standard", "-z"])?;
+    let all: Vec<String> = out.split(|b| *b == 0).filter(|f| !f.is_empty()).take(most).map(|f| String::from_utf8_lossy(f).into_owned()).collect();
+    (!all.is_empty()).then_some(all)
+}
 /// Puts the person's own settings back over the programs a folder names for reading its files. None when they are not known.
 fn filters(root: &Path) -> Option<Settings> {
     let all = lossy(Some(git(root, &["config", "--show-scope", "-z", "--get-regexp", r"^filter\."])?));

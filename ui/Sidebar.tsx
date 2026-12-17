@@ -1,5 +1,6 @@
+import { by, colorsOf, useColors } from './colors.ts'
 import { ALL, icon, PAGES, type Page } from './pages.tsx'
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import type { Helper, Hit, Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
@@ -90,6 +91,8 @@ export function Sidebar(p: Props) {
   const owned = Map.groupBy([...p.programs.values()].flat(), startedBy), left = (g: Place) => (p.programs.get(g.key) ?? []).filter((x) => !startedBy(x))
   const nameOf = (chat: string) => here.find((s) => s.chatId === chat)?.title ?? there.find((c) => c.chatId === chat)?.title
   const opened = (g: Place) => left(g).length > 0 || g.sessions.length > 0 || g.outside.length > 0 || working(g).length > 0
+  useColors()
+  const colors = colorsOf(p.places.filter((g) => g.root).map((g) => g.key))
   const flat = here, shown = p.places.filter((g, i) => opened(g) || (i < LISTED && g.past.length > 0))
   const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '[]') } catch { return [] } })
   const fold = (key: string) => setFolded((l) => { const now = l.includes(key) ? l.filter((k) => k !== key) : [...l, key]; localStorage.setItem(FOLDED, JSON.stringify(now)); return now })
@@ -142,7 +145,7 @@ export function Sidebar(p: Props) {
         <i className={`dot ${s.status}`} />
         {!p.narrow && <>
           <b>{s.title}</b>
-          <span className="under"><span>{whatRuns(s)}{p.popped.includes(s.id) && ', in a separate window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
+          <span className="under"><span><span className={s.remote ? undefined : by(s.agent)}>{whatRuns(s)}</span>{p.popped.includes(s.id) && ', in a separate window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
           {s.asked && s.status === 'working' && <span className="doing">{s.asked}</span>}
           {s.note && (s.status === 'needs-you' || s.status === 'quiet') && <span className="ask">{s.note}</span>}
           <Talking chat={s.chatId} pairs={p.pairs} nameOf={nameOf} />
@@ -163,7 +166,7 @@ export function Sidebar(p: Props) {
   const other = (c: RecentChat) => (
     <div key={c.chatId} className="item"><button data-chat={c.chatId} className="session out-one" aria-current={p.watched === c.chatId ? true : undefined} title={`Look at it in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onWatch(c)}>
       <i className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} /><b>{c.title}</b>
-      <span className="under"><span>{agentName(c)}, {c.place === 'app' ? 'in the Claude app' : 'another terminal'}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{ELSEWHERE[c.elsewhere ?? 'open']}</em>}</span>
+      <span className="under"><span><span className={by(c.agent)}>{agentName(c)}</span>, {c.place === 'app' ? 'in the Claude app' : 'another terminal'}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{ELSEWHERE[c.elsewhere ?? 'open']}</em>}</span>
       <Talking chat={c.chatId} pairs={p.pairs} nameOf={nameOf} />
     </button>{under(c.chatId, c.title)}</div>
   )
@@ -201,7 +204,7 @@ export function Sidebar(p: Props) {
         {(p.narrow ? p.places.filter((g) => g.sessions.length) : shown).map((g) => {
           const shut = !p.narrow && folded.includes(g.key), on = p.shown === g.key || g.sessions.some((s) => s.id === p.now)
           return (
-            <section key={g.key} className={opened(g) ? 'place' : 'place quiet'} data-project={g.name} data-key={g.key}>
+            <section key={g.key} className={opened(g) ? 'place' : 'place quiet'} data-project={g.name} data-key={g.key} style={{ '--group': colors.get(g.key) } as CSSProperties}>
               {p.narrow ? <hr /> : (
                 <header className={on ? 'on' : ''} title={g.root} draggable={!!p.apart && g.sessions.length > 0} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root); pressed(e) }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popProject(g.root, at); else if (g.root && barelyMoved(e)) p.onPickProject(g.root) }}>
                   <button className="icon fold" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} what is in ${g.name}`} onClick={() => fold(g.key)}><svg viewBox="0 0 16 16" aria-hidden><path d="m6 4.5 4 3.5-4 3.5" /></svg></button>
@@ -222,7 +225,7 @@ export function Sidebar(p: Props) {
                 {g.outside.map(other)}
                 {working(g).map((t) => (
                   <button key={t.pid} className="session out-one" title={`Show its window. It runs in ${t.folder}`} onClick={() => p.onShowWindow(t.pid)}>
-                    <i className={`dot ${t.runs ? 'running' : 'idle'}`} /><b>{t.runs || titleOf(t)}</b><span className="under"><span>{t.agent ? agentName({ agent: t.agent }) : t.name}, another terminal</span></span>
+                    <i className={`dot ${t.runs ? 'running' : 'idle'}`} /><b>{t.runs || titleOf(t)}</b><span className="under"><span><span className={by(t.agent)}>{t.agent ? agentName({ agent: t.agent }) : t.name}</span>, another terminal</span></span>
                   </button>
                 ))}
                 {g.past.slice(0, SHORT).map(past)}

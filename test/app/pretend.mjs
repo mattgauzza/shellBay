@@ -3,17 +3,24 @@
 import fs from 'node:fs'
 import path from 'node:path'
 const [log, told, ...args] = process.argv.slice(2), out = (t) => process.stdout.write(t), rule = '─'.repeat(60)
+if (args.includes('-p')) { // it is only asked what it has
+  process.stdin.once('data', () => { out(JSON.stringify({ type: 'control_response', response: { response: { commands: [{ name: 'compact', description: 'x' }, { name: 'tidy-up', description: 'Sorts the imports of a file', argumentHint: '<file>' }] } } }) + '\n'); process.exit(0) })
+  await new Promise(() => {})
+}
 const at = args.indexOf('--settings'), hook = at >= 0 ? JSON.parse(fs.readFileSync(args[at + 1], 'utf8')).hooks.Stop[0].hooks[0] : null, id = path.basename(log, '.jsonl')
 const report = (hook_event_name, more = {}) => hook && fetch(hook.url, { method: 'POST', headers: { ...hook.headers, 'content-type': 'application/json' }, body: JSON.stringify({ hook_event_name, session_id: id, ...more }) }).catch(() => {})
 const write = (o) => fs.appendFileSync(log, JSON.stringify({ timestamp: new Date().toISOString(), ...o }) + '\n')
 const say = (text) => write({ type: 'assistant', message: { id: `m${Date.now()}`, model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 41000, output_tokens: 20 }, content: [{ type: 'text', text }] } })
-let box = '', asks = false, mark = 0, work = null
+let box = '', asks = false, mark = 0, work = null, page = 0, mode = 0, printed = ''
+const MODES = ['⏸ manual mode on', '⏵⏵ accept edits on', '⏸ plan mode on']
 const CHOICES = ['Yes', 'Yes, and do not ask again for: npm *', 'No']
 function draw() {
   out('\x1b[2J\x1b[H\x1b[?2004hPretend Claude\r\n\r\n')
   if (asks) return out(`${rule}\r\n Bash command\r\n\r\n npm test -- cart\r\n\r\n Do you want to proceed?\r\n${CHOICES.map((c, i) => ` ${i === mark ? '>' : ' '} ${i + 1}. ${c}`).join('\r\n')}\r\n\r\n esc to cancel\x1b[${9 + mark};2H`)
-  const lines = box.split('\n')
-  out(`${rule}\r\n> ${box ? lines.join('\r\n  ') : '\x1b[2mTry "fix the tests"\x1b[0m'}\r\n${rule}\r\n  ? for shortcuts\x1b[${3 + lines.length};${3 + lines.at(-1).length}H`)
+  if (page) return out(`> /usage\r\n\r\n${rule}\r\n  ${page === 1 ? '[Usage]  Stats' : 'Usage  [Stats]'}\r\n\r\n  Current week\r\n  ████░░░░ 42% used\r\n\r\n  ←/→ to switch · esc to close\x1b[3;1H`)
+  const lines = box.split('\n'), up = printed ? printed.split('\n').length : 0
+  if (printed) out(`${printed.replaceAll('\n', '\r\n')}\r\n`)
+  out(`${rule}\r\n> ${box ? lines.join('\r\n  ') : '\x1b[2mTry "fix the tests"\x1b[0m'}\r\n${rule}\r\n  ${MODES[mode]}\x1b[${3 + up + lines.length};${3 + lines.at(-1).length}H`)
 }
 const end = (text) => { clearTimeout(work); work = null; say(text); void report('Stop', { last_assistant_message: text }); draw() }
 function enter() {
@@ -21,6 +28,8 @@ function enter() {
   const text = box; box = ''
   if (!text) return draw()
   fs.appendFileSync(told, `${JSON.stringify(text)}\n`)
+  if (text === '/usage') { page = 1; return draw() }
+  printed = text === '/context' ? '> /context\n  ⎿  Context: 12% used\n     Skills: 3' : ''
   if (text.startsWith('/')) return draw()
   write({ type: 'user', entrypoint: 'cli', cwd: process.cwd(), message: { content: text } })
   void report('UserPromptSubmit', { prompt: text }); draw()
@@ -35,6 +44,9 @@ process.stdin.on('data', (d) => {
     const p = /^\x1b\[200~([\s\S]*?)\x1b\[201~/.exec(left)
     if (p) { if (!asks) box += p[1].replace(/\r\n?/g, '\n'); left = left.slice(p[0].length); draw(); continue }
     if (left.startsWith('\x1b[200~')) return // the rest comes
+    if (left.startsWith('\x1b[Z')) { mode = (mode + 1) % 3; left = left.slice(3); draw(); continue }
+    const side = /^\x1b(?:\[|O)([CD])/.exec(left)
+    if (side) { if (page) page = side[1] === 'C' ? 2 : 1; left = left.slice(side[0].length); draw(); continue }
     const arrow = /^\x1b(?:\[|O)([AB])/.exec(left)
     if (arrow) { if (asks) mark = Math.max(0, Math.min(2, mark + (arrow[1] === 'B' ? 1 : -1))); left = left.slice(arrow[0].length); draw(); continue }
     if (left.startsWith('\x1bv')) { box += '[Image #1] '; left = left.slice(2); draw(); continue }
@@ -42,6 +54,7 @@ process.stdin.on('data', (d) => {
     if (other) { left = left.slice(other[0].length); continue }
     const c = left[0]; left = left.slice(1)
     if (c === '\r') enter()
+    else if (c === '\x1b' && page) { page = 0; printed = '> /usage\n  ⎿  Settings dialog dismissed'; draw() }
     else if (c === '\x1b') { if (work) { clearTimeout(work); work = null; fs.appendFileSync(told, '[stopped]\n'); void report('Interrupt'); draw() } }
     else if (c === '\x03') process.exit(0)
     else if (c >= ' ') { if (!asks) box += c; draw() }

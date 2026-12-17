@@ -4,6 +4,7 @@ import '@xterm/xterm/css/xterm.css'
 import { Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
+import { startColors } from './colors.ts'
 import './style.css'
 
 /** A fault in the window must not leave it empty. The sessions are not affected, because the keeper has them. */
@@ -21,4 +22,5 @@ class Guard extends Component<{ children: ReactNode }, { error: Error | null }> 
 addEventListener('keydown', (e) => { if (e.key === 'Tab' && !(e.target as Element).closest?.('.xterm')) document.documentElement.dataset.keys = '' }, true)
 addEventListener('pointerdown', () => { delete document.documentElement.dataset.keys }, true)
 
+startColors()
 void bay.info().then((info) => createRoot(document.getElementById('root')!).render(<Guard><App info={info} /></Guard>))

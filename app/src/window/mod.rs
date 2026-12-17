@@ -7,6 +7,7 @@ mod files;
 pub mod helpers;
 mod left;
 mod link;
+mod offers;
 mod open;
 mod outside;
 mod recent;
@@ -422,6 +423,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             let d = if Path::new(&id).is_dir() { d.set_directory(&id) } else { d };
             slow(move || d.pick_files().unwrap_or_default()).await
         }
+        "offers" => slow(move || { let q = s.here(&id)?; offers::offers(q.agent, Path::new(&q.cwd), q.account.as_deref()) }).await,
+        "findFiles" => slow(move || s.here(&id).map_or_else(Vec::new, |q| offers::find(Path::new(&q.cwd), args[1].as_str().unwrap_or("")))).await,
+        "forkChat" => said(slow(move || { let q = s.here(&id).ok_or("That session is gone")?; offers::fork(q.agent, q.chat_id.as_deref().filter(|c| is_chat_id(c)).ok_or("This session has no chat yet")?, args[1].as_i64().unwrap_or(0)) }).await),
         "filesExist" => slow(move || args[1].as_array().into_iter().flatten().take(50).map(|n| s.target(args.first(), Some(n)).is_some_and(|f| f.is_file())).collect::<Vec<_>>()).await,
         "files" => slow(move || { let q = s.here(&id)?; Some(s.files.look(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd })) }).await,
         "helpers" => slow(move || {

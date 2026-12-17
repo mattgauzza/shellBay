@@ -14,7 +14,7 @@ import { Cut, cutOff, type Was } from './Cut.tsx'
 import { FilesPanel } from './FilesPanel.tsx'
 import { NewSession } from './NewSession.tsx'
 import { History } from './History.tsx'
-import { ALL, PAGES, type Page } from './pages.tsx'
+import { ALL, PAGES, QUICK_ASK, type Page } from './pages.tsx'
 import { Ask, SITES, type Site } from './Ask.tsx'
 import { Live } from './Live.tsx'
 import { Schedule } from './Schedule.tsx'
@@ -34,6 +34,7 @@ import { Storage } from './Storage.tsx'
 import { Tabs } from './Tabs.tsx'
 import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
+import type { Other } from './useSuggest.tsx'
 import { ProgramPage } from './ProgramPage.tsx'
 import { useFiles } from './useFiles.ts'
 import { usePrograms } from './Programs.tsx'
@@ -249,6 +250,18 @@ export function App({ info }: { info: Info }) {
     const command = !s.remote && s.started && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s.chatId ?? '') ? { claude: `claude --resume ${s.chatId} --fork-session`, codex: `codex fork ${s.chatId}` }[s.agent as string] : undefined
     return command ? () => void bay.ask('create', { command, cwd: s.cwd, title: `Side chat: ${s.title}`, ...(s.account && { account: s.account }) }).then((n: Session) => { asChat.set(n, s.agent === 'claude'); setPicked(n.id) /* a copy in Codex shows what was said before only in its terminal */ }, (e: Error) => setToast({ text: e.message })) : undefined
   }
+  /** The model it was started with. A copy would have the usual one. */
+  const model = (s: Session) => /\s(?:--model|-m)[ =][\w.:[\]-]+/.exec(s.command)?.[0] ?? ''
+  const fork = (s: Session) => !s.remote && s.started && s.chatId && (s.agent === 'claude' || s.agent === 'codex') ? (at: number) => void bay.forkChat(s.id, at)
+    .then((chatId) => bay.ask('create', { command: s.agent + model(s), chatId, cwd: s.cwd, title: `Fork: ${s.title}`, ...(s.account && { account: s.account }) }))
+    // Codex gives a copy the name of the first chat
+    .then((n: Session) => bay.ask('rename', { id: n.id, title: `Fork: ${s.title}` }).then(() => n, () => n))
+    .then((n: Session) => { asChat.set(n, s.agent === 'claude'); setPicked(n.id) }, (e: Error) => setToast({ text: e.message })) : undefined
+  /** What the agent on screen can be told about, the latest first. */
+  const others = (): Other[] => {
+    const seen = new Set([now?.chatId]), past = [...outside, ...(recent ?? [])].map((c) => ({ told: { agent: c.agent, account: c.account, chatId: c.chatId, title: c.title || 'Untitled', cwd: c.cwd } as Told, project: c.project, at: c.at }))
+    return [...everything.map((s) => ({ told: toldOf(s), project: s.project, at: s.movedAt ?? s.createdAt })), ...past].sort((a, b) => b.at - a.at).flatMap(({ told, project }) => (told && !seen.has(told.chatId) && seen.add(told.chatId) ? [{ told, project }] : []))
+  }
   const commands: Command[] = [
     { name: 'New session', keys: 'Ctrl+Shift+N', run: () => run('new') },
     ...[...ALL, 'settings' as const].filter((p) => p !== 'search').map((p) => ({ name: PAGES[p].name, keys: PAGES[p].keys, run: () => showPage(p) })),
@@ -373,7 +386,7 @@ export function App({ info }: { info: Info }) {
         {atHome !== null && <Home hidden={!atHome} places={places} cut={offered} onCut={() => setOpen({ t: 'cut' })} onReopenAll={() => void settleCut(offered, offered)} opening={busyWith} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onOpenAll={(l) => void openAll(l)} onMore={showMore} onGather={() => setOpen({ t: 'gather' })} onNew={newIn} onProject={showProject} onFindProject={() => void findProject()} />}
         {pages.includes('project') && shownProject && <Project key={`${shownProject.root} ${shownProject.folder}`.toLowerCase()} hidden={page !== 'project'} of={shownProject} place={places.find((x) => x.key === shownProject.root.toLowerCase()) ?? null} programs={programs.get(shownProject.root.toLowerCase()) ?? []} onPrograms={lookAgain} onProgram={showProgram} installed={installed} opening={busyWith} onStart={(command, folder, account) => create(command, folder, undefined, account)} onNew={newIn} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} cut={cutIn(shownProject.root)} onCut={() => setOpen({ t: 'cut', root: shownProject.root })} onReopenAll={() => { const l = cutIn(shownProject.root); void settleCut(l, l) }} onGather={() => setOpen({ t: 'gather', root: shownProject.root })} onError={(text) => setToast({ text })} />}
         {pages.includes('program') && shownProgram && <ProgramPage key={shownProgram.began + shownProgram.pid} of={shownProgram} running={(programs.get(shownProgram.root.toLowerCase()) ?? []).find((x) => x.pid === shownProgram.pid && x.began === shownProgram.began) ?? null} hidden={page !== 'program'} onChange={lookAgain} onError={(text) => setToast({ text })} />}
-        {pages.includes('search') && <Search hidden={page !== 'search'} sites={SITES} onAsk={(site, text) => askSite(site as Site, text)} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onProject={showProject} onClose={() => setPage(null)} />}
+        {pages.includes('search') && <Search hidden={page !== 'search'} sites={QUICK_ASK ? SITES : []} onAsk={(site, text) => askSite(site as Site, text)} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onProject={showProject} onClose={() => setPage(null)} />}
         {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
         {pages.includes('ask') && <Ask hidden={page !== 'ask'} asked={question} onError={(text) => setToast({ text })} />}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
@@ -384,7 +397,7 @@ export function App({ info }: { info: Info }) {
         {page ? null
           : away ? <div className="empty"><p>This session is in a separate window.</p><span><button onClick={() => bay.popOut(now.id)}>Show it</button> <button onClick={() => bay.putBack(`session=${now.id}`)}>Put it back here</button></span></div>
           : now && reviewing === now.id ? <Review of={now.id} back="Back to the session" onClose={() => setReviewing(null)} />
-          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : <div className="stage"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} behind={chatting} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />{chatting && <Chat key={`chat ${now.id}`} session={now} branch={work.view?.branch ?? null} starting={busyWith === now.id} lost={link === 'lost'} onWake={goesOn(now) ? () => { if (busyWith !== now.id) void reopen(now) } : null} onTerminal={() => asChat.set(now, false)} onSide={sideChat(now)} />}</div>}{files && !now.remote && <FilesPanel account={who} session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : <div className="stage"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} behind={chatting} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />{chatting && <Chat key={`chat ${now.id}`} session={now} branch={work.view?.branch ?? null} starting={busyWith === now.id} lost={link === 'lost'} onWake={goesOn(now) ? () => { if (busyWith !== now.id) void reopen(now) } : null} onTerminal={() => asChat.set(now, false)} onSide={sideChat(now)} onFork={fork(now)} others={others} />}</div>}{files && !now.remote && <FilesPanel account={who} session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch && !alone ? null
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}

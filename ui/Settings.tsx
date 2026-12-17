@@ -1,5 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Info } from '../shared/bridge.ts'
+import { ColorPicker } from './ColorPicker.tsx'
+import { AGENT_COLORS, agentColor, by, setAgentColor, useColors } from './colors.ts'
+import { agentName } from './store.ts'
 import { allAsChat } from './useAsChat.ts'
 
 const RESTORE = 'restore'
@@ -19,6 +22,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
   const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [chat, setChat] = useState(() => allAsChat()), [looked, setLooked] = useState('')
   // null until it is known. An older part of shellBay that still runs does not know it at all
   const [goesOn, setGoesOn] = useState<Record<string, boolean> | 'old' | null>(null)
+  useColors()
   const resumes = (o: object = {}) => void bay.ask('resumes', o).then(setGoesOn, () => setGoesOn('old'))
   useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}); resumes() }, [hidden])
   return (
@@ -37,6 +41,10 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
       <section>
         <h2>Agents</h2>
         <div className="options"><Line name="Open agents as a chat" why="Shows messages and a box to type in instead of the terminal. Each session can still be switched."><Switch on={chat} set={(on) => { allAsChat(on); setChat(on) }} /></Line></div>
+      </section>
+      <section>
+        <h2>Agent colors</h2>
+        <div className="options">{Object.keys(AGENT_COLORS).map((a) => <div key={a} className="option colored"><span><b className={by(a)}>{agentName({ agent: a as 'claude' })}</b></span><ColorPicker name={agentName({ agent: a as 'claude' })} color={agentColor(a)} onPick={(c) => setAgentColor(a, c)} /></div>)}</div>
       </section>
       <section>
         <h2>Continue when a usage limit resets</h2>

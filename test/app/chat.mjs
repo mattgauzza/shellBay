@@ -67,7 +67,7 @@ test('A chat is written in like a message, and a question is answered with a cli
     await p.type('fix the cart'); await p.key('Shift+Enter'); await put('fix the cart\nand "test" it'); await p.key('Enter')
     await until('the message', () => got().includes(q('fix the cart\nand "test" it')))
     assert.equal(await field(), '')
-    await until('that it works', async () => /Working/.test(await page()), 8000)
+    await until('that it works', async () => /Working\s*\d+ s\b/.test(await page()), 8000)
     await until('the answer', async () => /Done with fix the cart/.test(await page()) && !/Working/.test(await page()))
     assert.equal(await p.eval(`return document.querySelectorAll('.reading-view article.you').length`), 2, 'it is there once')
     await until('the model', async () => /shop[\s\S]*Opus 5\.5/.test(await p.eval(`return document.querySelector('.composer footer').innerText`)))
@@ -88,6 +88,8 @@ test('A chat is written in like a message, and a question is answered with a cli
     // stop, a command, and text that was left in the terminal
     await put('slow'); await p.key('Enter')
     await until('the stop button', () => p.eval(`return !!document.querySelector('.composer [aria-label=Stop]')`))
+    assert.equal(await p.eval(`return document.querySelector('.lap').getBoundingClientRect().width`), 35, 'the wave is small')
+    await p.eval(`for(const a of document.querySelector('.at-work').getAnimations({subtree:true})){a.pause();a.currentTime=600}`)
     await p.shot(path.join(shots, 'chat-working.png'))
     await click('Stop', '.composer')
     await until('it to stop', () => got().includes('[stopped]'))

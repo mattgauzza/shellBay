@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { by, colorsOf, useColors } from './colors.ts'
+import { ProjectSettings } from './ProjectSettings.tsx'
 import type { About, Hit, Program } from '../shared/bridge.ts'
 import { Programs } from './Programs.tsx'
 import { Marked } from './Past.tsx'
@@ -33,7 +35,7 @@ const AGENTS = [['claude', 'Claude'], ['codex', 'Codex'], ['copilot', 'Copilot']
 /** Everything about one project: what is open, what was before, and ways to start. */
 export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, onPrograms, onProgram, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
   const far = of.root.startsWith('ssh://'), folder = of.folder || of.root
-  const [about, setAbout] = useState<About | null | undefined>(undefined), [accounts, setAccounts] = useState<string[]>([]), [text, setText] = useState(''), [reviewing, setReviewing] = useState(false), [starting, setStarting] = useState(false)
+  const [about, setAbout] = useState<About | null | undefined>(undefined), [accounts, setAccounts] = useState<string[]>([]), [text, setText] = useState(''), [reviewing, setReviewing] = useState(false), [setting, setSetting] = useState(false), [starting, setStarting] = useState(false)
   useEffect(() => { void bay.accounts().then(setAccounts, () => {}) }, [])
   useEffect(() => {
     if (hidden || far) return
@@ -59,13 +61,17 @@ export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, 
   const start = async (command: string, account?: string) => { setStarting(true); try { await onStart(command, folder, account) } catch (e: any) { onError(e.message) } finally { setStarting(false) } }
   const elsewhere = (place?.outside.length ?? 0) + (place?.windows.length ?? 0), git = about?.git, gone = about === null
 
+  useColors()
+  const key = of.root.toLowerCase(), color = colorsOf([key]).get(key)
+  if (setting && !hidden) return <ProjectSettings root={of.root} name={of.name} onClose={() => setSetting(false)} onError={onError} />
   if (reviewing && !hidden) return <Review of={folder} back="Back to the project" onClose={() => setReviewing(false)} />
   return (
-    <div className="page project-page" hidden={hidden}>
+    <div className="page project-page" hidden={hidden} style={{ '--group': color } as CSSProperties}>
       <header>
         <h1>{of.name}</h1>
         <p>{folder}{git && <span>Branch: {git.branch}</span>}</p>
         {!far && !gone && <button onClick={() => bay.openFolder(folder)}>Open in Explorer</button>}
+        <button onClick={() => setSetting(true)}>Project settings</button>
         {sessions.length > 0 && <button onClick={() => bay.popProject(of.root)} title="Shows this project in a window of its own. You can put it back any time">Move to a separate window</button>}
       </header>
       {gone ? <p className="error" role="alert">This folder is gone, so nothing can start in it. What was done here is below.</p> : (
@@ -101,7 +107,7 @@ export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, 
                 const line = c.line && c.who !== 'title' ? c.line : c.asked
                 return (
                   <button key={c.chatId} className="one was" title={c.cwd} onClick={() => onOpen(c)}>
-                    <b><Marked text={c.title || 'Untitled'} words={words} /></b><em>{opening === c.chatId ? 'Opening' : `${agentName(c)}, ${ago(c.at)}`}</em>
+                    <b><Marked text={c.title || 'Untitled'} words={words} /></b><em>{opening === c.chatId ? 'Opening' : <><i className={by(c.agent)}>{agentName(c)}</i>, {ago(c.at)}</>}</em>
                     {line && line !== c.title && <span><Marked text={line} words={words} /></span>}
                   </button>
                 )

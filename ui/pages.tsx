@@ -17,5 +17,7 @@ export const PAGES: Record<Page, { name: string; keys?: string; icon: ReactNode 
   program: { name: 'Program', icon: icon(<><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M1.5 5.500h13M5 8.500h6M5 11h3.500" /></>) },
   watch: { name: 'Open elsewhere', icon: icon(<><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="2" /></>) }
 }
+/** Quick ask is hidden until it can do more than open a website. Its test turns it on. */
+export const QUICK_ASK = localStorage.getItem('quick ask') === '1'
 /** Those in the menu. Settings have a button at the top, and a project and a chat that is open elsewhere are opened from their own rows. */
-export const ALL = (Object.keys(PAGES) as Page[]).filter((p) => p !== 'watch' && p !== 'project' && p !== 'program' && p !== 'settings')
+export const ALL = (Object.keys(PAGES) as Page[]).filter((p) => p !== 'watch' && p !== 'project' && p !== 'program' && p !== 'settings' && (p !== 'ask' || QUICK_ASK))

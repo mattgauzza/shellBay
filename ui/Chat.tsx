@@ -1,15 +1,20 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import type { Said } from '../shared/bridge.ts'
+import { workingSince } from './turn.ts'
 import type { Session } from '../shared/types.ts'
+import { AgentPage } from './AgentPage.tsx'
 import type { Question } from './agentScreen.ts'
 import { Reading } from './Reading.tsx'
-import { answer, halt, onlyPictures, say, takePicture, useScreen } from './say.ts'
+import { answer, halt, onlyPictures, printedBy, say, takePicture, turnMode, useScreen } from './say.ts'
 import { agentName } from './store.ts'
+import { named } from './suggest.ts'
+import { Suggestions } from './Suggestions.tsx'
 import { takeFocus } from './Terminal.tsx'
 import { useUsed } from './Usage.tsx'
+import { useSuggest, type Other } from './useSuggest.tsx'
 
 /** "waiting" goes out when the agent is ready. A command is never in the chat itself, so it only says that it was sent. */
-type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command' }
+type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command'; /** What a command answered. */ printed?: string }
 /** What was typed and not sent, and what the chat does not show yet. Kept while another session is on screen. */
 const kept = new Map<string, { draft: string; sent: Sent[] }>()
 const ADD = 'shellbay-add'
@@ -22,10 +27,10 @@ const last = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1)
 const modelName = (m: string) => { const c = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(m); return c ? `${c[1][0].toUpperCase()}${c[1].slice(1)} ${c[2]}${c[3] ? `.${c[3]}` : ''}` : m.replace(/^gpt-/i, 'GPT-') }
 function since(at: number) { const s = Math.max(0, Math.floor((Date.now() - at) / 1000)), m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : m ? `${m} min` : `${s} s` }
 
-function Working({ from }: { from: number }) {
+function Working({ from }: { from: number | null }) {
   const [, again] = useState(0)
   useEffect(() => { const t = setInterval(() => again((n) => n + 1), 1000); return () => clearInterval(t) }, [])
-  return <p className="at-work" role="status"><i /><i /><i />Working<time>{since(from)}</time></p>
+  return <p className="at-work" role="status"><svg className="lap" viewBox="6 0 35 20" aria-hidden="true"><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /></svg>Working{from !== null && <time>{since(from)}</time>}</p>
 }
 
 function Asks({ s, q, onTerminal }: { s: Session; q: Question; onTerminal(): void }) {
@@ -41,14 +46,18 @@ function Asks({ s, q, onTerminal }: { s: Session; q: Question; onTerminal(): voi
   )
 }
 
-type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void; /** Opens a copy of the chat beside it. */ onSide?(): void }
+type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void; /** Opens a copy of the chat beside it. */ onSide?(): void; /** Starts a session with a copy of the chat up to a message. */ onFork?(at: number): void; /** Other sessions it can be told about, the latest first. */ others(): Other[] }
 
 /** A chat as messages with a box to type in. The agent still runs in its terminal, which is behind this page. */
-export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide }: Props) {
-  const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [sent, setSent] = useState<Sent[]>(was?.sent ?? []), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [odd, setOdd] = useState(false)
+export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, others }: Props) {
+  const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [sent, setSent] = useState<Sent[]>(was?.sent ?? []), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [odd, setOdd] = useState(false), [at, setAt] = useState(draft.length)
   const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), alive = useRef(true)
   kept.set(s.id, { draft, sent })
   const working = !ended && (s.status === 'working' || s.status === 'quiet'), listens = now.box !== null, pictures = now.box && onlyPictures(now.box) ? now.box.match(/\[/g)!.length : 0
+
+  // an older keeper does not say when the work began, so what was seen here counts
+  const [told, setTold] = useState<Said[]>([]), began = useRef(0), before = useRef(working)
+  if (working !== before.current) { before.current = working; if (working) began.current = Date.now() }
 
   useEffect(() => { alive.current = true; takeFocus(() => field.current?.focus()); return () => { alive.current = false } }, [])
   const put = (text: string) => {
@@ -65,7 +74,16 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
 
   // something that is neither a box nor a list of answers. A moment without either is normal while it draws.
   const strange = !ended && now.any && !listens && !now.question
-  useEffect(() => { setOdd(false); if (!strange) return; const t = setTimeout(() => setOdd(true), 2500); return () => clearTimeout(t) }, [strange])
+  useEffect(() => { setOdd(false); if (!strange) return; const t = setTimeout(() => setOdd(true), sent.at(-1)?.state === 'command' ? 500 : 2500); return () => clearTimeout(t) }, [strange])
+
+  // what a command answered comes a moment after it, and again when a page of it was closed
+  const asked = sent.at(-1)?.state === 'command' ? sent.at(-1)! : null
+  useEffect(() => {
+    if (!asked || !listens || working) return
+    const look = () => { const printed = printedBy(s, asked.text); if (printed) setSent((l) => (l.some((m) => m.at === asked.at && m.printed !== printed) ? l.map((m) => (m.at === asked.at ? { ...m, printed } : m)) : l)) }
+    const all = [700, 2000, 5000].map((ms) => setTimeout(look, ms))
+    return () => all.forEach(clearTimeout)
+  }, [asked?.at, listens, working])
 
   const giveBack = (text: string, why: string) => { setDraft((d) => (d.trim() ? `${text}\n${d}` : text)); setWrong(why) }
   const go = async (m: Sent) => {
@@ -80,15 +98,28 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   useEffect(() => { if (next && listens && !busy && !ended && !lost) void go(next) }, [next, listens, busy, ended, lost])
 
   const can = (!!draft.trim() || pictures > 0) && !next && !busy && !lost && !now.question && !odd && (!ended || !!onWake)
-  const send = () => {
-    if (!can) return
-    setWrong('')
-    setSent((l) => [...l.filter((m) => m.state !== 'command'), { text: draft.trim(), at: Date.now(), state: 'waiting' }])
-    setDraft('')
-    if (ended && !starting) onWake!()
+  const post = (text: string) => { setWrong(''); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting' }]); if (ended && !starting) onWake!() }
+  const send = () => { if (can) { post(draft.trim()); setDraft(''); setAt(0) } }
+  const goes = useRef<number | null>(null)
+  const swap = (text: string, from: number, to: number) => {
+    const end = from + text.length
+    setDraft((d) => d.slice(0, from) + text + d.slice(to)); setAt(end)
+    // what was typed while a note was made is behind it
+    field.current?.focus(); goes.current = end + Math.max(0, (field.current?.selectionStart ?? to) - to)
   }
+  // before the next key comes, or a letter typed right after lands behind everything
+  useLayoutEffect(() => { const to = goes.current; if (to !== null) { goes.current = null; field.current?.setSelectionRange(to, to) } })
+  const add = (l: string[]) => { if (l.length) put(`${l.map((f) => named(s.agent, f.replaceAll('\\', '/'))).join(' ')} `) }
+  const addFiles = () => void bay.pickFiles(s.cwd).then(add), free = listens && !next && !busy && !lost
+  const hints = useSuggest({
+    s, draft, at: Math.min(at, draft.length), ready: free, mode: now.mode, model: used?.model ? modelName(used.model) : '', others, put: swap,
+    send: (c) => { if (free) post(c) },
+    onMode: (m) => void turnMode(s, m).then((ok) => { if (!ok) setWrong(`${name} does not offer that mode in this session.`); field.current?.focus() }),
+    onFiles: addFiles, onFolder: () => void bay.pickFolder(s.cwd).then((f) => { if (f) add([`${f}/`]) })
+  })
   const keys = (e: KeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return
+    if (e.nativeEvent.isComposing || hints.keys(e)) return
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyU') { e.preventDefault(); addFiles(); return }
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); send() }
     else if (e.key === 'Escape' && working && listens) { e.preventDefault(); halt(s) }
   }
@@ -103,23 +134,24 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     const left = l.filter((m) => m.state !== 'sent' || !yours.some((y) => y.at >= m.at - 10_000 && (plain(y.text).includes(plain(m.text)) || (!working && y.at >= m.at))))
     return left.length === l.length ? l : left
   })
-  const hint = lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : `Message ${name}`
+  const hint = lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : `Message ${name}, or type / for commands and @ for files`
   // a copy has nothing of its own until something is said in it
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
   return (
-    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={settle} onSide={onSide} onFile={(f) => bay.openFile(s.id, f)}
+    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); const t = l.findLast((x) => x.who === 'you' || x.who === 'other'); setTold((was) => (was[0]?.at === t?.at ? was : t ? [t] : [])) }} onSide={onSide} onFork={onFork} onFile={(f) => bay.openFile(s.id, f)}
       tail={<>
-        {sent.map((m) => m.state === 'command' ? <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text || 'A picture'}</p>{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
-        {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working && <Working from={s.movedAt ?? s.createdAt} />}
+        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text || 'A picture'}</p>{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
+        {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working && <Working from={workingSince(told, s.movedAt, began.current)} />}
       </>}
       foot={<div className="composer">
+        {hints.list && <Suggestions list={hints.list} mark={Math.min(hints.mark, Math.max(0, hints.list.length - 1))} wait={hints.wait} onMark={hints.setMark} onTake={(p) => { hints.take(p); field.current?.focus() }} onAway={hints.shut} />}
         {wrong && <p role="alert">{wrong} <button className="link" onClick={onTerminal}>Open the terminal</button></p>}
         <div onClick={(e) => { if (e.target === e.currentTarget) field.current?.focus() }}>
           {pictures > 0 && <em>{pictures === 1 ? '1 picture' : `${pictures} pictures`} added</em>}
-          <textarea ref={field} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} onChange={(e) => { setDraft(e.target.value); setWrong('') }} onKeyDown={keys} onPaste={paste} />
+          <textarea ref={field} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
           <span>
-            <button className="icon" aria-label="Add files" title="Add files. Their names go into the message" onClick={() => void bay.pickFiles(s.cwd).then((l) => { if (l.length) put(`${l.map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(' ')} `) })}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v10M3 8h10" /></svg></button>
+            <button className="icon" aria-label="Add" title="Add files, commands and more" aria-expanded={!!hints.menu} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu ? null : 'add'); field.current?.focus() }}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v10M3 8h10" /></svg></button>
             {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={() => halt(s)}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
               : <button className="icon go" aria-label="Send" title="Send (Enter)" disabled={!can} onClick={send}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.500M4 7.500l4-4 4 4" /></svg></button>}
           </span>

@@ -80,7 +80,8 @@ Choose which account a session uses when you start it.
 - The list is by project, with the latest at the top. In a project, what needs you comes first, then what's working, then the latest. Each has what's open in shellBay, what's open in other terminals and the last few chats. More shows the rest of that project in History, and View more at the bottom shows every project.
 - Click a project's name, in the list or in front of its tabs, for its own page. It has what's open, every previous session in it and buttons to start a new one. It also has the commands from package.json, what isn't committed yet, the last commits and a note you can write to yourself.
 - Each session says what it is doing: needs you, working, running, quiet, done. The top of the window has a tab for each open session, project by project.
-- The tabs of a project have a line under them in one color. The close button on the project's page closes all of its tabs, and asks first if something in them is still running.
+- Each project has a color, in its tabs and in the list. Choose another one in "Project settings" on its page. Claude, Codex and Copilot have a color each too, which you can change in Settings.
+- The tabs of a project have a line under them in that color. The close button on the project's page closes all of its tabs, and asks first if something in them is still running.
 - Agents and servers that a session started are under it in the list. Click the line above them to fold them away.
 - When two Claude chats send each other messages, a line in the list joins them.
 - Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
@@ -90,10 +91,12 @@ Choose which account a session uses when you start it.
 - To tell one agent about another session, drag that session onto the agent's terminal. It types a note with the session ID and where its transcript is, and you decide when to send it. You can also right-click a session and choose "Copy a note for another agent".
 - The line above the terminal shows the last thing you said.
 - "Chat" shows a Claude, Codex or Copilot session as messages with a box to type in, and "Terminal" goes back. A question from the agent shows up as buttons. You can have every agent open this way in Settings.
+- In "Chat", type `/` for the agent's commands and skills, or `@` for files, folders and your other sessions. In Codex, `$` lists its skills. The plus button also changes the model and, in Claude, the permission mode.
+- A page such as `/usage` opens inside the chat, and its arrow keys work there.
+- Fork starts a new session from any message in a Claude or Codex chat. The first one stays as it is.
 - In "Chat", each step opens to the command and what it printed. A message can be copied, read aloud with a Windows voice or pinned to the top of its chat. A side chat opens a copy of a Claude or Codex chat, so you can ask something and leave the first one as it was.
 - When Codex or Copilot stops at a usage limit, shellBay tells it to continue once the limit resets. Claude does this by itself. You can turn it off for each one in Settings. Typing in the session cancels the wait.
 - Other agents on this PC get a button too: Antigravity, Gemini, OpenCode, Aider, Qwen, Cursor, Crush, Kimi, Droid and Auggie. They run like any other command, so shellBay doesn't know when one needs you.
-- Quick ask opens the ChatGPT or Gemini website in a tab. Type a question in Search and pick Ask ChatGPT to get the answer there. Gemini can't take a question that way, so shellBay copies it for you to paste. shellBay doesn't read what's on either page.
 
 **After a power cut or a Windows update**
 

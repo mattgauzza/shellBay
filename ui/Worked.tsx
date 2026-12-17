@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Worked as Found } from '../shared/bridge.ts'
+import { by as tint } from './colors.ts'
 import { agentName } from './store.ts'
 
 const DAYS = 7, SOON_MS = 2000, LATER_MS = 60_000, BY = 'worked by'
@@ -46,7 +47,7 @@ export function Worked({ hidden, busy }: { hidden: boolean; busy(agent: string, 
         {rows.map((w) => {
           const working = busy(w.agent, w.account), shown = w.days.find((d) => at === `${w.key} ${d.date.getTime()}`)
           return (
-            <div key={w.key} className="card" onMouseLeave={() => setAt(null)}>
+            <div key={w.key} className={`card ${tint(w.agent) ?? ''}`} onMouseLeave={() => setAt(null)}>
               <h3>{w.name}{working > 0 && <em><i className="dot working" />{working} working</em>}</h3>
               <div className="sums"><p><b>{say(value(w.days.at(-1)!))}</b> today</p><p><b>{say(w.week)}</b> in 7 days</p></div>
               <div className="bars">

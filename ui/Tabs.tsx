@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from 'react'
 import type { Session } from '../shared/types.ts'
+import { colorsOf, inkOn, useColors } from './colors.ts'
 import { PAGES, type Page } from './pages.tsx'
 import { agentName, projectKey, statusText } from './store.ts'
 
@@ -27,21 +28,6 @@ type Props = {
   /** Closes every tab of a project. */
   onCloseAll(name: string, sessions: Session[]): void
   onClosePage(p: Page): void
-}
-
-// none of the colors that say how a session is doing
-const COLORS = ['#7fd0c5', '#b9a7e8', '#d9c08a', '#e3a0b4', '#a9c78f', '#c9b3a0']
-/** A color for each project. It stays the same as long as the one before it does not have it too. */
-function colorsOf(keys: string[]) {
-  const out = new Map<string, string>()
-  let last = -1
-  for (const k of keys) {
-    if (out.has(k)) continue
-    let i = [...k].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % COLORS.length
-    if (i === last) i = (i + 1) % COLORS.length
-    out.set(k, COLORS[last = i])
-  }
-  return out
 }
 
 /** Where something was let go, when that was outside this window. */
@@ -91,12 +77,13 @@ export function Tabs(p: Props) {
   const here = (s: Session) => p.page === 'project' && projectKey(s) === p.project?.key
   // the page of a project that has open sessions is its name in front of them. Another has a tab of its own
   const named = !p.alone && p.sessions.some((s) => projectKey(s) === p.project?.key)
+  useColors()
   const colors = colorsOf(p.sessions.map(projectKey))
   /** The name of a project, in front of its tabs. */
   const lead = (s: Session) => {
     const all = p.sessions.filter((x) => projectKey(x) === projectKey(s)), close = `Close ${s.project} and its ${all.length === 1 ? 'tab' : `${all.length} tabs`}`
     return (
-      <div role="presentation" className={`lead ${here(s) ? 'here' : ''}`} style={{ '--group': colors.get(projectKey(s)) } as CSSProperties} onAuxClick={(e) => { if (e.button === 1) p.onCloseAll(s.project, all) }}>
+      <div role="presentation" className={`lead ${here(s) ? 'here' : ''}`} style={{ '--group': colors.get(projectKey(s)), '--ink': inkOn(colors.get(projectKey(s))!) } as CSSProperties} onAuxClick={(e) => { if (e.button === 1) p.onCloseAll(s.project, all) }}>
         <button role="tab" aria-selected={here(s)} className={`of ${s.project === name ? 'on' : ''}`} title={`Show everything in ${s.projectRoot}`} onClick={() => { whole(); p.onProject(s.projectRoot) }}>{s.project}</button>
         {here(s) && <button className="icon" tabIndex={-1} aria-label={close} title={close} onClick={() => p.onCloseAll(s.project, all)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>}
       </div>

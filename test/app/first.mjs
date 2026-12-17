@@ -37,6 +37,8 @@ test('the window says what it is doing, lists recent chats, and keeps a scroll b
     await until('the sign to go', async () => !/Starting/.test(await p.eval(`return document.querySelector('main').innerText`)))
     await sleep(1200)
     const bar = await p.eval(`const b=document.querySelector('.term .scrollbar.vertical'),s=b.querySelector('.slider');return{opacity:getComputedStyle(b).opacity,width:b.offsetWidth,slider:s.offsetHeight,color:getComputedStyle(s).backgroundColor}`)
+    // the terminal raises its scroll bar while the mouse is over it
+    assert.ok(await p.eval(`const b=document.querySelector('.term .scrollbar.vertical'),r=b.getBoundingClientRect();b.classList.remove('invisible');b.classList.add('visible');const t=document.querySelector('.app').appendChild(Object.assign(document.createElement('div'),{className:'toast',innerText:'Closed'}));t.style.cssText='position:fixed;inset:auto;left:'+(r.left-20)+'px;top:'+(r.top+20)+'px;width:60px;height:60px';const on=document.elementFromPoint(r.left+r.width/2,r.top+50)===t;t.remove();return on`), 'a message lies over the scroll bar')
     assert.equal(bar.opacity, '1'); assert.ok(bar.width >= 10 && bar.slider >= 20, JSON.stringify(bar))
     await p.shot(path.join(shots, 'scroll.png'))
     const spot = () => p.eval(`const b=window.shellbayTerminal.buffer.active;return b.viewportY===0?'top':b.viewportY===b.baseY?'bottom':'between'`), jump = () => p.eval(`return [...document.querySelectorAll('.jump button')].map(b=>b.innerText.trim()).join()`)

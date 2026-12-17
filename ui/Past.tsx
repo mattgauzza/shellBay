@@ -1,3 +1,4 @@
+import { by } from './colors.ts'
 import type { ReactNode } from 'react'
 import type { Hit } from '../shared/bridge.ts'
 import { agentName } from './store.ts'
@@ -29,7 +30,7 @@ export function Past({ c, words = [], tools = [], timeless, openNow, opening, on
       <button className={`past ${timeless ? 'timeless' : ''}`} title={c.cwd} onClick={() => onOpen(c)}>
         {!timeless && <time>{timeOf(c.at)}</time>}
         <b><Marked text={c.title || 'Untitled'} words={words} /></b>
-        <span className="what">{agentName(c)} in {c.project || c.cwd}</span>
+        <span className="what"><i className={by(c.agent)}>{agentName(c)}</i> in {c.project || c.cwd}</span>
         <span className="go">{opening === c.chatId ? 'Opening' : openNow.has(c.chatId) ? 'Show' : command ? 'Run again' : 'Continue'}</span>
         {line && line !== c.title && <span className="line"><Marked text={line} words={words} /></span>}
       </button>

@@ -161,12 +161,12 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .lead:not(:first-child) { margin-left: 10px }
 .tabs .of { min-height: 24px; max-width: 170px; padding: 0 9px; overflow: hidden; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--group) 22%, transparent); color: var(--text); font-size: 13px; text-overflow: ellipsis; white-space: nowrap }
 .tabs .of:hover { background: color-mix(in srgb, var(--group) 36%, transparent) }
-.tabs .of.on, .lead.here .of { background: var(--group); color: #13202a; font-weight: 600 }
+.tabs .of.on, .lead.here .of { background: var(--group); color: var(--ink); font-weight: 600 }
 .lead.here { background: var(--on) }
 .lead .icon { width: 22px; min-height: 22px; margin-left: 4px; border-radius: 50% }
 .lead .icon:hover { background: var(--edge) }
 /* one line under a project and all of its tabs. It reaches over the room between two tabs */
-.lead::before, .grouped::before { content: ''; position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 2px; background: var(--group); pointer-events: none }
+.lead::before, .grouped::before { content: ''; position: absolute; z-index: 1; left: 0; right: 0; bottom: 0; height: 2px; background: oklch(from var(--group) max(l, .62) c h / alpha); pointer-events: none }
 .grouped::before { left: -2px }
 .tab.on { background: var(--on); color: var(--text) }
 .tab [role=tab] { flex: 1; min-width: 0; height: 100%; padding: 0 4px 0 12px; border: 0; background: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -188,7 +188,19 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 /* the whole line is the button */
 .place header { gap: 2px; border-radius: 6px }
 .place header:hover { background: #223542 }
-.place header:has(.project[aria-current]) { background: var(--on) }
+.place header.on { background: color-mix(in srgb, var(--group, var(--on)) 20%, transparent) }
+.place header:has(.project[aria-current]) { background: color-mix(in srgb, var(--group, var(--on)) 38%, transparent) }
+/* a color that is too dark for a line or letters is made lighter there */
+.place .fold svg { stroke: oklch(from var(--group, var(--soft)) max(l, .62) c h) }
+.place .session[aria-current=true] { background: color-mix(in srgb, var(--group, var(--on)) 24%, var(--side)) }
+/* what an agent is called has its color */
+.one > span i, .page .row span i, .what i, .one em i { font-style: normal }
+.one > span i { margin-right: 8px }
+.by-claude { --by: oklch(from var(--claude) max(l, .68) c h) }
+.by-codex { --by: oklch(from var(--codex) max(l, .68) c h) }
+.by-copilot { --by: oklch(from var(--copilot) max(l, .68) c h) }
+:is(aside, .page, #found, #root) .by:not(.card) { color: var(--by); font-style: normal }
+[aria-current=true] .by:not(.card), [aria-selected=true] .by:not(.card) { color: color-mix(in srgb, var(--by) 65%, #fff) }
 .place header:has(.project:active) { background: var(--edge) }
 .bar h1 { flex: 0 1 auto; min-width: 40px; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .bar button { font-size: 13px }
@@ -226,6 +238,8 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 /* what the session is working with */
 .work { position: relative; flex: 1; min-height: 0; display: flex }
 .work .term { min-width: 0 }
+/* its scroll bar has a high layer of its own, which would lie over messages and menus */
+.term { isolation: isolate }
 .show-files { min-height: 26px }
 .show-files.on { background: var(--edge) }
 .files { position: relative; flex: none; max-width: calc(100% - 320px); padding: 12px 14px 0; border-left: 1px solid var(--line); user-select: text }
@@ -464,9 +478,9 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex }
 .stage > .term.behind { visibility: hidden }
 .stage > .reading-view { position: absolute; inset: 0; z-index: 5 }
-.composer { flex: none; width: 100%; max-width: 800px; margin: 0 auto; padding: 0 16px 10px }
-.composer > div { display: flex; flex-direction: column; padding: 4px 8px 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--page); cursor: text }
-.composer > div:focus-within { border-color: var(--edge) }
+.composer { position: relative; flex: none; width: 100%; max-width: 800px; margin: 0 auto; padding: 0 16px 10px }
+.composer > div:not(.suggest) { display: flex; flex-direction: column; padding: 4px 8px 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--page); cursor: text }
+.composer > div:not(.suggest):focus-within { border-color: var(--edge) }
 .composer textarea { width: 100%; max-height: 38vh; padding: 9px 8px 5px; border: 0; background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.5; resize: none; field-sizing: content; user-select: text; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
 .composer textarea:focus-visible { outline: none }
 .composer textarea::placeholder { color: var(--soft) }
@@ -481,14 +495,25 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .composer > footer { display: flex; gap: 14px; padding: 8px 10px 0; color: var(--soft); font-size: 13px; white-space: nowrap }
 .composer > footer span { overflow: hidden; text-overflow: ellipsis }
 .composer > footer i { flex: 1 }
+.suggest { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 4px); z-index: 6; max-height: min(420px, 60vh); padding: 6px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 14px; background: var(--side); box-shadow: 0 12px 32px rgb(8 14 18 / .5); font-size: 14px; user-select: none; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
+.suggest [role=option] { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px; border-radius: 8px; white-space: nowrap; cursor: default }
+.suggest [role=option][aria-selected=true] { background: var(--on) }
+.suggest b { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; font-weight: 500 }
+.suggest [role=option] > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-size: 13px }
+.suggest [role=option] > i { color: var(--soft); font-size: 13px; font-style: normal }
+.suggest svg { flex: none; stroke: var(--soft); stroke-width: 1.3 }
+.suggest h4 { margin: 8px 10px 3px; font-size: 13px; font-weight: 600; color: var(--soft) }
+.suggest > p { display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 10px; color: var(--soft) }
+.agent-page { margin: 18px 0; border: 1px solid var(--line); border-radius: 14px; background: var(--side); overflow: hidden }
+.agent-page:focus-within { border-color: var(--edge) }
+.reading-view .agent-page pre { max-height: 52vh; margin: 0; padding: 14px 16px; background: none; font-size: 13px; line-height: 1.4; white-space: pre; overflow: auto }
+.agent-page pre:focus-visible { outline: none }
+.agent-page footer { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); color: var(--soft); font-size: 13px }
+.agent-page footer span { flex: 1 }
+.reading-view .went pre { margin: 8px 0 0; max-height: 40vh; overflow: auto; font-size: 13px; line-height: 1.4; white-space: pre }
 .at-work { display: flex; align-items: center; gap: 5px; margin: 10px 0; color: var(--soft); font-size: 14px }
-.at-work i { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); animation: at-work 1.2s infinite ease-in-out }
-.at-work i:nth-child(2) { animation-delay: .15s }
-.at-work i:nth-child(3) { margin-right: 6px; animation-delay: .3s }
-@keyframes at-work { 0%, 60%, 100% { opacity: .3 } 30% { opacity: 1 } }
-@media (prefers-reduced-motion: reduce) { .at-work i { animation: none } }
 .went { margin: 12px 0; color: var(--soft); font-size: 14px }
-.asks-you { margin: 18px 0; padding: 14px 16px; border: 1px solid var(--amber); border-radius: 14px; background: var(--side); font-size: 14px }
+.asks-you { margin: 18px 0; padding: 14px 16px; border: 1px solid var(--edge); border-radius: 14px; background: var(--side); font-size: 14px }
 .reading-view .asks-you pre { max-height: 34vh; padding: 0; background: none; white-space: pre-wrap; overflow-y: auto }
 .asks-you > div { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 }
 .asks-you > div button { display: flex; align-items: baseline; gap: 12px; min-height: 36px; padding: 7px 12px; border-color: var(--line); border-radius: 9px; text-align: left; user-select: none }
@@ -602,6 +627,19 @@ nav { position: relative }
 
 /* settings */
 .settings section { max-width: 720px }
+.colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.colors > button:not(.link) { width: 26px; min-height: 26px; padding: 0; border: 0; border-radius: 50%; font-size: 13px; font-weight: 700; line-height: 26px }
+.colors > button:not(.link):hover, .colors > button[aria-pressed=true] { outline: 2px solid var(--text); outline-offset: 2px }
+.colors label { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px 0 6px; border: 1px solid var(--edge); border-radius: 15px; font-size: 13px }
+.colors label.on { border-color: var(--text) }
+.colors input { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: none }
+.colors input::-webkit-color-swatch-wrapper { padding: 0 }
+.colors input::-webkit-color-swatch { border: 0; border-radius: 50% }
+.option.colored { flex-wrap: wrap; gap: 10px 24px }
+.option.colored > span:first-child { flex: 0 0 70px }
+.project-settings > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 720px; margin: 18px 0 14px }
+.project-settings .soft { margin: -4px 0 10px }
+.project-settings h1 { margin: 0; padding: 0; font-size: 22px; font-weight: 600; overflow-wrap: anywhere }
 .options { border-radius: 10px; background: var(--side) }
 .option { display: flex; align-items: center; gap: 24px; min-height: 60px; padding: 12px 18px }
 .option + .option { border-top: 1px solid var(--line) }
@@ -649,6 +687,7 @@ input[role=switch]:disabled { opacity: .45 }
 .card h3 > button:first-child:hover, .part h3 > button:hover { text-decoration: underline }
 .home .start .two { display: flex; gap: 8px }
 .project-page > header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; max-width: 1180px; margin: 18px 0 14px }
+.project-page h1::before { content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 10px; border-radius: 4px; background: var(--group) }
 .project-page h1 { flex: 1; min-width: 160px; margin: 0; padding: 0; font-size: 22px; font-weight: 600; overflow-wrap: anywhere }
 .project-page > header p { order: 1; width: 100%; margin: 0; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; user-select: text }
 .project-page > header p span { margin-left: 16px }
@@ -781,6 +820,8 @@ main { container-type: inline-size }
 .bars span { display: flex; align-items: flex-end; justify-content: center; width: 100%; height: 56px; border-bottom: 1px solid var(--line) }
 .bars span i { width: 18px; max-width: 70%; border-radius: 4px 4px 0 0; background: #5f8fb3 }
 .bars span i.now { background: var(--blue) }
+.by .bars span i { background: color-mix(in srgb, var(--by) 55%, var(--side)) }
+.by .bars span i.now { background: var(--by) }
 .bars button:hover i, .bars button:focus-visible i { background: var(--text) }
 .bars small { color: var(--soft); font-size: 12px }
 .bars .tip { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 2; display: grid; gap: 1px; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 6px; background: var(--term); font-size: 13px; pointer-events: none }
@@ -802,3 +843,12 @@ main { container-type: inline-size }
 .ask-page .hole { flex: 1; min-height: 0 }
 /* a short note would be behind the website */
 body:has(.toast) .ask-page { padding-bottom: 76px }
+
+/* the bay from above while an agent works: a wave comes in, takes the shape of the shore and sinks into the sand. The next one is on its way by then, and arrives when it is gone */
+.lap { flex: none; width: 35px; height: 20px; margin-right: 3px; mask: linear-gradient(90deg, transparent, #000 24%, #000 76%, transparent); fill: none; stroke: var(--edge); stroke-width: 1.4; stroke-linecap: round }
+.lap path { vector-effect: non-scaling-stroke }
+.lap path:not(:first-child) { stroke: var(--text); transform-origin: 23px 12px; animation: lap-in 5.2s infinite, lap-sink 5.2s linear infinite }
+.lap path:last-child { animation-delay: -2.6s }
+@keyframes lap-in { from { transform: translateY(-11.500px) scaleY(.15); animation-timing-function: cubic-bezier(.35, .25, .4, 1) } 44%, to { transform: translateY(-.4px) scaleY(.98) } }
+@keyframes lap-sink { 0% { opacity: 0 } 15%, 38% { opacity: 1; stroke-width: 1.4 } 66%, 100% { opacity: 0; stroke-width: .5 } }
+@media (prefers-reduced-motion: reduce) { .lap path:last-child { display: none } .lap path:nth-child(2) { animation: none; transform: translateY(-5px) scaleY(.6) } }

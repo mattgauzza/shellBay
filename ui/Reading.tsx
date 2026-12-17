@@ -31,6 +31,8 @@ type Props = {
   onSaid?(said: Said[]): void
   /** Goes on in a copy of the chat, which leaves this one as it is. */
   onSide?(): void
+  /** Starts a new session with a copy of the chat up to the message said at that time. */
+  onFork?(at: number): void
   /** What comes after the last message, and what stays under the page. */
   tail?: ReactNode; foot?: ReactNode
 }
@@ -41,6 +43,7 @@ const COPY = pic(<><rect x="5.500" y="5.500" width="8" height="8" rx="1.500" /><
 const PIN = pic(<path d="M5.500 2.500h5M6.500 2.500v4L4 9.500h8l-2.500-3v-4M8 9.500v4.500" />)
 const VOICE = pic(<path d="M2.500 6v4h2.500l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M13 4a6 6 0 0 1 0 8" />)
 const STOP = pic(<rect x="4.500" y="4.500" width="7" height="7" rx="1" />)
+const FORK = pic(<><path d="M2 8h4l4-4h3.500M6 8l4 4h3.500" /><path d="M11.500 2l2 2-2 2M11.500 10l2 2-2 2" /></>)
 const SIDE = pic(<><path d="M2.500 3h8v6h-4l-2.500 2V9H2.500z" /><path d="M12.500 6h1v6H12v2l-2.500-2H7.500" /></>)
 
 /** Messages, with the steps between them gathered. */
@@ -56,7 +59,7 @@ function gathered(said: Said[]): (Said | Said[])[] {
 }
 
 /** A chat as a page to read. Nothing in it runs, and nothing is loaded from the internet. */
-export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, tail, foot }: Props) {
+export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, onFork, tail, foot }: Props) {
   const [last, setLast] = useState<Page | null>(null), [earlier, setEarlier] = useState<Page[]>([]), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [away, setAway] = useState(false)
   const { pins, turn, has } = usePins(helper ? `${chatId} ${helper}` : chatId), { reading, read } = useVoice()
   const box = useRef<HTMLDivElement>(null), atEnd = useRef(true), tall = useRef(0), text = useRef('')
@@ -129,6 +132,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
               {helper && x.who === 'you' && <h3>Its task</h3>}
               {x.who === 'you' ? <p className="asis">{x.text}</p> : written(x.text)}
               <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
+                {onFork && x.who === 'agent' && x.at > 0 && <button aria-label="Fork" title="Start a new session from this point. This one stays as it is" onClick={() => onFork(x.at)}>{FORK}</button>}
                 {x.who === 'agent' && <button aria-label={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} title={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} onClick={() => read(`${x.at} ${i}`, x.text)}>{reading === `${x.at} ${i}` ? STOP : VOICE}</button>}
                 <button className={has(x) ? 'on' : ''} aria-pressed={has(x)} aria-label="Pin" title={has(x) ? 'Unpin' : 'Pin to the top of this chat'} onClick={() => turn(x)}>{PIN}</button>
                 {onSide && i === all.length - 1 && <button aria-label="Side chat" title="Ask in a side chat. It opens a copy of this chat, and this one stays as it is" onClick={onSide}>{SIDE}</button>}{x.at > 0 && <time>{stamp.format(x.at)}</time>}</footer>

@@ -25,6 +25,9 @@ test('A question goes to a website in a tab, which cannot reach shellBay', async
   try {
     const p = await app.page(), q = JSON.stringify
     await until('the window', async () => /Start a session/.test(await p.text()))
+    assert.ok(!/Quick ask/.test(await p.text()), 'it is hidden for now')
+    await p.eval(`localStorage.setItem('quick ask','1');setTimeout(()=>location.reload())`); await sleep(500)
+    await until('it in the menu', async () => /Quick ask/.test(await p.text()))
     const calls = () => p.eval(`return window.sites`)
     await p.eval(`window.sites=[];const was=bay.site;try{bay.site=(...a)=>{window.sites.push(a);return was(...a)}}catch{}`)
     const item = (name) => p.eval(`[...document.querySelectorAll('button,[role=option]')].find(b=>b.innerText.trim().startsWith(${q(name)})).click()`)

@@ -1,6 +1,7 @@
 import type { Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Programs } from './Programs.tsx'
+import { by } from './colors.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
 import { titleOf, useOutside } from './useOutside.ts'
 import { busyText, size } from './Usage.tsx'
@@ -32,7 +33,7 @@ export function Live({ hidden, sessions, chats, opening, programs, onPrograms, o
         {running.map((s) => (
           <div key={s.id} className="row">
             <i className={`dot ${s.status}`} />
-            <div><b>{s.title}</b><span title={s.cwd}>{whatRuns(s)} in {s.cwd}</span></div>
+            <div><b>{s.title}</b><span title={s.cwd}><i className={s.remote ? undefined : by(s.agent)}>{whatRuns(s)}</i> in {s.cwd}</span></div>
             <em className={s.status}>{statusText(s)}</em>
             <button onClick={() => onPick(s.id)}>Show</button>
           </div>
@@ -56,7 +57,7 @@ export function Live({ hidden, sessions, chats, opening, programs, onPrograms, o
               <i className={`dot ${t.working ? 'working' : 'idle'}`} />
               <div>
                 <b>{title}</b>
-                <span title={t.folder ?? ''}>{t.agent ? agentName({ agent: t.agent }) : t.name}{t.folder && `${t.beganThere ? ', started in' : ' in'} ${t.folder}`}</span>
+                <span title={t.folder ?? ''}><i className={by(t.agent)}>{t.agent ? agentName({ agent: t.agent }) : t.name}</i>{t.folder && `${t.beganThere ? ', started in' : ' in'} ${t.folder}`}</span>
               </div>
               <em>{t.working ? 'Working' : ''} {t.load && busyText({ percent: t.percent, memory: size(t.load.memory), processes: t.load.processes })}</em>
               {t.window && <button onClick={() => show(t.pid)}>Show its window</button>}

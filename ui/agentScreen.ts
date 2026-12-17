@@ -51,7 +51,7 @@ export function questionOf(agent: Session['agent'], s: Screen): Question | null 
   let at = 0
   for (let n = first; n <= last; n++) {
     const o = one(n), was = choices.at(-1)
-    if (o) { if (o[2]) at = choices.length; choices.push({ number: o[4], label: o[5].trim(), more: '' }) }
+    if (o) { if (o[2]) at = choices.length; choices.push({ number: o[4], label: o[5].replace(/\s+[↓↑]\s*$/, '').trim(), more: '' }) }
     // a label that filled its line goes on in the next one. Otherwise the next line explains it.
     else if (was && !was.more && lines[n - 1].length > s.cols * .85) was.label += ` ${lines[n].trim()}`
     else if (was) was.more = `${was.more} ${lines[n].trim()}`.trim()
@@ -68,4 +68,28 @@ export function questionOf(agent: Session['agent'], s: Screen): Question | null 
   }
   const text = about.join('\n').replace(/\n{3,}/g, '\n\n').trim().split('\n')
   return { about: text, choices, at, many: choices.some((c) => /^\[[ x✓√✔]\]/i.test(c.label)), key: JSON.stringify([text, choices]) }
+}
+
+/** How Claude asks before it acts, from the line under its box. */
+export const modeOf = (s: Screen): string | null => /\b(manual|accept edits|plan|auto|bypass permissions)(?: mode)? on\b/.exec(s.rows.map((r) => r.text).filter((t) => t.trim()).slice(-4).join(' ').toLowerCase())?.[1] ?? null
+
+/** Without the space that all lines begin with, and without empty ones around them. */
+function tidy(lines: string[]) {
+  const n = Math.min(...lines.filter((l) => l.trim()).map((l) => /^\s*/.exec(l)![0].length))
+  return lines.map((l) => l.slice(n).trimEnd()).join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '')
+}
+/** A page an agent shows instead of its box, such as its usage. */
+export function pageOf(s: Screen): string | null {
+  const lines = s.rows.map((r) => r.text)
+  let start = lines.findLastIndex((l) => RULE.test(l)) + 1
+  // Codex draws no line above it, but it leaves two empty ones
+  if (!start) start = Math.max(0, lines.findIndex((l, n) => n > 0 && !l.trim() && !lines[n - 1].trim() && lines.slice(n).some((x) => x.trim())))
+  const rest = lines.slice(start)
+  return rest.some((l) => l.trim()) ? tidy(rest) : null
+}
+/** The lines between a command and the agent's box, which is the last thing there. */
+export function printedAfter(lines: string[], command: string): string {
+  const end = lines.findLastIndex((l) => MARK.test(l) || l.startsWith('╻')), from = lines.slice(0, Math.max(0, end)).findLastIndex((l) => MARK.test(l) && l.slice(1).trim() === command)
+  const rest = from < 0 ? [] : lines.slice(from + 1, end).filter((l) => !RULE.test(l)).map((l) => l.replace('⎿', ' '))
+  return rest.some((l) => l.trim()) ? tidy(rest) : ''
 }
