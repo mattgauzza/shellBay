@@ -9,11 +9,13 @@ mod link;
 mod open;
 mod outside;
 mod recent;
+pub mod says;
 mod servers;
 mod tray;
 mod update;
 mod usage;
 mod windows;
+mod with;
 mod with_windows;
 pub mod explorer;
 
@@ -334,8 +336,10 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "outside" => slow(move || outside::list(s.keeper_pid())).await,
         "background" => slow(move || background::list(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).take(200).map(str::to_owned).collect::<Vec<_>>(), s.keeper_pid())).await,
         "stopProgram" => slow(move || serde_json::from_value(args[0].clone()).is_ok_and(|w| background::stop(&w, s.keeper_pid()))).await,
+        "says" => slow(move || says::of(args[0].as_u64()?.try_into().ok()?, args[1].as_str()?)).await,
         "portAddress" => slow(move || background::address(args[0].as_str()?, args[1].as_u64()?.try_into().ok()?)).await,
         "accounts" => slow(|| home::homes().names()).await,
+        "signedIn" => slow(|| home::homes().signed_in()).await,
         "addAccount" => slow(move || home::homes().add_account(&id).map(|_| home::homes().names())).await.and_then(|v| v.get("Ok").cloned().ok_or_else(|| json!({ "message": v["Err"] }))),
         "shells" => slow(move || outside::shells(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>(), s.keeper_pid())).await,
         "closeEmpty" => slow(move || {
@@ -400,6 +404,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }
         "output" => s.keeper.ask("output", json!({ "id": id }), WAIT).await,
         "view" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| open::view(&f, args[2] == true)).err()).await,
+        "programs" => slow(move || s.target(args.first(), args.get(1)).map_or_else(Vec::new, |f| with::programs(&f))).await,
+        "openWith" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| with::open_with(&f, args.get(2).and_then(Value::as_str))).err()).await,
+        "reveal" => slow(move || match s.target(args.first(), args.get(1)).filter(|f| f.exists()) { Some(f) => { open::reveal(&f); None } None => Some("That file is not there anymore") }).await,
         "review" => work::spawn_blocking(move || files::review(&s.folder_at(&id).ok_or("That folder is gone")?.display().to_string())).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
         "checkUpdate" => update::look(&s).await.map(|v| json!(v)).map_err(|e| json!({ "message": e })),
         "about" => slow(move || explorer::folder_of(&id).map(|f| about::about(&f, &s.home))).await,

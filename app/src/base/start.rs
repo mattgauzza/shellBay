@@ -42,7 +42,7 @@ pub fn quit() {
         let _ = tokio::time::timeout(Duration::from_secs(10), gone.recv()).await;
     });
     std::thread::sleep(Duration::from_millis(500));
-    let _ = fs::remove_dir_all(home.join("keeper"));
+    for d in ["keeper", "powershell"] { let _ = fs::remove_dir_all(home.join(d)); }
 }
 
 /// Starts the keeper and leaves. Windows can then end the window "and its children" without reaching the keeper.

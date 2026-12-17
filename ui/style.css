@@ -171,8 +171,13 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .address { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px; background: var(--on) }
 .address span { flex: 1; min-width: 0; height: 26px; padding: 0 12px; border-radius: 13px; background: var(--side); color: var(--soft); font-size: 13px; line-height: 26px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text }
 .address .open { min-height: 26px; border: 0; border-radius: 13px; background: var(--blue); color: var(--term); font-size: 13px; font-weight: 600 }
-.project { min-height: 28px; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font-weight: 600; overflow: hidden; text-overflow: ellipsis }
+.project { width: 100%; min-height: 32px; padding: 0 6px; border: 0; text-align: left; background: none; color: inherit; font-weight: 600; overflow: hidden; text-overflow: ellipsis }
 .project:hover, .project.on { background: none; color: var(--text) }
+/* the whole line is the button */
+.place header { gap: 2px; border-radius: 6px }
+.place header:hover { background: #223542 }
+.place header:has(.project[aria-current]) { background: var(--on) }
+.place header:has(.project:active) { background: var(--edge) }
 .bar h1 { flex: 0 1 auto; min-width: 40px; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .bar button { font-size: 13px }
 .banner { border-top: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--on) }
@@ -568,3 +573,63 @@ main { container-type: inline-size }
 .files .views button { flex: 0 1 auto; min-width: 0; white-space: nowrap }
 .files .views:has(:nth-child(4)) { gap: 0; padding: 0 8px }
 .files .views:has(:nth-child(4)) button { padding: 0 8px }
+
+/* nothing takes what is typed here */
+.term .screen { transition: opacity .2s }
+.term.off .screen { opacity: .45 }
+@media (prefers-reduced-motion: reduce) { .term .screen { transition: none } }
+
+/* files: those for the person come first and look like it */
+.file-row { position: relative; display: flex; align-items: center; margin: 0 -6px; border-radius: 6px }
+.file-row:hover { background: var(--on) }
+.file-row .file { flex: 1; min-width: 0; width: auto; margin: 0; background: none }
+.file-row .dots3 { flex: none; width: 28px; min-height: 28px; opacity: 0 }
+.file-row:hover .dots3, .file-row .dots3:focus-visible, .for-you .dots3 { opacity: 1 }
+.dots3:hover { background: var(--edge) }
+.dots3 svg { fill: var(--soft); stroke: none }
+.dots3 svg.line { fill: none; stroke: var(--soft) }
+.to-you { gap: 6px; margin-bottom: 18px }
+.to-you h3 { color: var(--text) }
+.for-you { margin: 0; padding-right: 4px; background: var(--page) }
+.for-you .file { grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 8px 6px 8px 10px }
+.for-you .file b { font-weight: 600; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
+.for-you .file > span:last-child { grid-column: 2 / -1 }
+.for-you .kind { grid-row: 1 / 3; width: 18px; fill: none; stroke: var(--soft); stroke-width: 1.3; stroke-linejoin: round }
+.for-you.new .kind { stroke: var(--amber) }
+.files h3 .fold-part { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 28px; margin-left: -4px; padding: 0; border: 0; color: var(--soft); font-weight: 600; text-align: left }
+.files h3 .fold-part:hover { background: none; color: var(--text) }
+.fold-part svg { width: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; transition: transform .12s }
+.fold-part[aria-expanded=true] svg { transform: rotate(90deg) }
+.fold-part em { margin-left: 4px; font-style: normal; font-weight: 400 }
+.rest { align-self: flex-start; min-height: 26px; padding: 0; border: 0; color: var(--soft); text-decoration: underline; text-underline-offset: 3px }
+.rest:hover { background: none; color: var(--text) }
+.show-files { position: relative }
+.count { position: absolute; top: -5px; right: -5px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--amber); color: var(--term); font: 600 11px/16px 'Hanken Grotesk Variable', 'Segoe UI', sans-serif; text-align: center }
+.file-menu { position: fixed; z-index: 12; display: flex; flex-direction: column; min-width: 190px; max-width: 280px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 5px; border: 1px solid var(--edge); border-radius: 8px; background: var(--term); box-shadow: 0 12px 32px rgb(8 14 18 / .5); user-select: none }
+.file-menu button { flex: none; min-height: 30px; padding: 0 10px; border: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.file-menu h4 { margin: 5px 0 2px; padding: 7px 10px 0; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--soft) }
+@media (prefers-reduced-motion: reduce) { .fold-part svg { transition: none } }
+
+/* a program that runs by itself */
+.program .name { justify-self: start; max-width: 100%; min-height: 24px; height: auto; padding: 0; border: 0; font-size: inherit; font-weight: 500; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.program .name:hover { background: none; text-decoration: underline; text-underline-offset: 3px }
+.program-page { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.program-page[hidden] { display: none }
+.program-page > header { flex: none; padding: 10px 14px; background: var(--page); border-bottom: 1px solid var(--line) }
+.program-page .program { padding: 4px 0 8px }
+.program-page .program b { font-size: 16px; font-weight: 600 }
+.program-page > header p { display: flex; gap: 14px; color: var(--soft); font-size: 13px; user-select: text }
+.prints { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; background: var(--term); scrollbar-width: thin; scrollbar-color: var(--line) transparent; user-select: text }
+.prints pre { margin: 0; font: 14px/1.45 'Cascadia Mono', Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere }
+.prints p { color: var(--soft) }
+.prints.over { opacity: .6 }
+.program-page > footer { flex: none; padding: 6px 14px; border-top: 1px solid var(--line); color: var(--soft); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text }
+.field small { display: block; margin-top: 4px; font-size: 13px }
+.address .who { flex: 0 1 auto; min-width: 60px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text) }
+.bar .put-back { flex: none; align-self: center; min-height: 28px; margin: 0 8px 0 auto; font-size: 13px }
+.bar .title-tools + .put-back, .bar .put-back + .window-buttons { margin-left: 0 }
+/* over the line counts, so that those stay at the edge */
+.file-row .over { position: absolute; top: 4px; right: 2px; display: flex; border-radius: 6px; background: var(--on); opacity: 0; pointer-events: none }
+.file-row:hover .over, .file-row .over:focus-within { opacity: 1; pointer-events: auto }
+.over .dots3 { opacity: 1 }
+.files .changes { border-top: 0 }

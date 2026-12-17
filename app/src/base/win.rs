@@ -140,17 +140,28 @@ unsafe extern "system" { fn NtQueryInformationProcess(process: HANDLE, what: i32
 pub fn folder_of(pid: u32) -> Option<String> { setting(pid, 0x38).map(|f| if f.len() > 3 { f.trim_end_matches('\\').into() } else { f }) }
 /// The command a process was started with, read the same way.
 pub fn command_of(pid: u32) -> Option<String> { setting(pid, 0x70) }
+/// Where a 64-bit process sends what it prints and its errors. Asking what those are can wait for a long time when they are pipes.
+pub fn printed_to(pid: u32) -> Vec<std::os::windows::io::OwnedHandle> {
+    use {std::os::windows::io::FromRawHandle, windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle}};
+    let Some(p) = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE) else { return vec![] };
+    let Some(to) = settings_at(&p, 0x28) else { return vec![] };
+    to.into_iter().filter(|h| *h != 0).filter_map(|h| { let mut own = null_mut(); unsafe { (DuplicateHandle(p.0, h as HANDLE, GetCurrentProcess(), &mut own, 0, 0, DUPLICATE_SAME_ACCESS) != 0).then(|| std::os::windows::io::OwnedHandle::from_raw_handle(own)) } }).collect()
+}
 /// One of the texts a 64-bit process was started with. "at" is where its start settings keep it: its length, then where it is.
 fn setting(pid: u32, at: usize) -> Option<String> {
-    const SETTINGS: usize = 0x20;
     let p = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)?;
+    let folder = settings_at(&p, at)?;
+    let mut text = vec![0u16; (folder[0] & 0xffff) / 2];
+    if text.is_empty() || unsafe { ReadProcessMemory(p.0, folder[1] as *const c_void, text.as_mut_ptr().cast(), text.len() * 2, null_mut()) } == 0 { return None }
+    Some(String::from_utf16_lossy(&text))
+}
+fn settings_at(p: &Process, at: usize) -> Option<[usize; 2]> {
+    const SETTINGS: usize = 0x20;
     let read = |at: usize, to: &mut [usize]| unsafe { ReadProcessMemory(p.0, at as *const c_void, to.as_mut_ptr().cast(), size_of_val(to), null_mut()) != 0 };
     let (mut basic, mut settings, mut folder) = ([0usize; 6], [0usize; 1], [0usize; 2]);
     unsafe { if NtQueryInformationProcess(p.0, 0, basic.as_mut_ptr().cast(), size_of_val(&basic) as u32, null_mut()) < 0 || basic[1] == 0 { return None } }
     if !read(basic[1] + SETTINGS, &mut settings) || !read(settings[0] + at, &mut folder) { return None }
-    let mut text = vec![0u16; (folder[0] & 0xffff) / 2];
-    if text.is_empty() || unsafe { ReadProcessMemory(p.0, folder[1] as *const c_void, text.as_mut_ptr().cast(), text.len() * 2, null_mut()) } == 0 { return None }
-    Some(String::from_utf16_lossy(&text))
+    Some(folder)
 }
 
 /// A port a program listens on.

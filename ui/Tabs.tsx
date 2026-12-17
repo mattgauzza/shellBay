@@ -19,6 +19,8 @@ type Props = {
   onPage(p: Page): void
   /** The project that has a page now. */
   project: string | null
+  /** What the program runs that has a page now. */
+  program: string | null
   /** Shows the page of a project. */
   onProject(root: string): void
   onClosePage(p: Page): void
@@ -30,14 +32,24 @@ export function letGoOutside(e: DragEvent) {
   return outside && e.dataTransfer.dropEffect === 'none' ? { x: e.screenX, y: e.screenY } : null
 }
 
+let from = { x: 0, y: 0 }
+/** Notes where a drag began. */
+export const pressed = (e: DragEvent) => { from = { x: e.screenX, y: e.screenY } }
+/** A hand that moves a little while clicking starts a drag. It was still a click. */
+export const barelyMoved = (e: DragEvent) => e.dataTransfer.dropEffect === 'none' && Math.hypot(e.screenX - from.x, e.screenY - from.y) < 16
+
 export function Tabs(p: Props) {
   const strip = useRef<HTMLDivElement>(null), [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
-  useEffect(() => { strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [p.now, p.sessions.length, p.page, p.pages.length])
+  /** Brings the whole tab into view, with its close button. */
+  // in braces: scrolling gives back a promise, which is nothing an effect may return
+  const whole = () => { void strip.current?.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
+  useEffect(whole, [p.now, p.sessions.length, p.page, p.pages.length, p.project, p.program])
 
   // arrows show on the side where there are more tabs than fit
   const [more, setMore] = useState({ left: false, right: false })
   const look = () => { const s = strip.current; if (s) setMore((was) => { const left = s.scrollLeft > 2, right = s.scrollLeft + s.clientWidth < s.scrollWidth - 2; return was.left === left && was.right === right ? was : { left, right } }) }
-  useEffect(() => { const o = new ResizeObserver(look); o.observe(strip.current!); return () => o.disconnect() }, [])
+  useEffect(() => { const o = new ResizeObserver(() => { whole(); look() }); // also when the arrows take some of the room
+    o.observe(strip.current!); return () => o.disconnect() }, [])
   useEffect(look)
   const turn = (way: number) => strip.current?.scrollBy({ left: way * strip.current.clientWidth * 0.8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   const arrow = (way: -1 | 1) => <button className="icon turn" tabIndex={-1} disabled={way < 0 ? !more.left : !more.right} aria-label={way < 0 ? 'Earlier tabs' : 'Later tabs'} title={way < 0 ? 'Earlier tabs' : 'Later tabs'} onClick={() => turn(way)}><svg viewBox="0 0 16 16" aria-hidden><path d={way < 0 ? 'M10 3.5 5.5 8l4.500 4.500' : 'M6 3.500 10.500 8 6 12.500'} /></svg></button>
@@ -55,7 +67,7 @@ export function Tabs(p: Props) {
     const key = projectKey(p.sessions.find((s) => s.id === dragged)!), rest = p.sessions.filter((s) => s.id !== dragged && projectKey(s) === key), i = rest.findIndex((s) => s.id === drop.id)
     p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
   }
-  const called = (x: Page) => (x === 'project' && p.project) || PAGES[x].name
+  const called = (x: Page) => (x === 'project' && p.project) || (x === 'program' && p.program) || PAGES[x].name
   const name = p.sessions.find((s) => s.id === p.now)?.project, several = new Set(p.sessions.map(projectKey)).size > 1
   return (
     <>
@@ -65,17 +77,17 @@ export function Tabs(p: Props) {
           <Fragment key={s.id}>
           {several && (i === 0 || projectKey(p.sessions[i - 1]) !== projectKey(s)) && <button className={`of ${s.project === name ? 'on' : ''}`} tabIndex={-1} title={`Show the project ${s.projectRoot}`} onClick={() => p.onProject(s.projectRoot)}>{s.project}</button>}
           <div role="presentation" className={`tab ${s.id === p.now ? 'on' : ''} ${dragged === s.id ? 'dragged' : ''} ${drop?.id === s.id && dragged !== s.id ? (drop.after ? 'after' : 'before') : ''}`}
-            draggable={!p.alone} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); setDragged(s.id) }}
-            onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popOut(s.id, at); setDragged(null); setDrop(null) }}
+            draggable={!p.alone} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); pressed(e); setDragged(s.id) }}
+            onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popOut(s.id, at); else if (barelyMoved(e)) p.onPick(s.id); setDragged(null); setDrop(null) }}
             onAuxClick={(e) => { if (e.button === 1 && !p.alone) p.onClose(s) }}>
-            <button role="tab" aria-selected={s.id === p.now} title={`${s.title}\n${agentName(s)}, ${statusText(s).toLowerCase()}`} onClick={() => p.onPick(s.id)}><i className={`dot ${s.status}`} />{s.title}</button>
+            <button role="tab" aria-selected={s.id === p.now} title={`${s.title}\n${agentName(s)}, ${statusText(s).toLowerCase()}`} onClick={() => { whole(); p.onPick(s.id) }}><i className={`dot ${s.status}`} />{s.title}</button>
             {!p.alone && <button className="icon" tabIndex={-1} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)" onClick={() => p.onClose(s)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>}
           </div>
           </Fragment>
         ))}
         {p.pages.map((x) => (
           <div key={x} role="presentation" className={`tab ${p.page === x ? 'on' : ''}`} onAuxClick={(e) => { if (e.button === 1) p.onClosePage(x) }}>
-            <button role="tab" aria-selected={p.page === x} onClick={() => p.onPage(x)}>{PAGES[x].icon}{called(x)}</button>
+            <button role="tab" aria-selected={p.page === x} title={called(x)} onClick={() => { whole(); p.onPage(x) }}>{PAGES[x].icon}{called(x)}</button>
             <button className="icon" tabIndex={-1} aria-label={`Close ${called(x)}`} title="Close" onClick={() => p.onClosePage(x)}><svg viewBox="0 0 16 16" aria-hidden><path d="m4.5 4.5 7 7M11.5 4.5l-7 7" /></svg></button>
           </div>
         ))}

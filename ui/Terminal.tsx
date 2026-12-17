@@ -53,12 +53,13 @@ function leaveAnswersToTheKeeper(term: Xterm) {
   p.registerOscHandler(4, (d) => d.includes('?'))
 }
 
-export function Terminal({ session, epoch, fontSize, build, loading }: { /** It was asked to continue, and has not started yet. */ loading: boolean; session: Session; epoch: number; fontSize: number; build: number }) {
+export function Terminal({ session, epoch, fontSize, build, loading, off, onWake }: { /** Nothing takes what is typed. */ off: boolean; /** Goes on with a chat that stopped. */ onWake(): void; /** It was asked to continue, and has not started yet. */ loading: boolean; session: Session; epoch: number; fontSize: number; build: number }) {
   const box = useRef<HTMLDivElement>(null), made = useRef<{ term: Xterm; fit: FitAddon } | null>(null), latest = useRef(session), seen = useRef(false)
   const [hint, setHint] = useState(''), [blank, setBlank] = useState(true)
   /** How far the view is from the ends, when it is not at the bottom. */
   const [away, setAway] = useState<{ top: boolean } | null>(null)
   latest.current = session
+  const wake = useRef(onWake); wake.current = onWake
   const { id } = session, running = session.endedAt === null
 
   useEffect(() => {
@@ -85,7 +86,8 @@ export function Terminal({ session, epoch, fontSize, build, loading }: { /** It 
     made.current = { term, fit }
     shown = { term, session: latest.current }
     Object.assign(window, { shellbayTerminal: term }) // read by the app tests
-    const write = (d: string) => bay.write(id, d)
+    // a key in a chat that stopped means to go on with it
+    const write = (d: string) => { if (latest.current.endedAt === null) bay.write(id, d); else if (!d.startsWith('\x1b')) wake.current() }
     term.onData(write)
     term.onBinary(write)
     term.onResize(({ cols, rows }) => bay.resize(id, cols, rows))
@@ -156,7 +158,7 @@ export function Terminal({ session, epoch, fontSize, build, loading }: { /** It 
   }, [fontSize])
 
   return (
-    <div className="term" onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
+    <div className={`term ${off ? 'off' : ''}`} onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
       <div className="screen" ref={box} />
       {((blank && running) || loading) && <div className="starting" role="status"><Waves /><p>{session.agent === 'command' ? 'Starting' : isAgent(session) && session.started ? 'Loading the chat' : `Starting ${agentName(session)}`}<i className="cursor" /></p></div>}
       {away && (

@@ -11,7 +11,7 @@ type Props = {
   /** Chats that can be continued here, with their titles. */
   chats: RecentChat[]
   opening: string | null
-  programs: Program[]; onPrograms(): void
+  programs: Program[]; onPrograms(): void; onProgram(p: Program): void
   onPick(id: string): void
   onResume(c: RecentChat): void
   /** Asks which chat it is, for agents that do not say. */
@@ -21,7 +21,7 @@ type Props = {
 }
 
 /** Every terminal that is running, here and outside shellBay. */
-export function Live({ hidden, sessions, chats, opening, programs, onPrograms, onPick, onResume, onWhich, onNew, onError }: Props) {
+export function Live({ hidden, sessions, chats, opening, programs, onPrograms, onProgram, onPick, onResume, onWhich, onNew, onError }: Props) {
   const outside = useOutside(hidden)
   const running = sessions.filter((s) => s.open && s.endedAt === null)
   const show = (pid: number) => void bay.showWindow(pid).then((ok) => { if (!ok) onError('Its window could not be brought forward') }, (e) => onError(e.message))
@@ -42,7 +42,7 @@ export function Live({ hidden, sessions, chats, opening, programs, onPrograms, o
       {programs.length > 0 && (
         <section>
           <h2>In the background</h2>
-          <Programs all={programs} onChange={onPrograms} onError={onError} />
+          <Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} />
           <p className="soft">These were left running, mostly by agents. They go on when the chat closes.</p>
         </section>
       )}

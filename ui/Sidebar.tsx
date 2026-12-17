@@ -1,5 +1,5 @@
 import { ALL, icon, PAGES, type Page } from './pages.tsx'
-import { useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { Helper, Hit, Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
@@ -7,10 +7,12 @@ import { SHORT, type Place } from './useProjects.ts'
 import { Working } from './Agents.tsx'
 import { portText } from './Programs.tsx'
 import { Skeleton } from './Skeleton.tsx'
-import { letGoOutside } from './Tabs.tsx'
+import { barelyMoved, letGoOutside, pressed } from './Tabs.tsx'
 import { titleOf } from './useOutside.ts'
 
 type Props = {
+  /** Goes up each time a tab is clicked. */
+  seek: number
   /** Projects with what runs and ran in them, the latest first. */
   places: Place[]
   /** The projects or their chats are still being read. */
@@ -56,6 +58,9 @@ type Props = {
   /** Programs that run by themselves, by project. */
   programs: Map<string, Program[]>
   onPrograms(g: Place): void
+  onProgram(x: Program): void
+  /** The one whose page is on screen. */
+  program: string | null
   onPopOut(id: string): void
   onMove(id: string, before: string | null): void
 }
@@ -84,6 +89,21 @@ export function Sidebar(p: Props) {
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
   const [dragged, setDragged] = useState<string | null>(null), [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null)
 
+  // the list follows what is on screen. After a click on a tab its project is shown from the top
+  const nav = useRef<HTMLElement>(null), sought = useRef(p.seek)
+  useEffect(() => {
+    const byTab = sought.current !== p.seek, n = nav.current!
+    sought.current = p.seek
+    const one = n.querySelector<HTMLElement>('[aria-current=true]'), place = [...n.querySelectorAll<HTMLElement>('[data-key]')].find((x) => x.dataset.key === p.shown || (one && x.contains(one)) || x.querySelector('.project.on'))
+    if (!place) return
+    const box = n.getBoundingClientRect(), seen = (e: Element | null) => { const r = e?.getBoundingClientRect(); return !r || (r.top >= box.top - 1 && r.bottom <= box.bottom + 1) }
+    const head = byTab || !one ? place.querySelector('header') : null
+    if (seen(one) && seen(head)) return
+    const top = place.getBoundingClientRect().top - box.top, low = one ? one.getBoundingClientRect().bottom - box.top : 0
+    // a session far down in its project matters more than the name of the project
+    n.scrollBy({ top: Math.max(top, low - box.height + 8), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }, [p.now, p.shown, p.program, p.seek])
+
   const over = (e: DragEvent, id: string) => {
     // projects are in the order of what happened last, so a session only moves within its own
     if (!dragged || !p.places.some((g) => g.sessions.some((s) => s.id === dragged) && g.sessions.some((s) => s.id === id))) return
@@ -99,6 +119,7 @@ export function Sidebar(p: Props) {
   const released = (e: DragEvent, id: string) => {
     const at = letGoOutside(e)
     if (at) bay.popOut(id, at)
+    else if (barelyMoved(e)) p.onPick(id)
     setDragged(null)
     setDrop(null)
   }
@@ -114,12 +135,12 @@ export function Sidebar(p: Props) {
       <button data-session={s.id} aria-current={p.now === s.id} draggable className={`session ${dragged === s.id ? 'dragged' : ''} ${mark}`}
         {...(p.narrow && { title: `${s.title}, ${statusText(s).toLowerCase()}`, 'aria-label': `${s.title}, ${statusText(s)}` })}
         onClick={() => p.onPick(s.id)} onDoubleClick={() => p.onStartRename(s.id)}
-        onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); setDragged(s.id) }}
+        onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); pressed(e); setDragged(s.id) }}
         onDragOver={(e) => over(e, s.id)} onDrop={(e) => { e.preventDefault(); dropped() }} onDragEnd={(e) => released(e, s.id)}>
         <i className={`dot ${s.status}`} />
         {!p.narrow && <>
           <b>{s.title}</b>
-          <span className="under"><span>{whatRuns(s)}{p.popped.includes(s.id) && ', own window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
+          <span className="under"><span>{whatRuns(s)}{p.popped.includes(s.id) && ', in a separate window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
           {s.asked && s.status === 'working' && <span className="doing">{s.asked}</span>}
           {s.note && (s.status === 'needs-you' || s.status === 'quiet') && <span className="ask">{s.note}</span>}
         </>}
@@ -169,13 +190,13 @@ export function Sidebar(p: Props) {
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
       {!p.narrow && p.cut > 0 && <button className="reopen" disabled={!!p.opening} onClick={p.onCut}>Reopen the {p.cut === 1 ? 'session' : `${p.cut} sessions`} you had open</button>}
       {!p.narrow && movable > 0 && <button className="gather" title="Move these chats into shellBay" onClick={p.onGather}>Bring in {movable} from other terminals</button>}
-      <nav>
+      <nav ref={nav}>
         {(p.narrow ? p.places.filter((g) => g.sessions.length) : shown).map((g) => {
           const shut = !p.narrow && folded.includes(g.key), on = p.shown === g.key || g.sessions.some((s) => s.id === p.now)
           return (
-            <section key={g.key} className={opened(g) ? 'place' : 'place quiet'} data-project={g.name}>
+            <section key={g.key} className={opened(g) ? 'place' : 'place quiet'} data-project={g.name} data-key={g.key}>
               {p.narrow ? <hr /> : (
-                <header title={g.root} draggable={!!p.apart && g.sessions.length > 0} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root) }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popProject(g.root, at) }}>
+                <header className={on ? 'on' : ''} title={g.root} draggable={!!p.apart && g.sessions.length > 0} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root); pressed(e) }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popProject(g.root, at); else if (g.root && barelyMoved(e)) p.onPickProject(g.root) }}>
                   <button className="icon fold" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} what is in ${g.name}`} onClick={() => fold(g.key)}><svg viewBox="0 0 16 16" aria-hidden><path d="m6 4.5 4 3.5-4 3.5" /></svg></button>
                   <h2><button className={`project ${on ? 'on' : ''}`} aria-current={p.shown === g.key ? 'page' : undefined} title={`Show everything in ${g.name}`} onClick={() => (g.root ? p.onPickProject(g.root) : fold(g.key))}>{g.name}</button></h2>
                   {shut && <span className="dots">{g.sessions.map((s) => <i key={s.id} className={`dot ${s.status}`} />)}{g.outside.map((c) => <i key={c.chatId} className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} />)}</span>}
@@ -186,7 +207,7 @@ export function Sidebar(p: Props) {
               {!shut && g.sessions.map(item)}
               {!p.narrow && !shut && <>
                 {left(g).slice(0, 3).map((x) => (
-                  <button key={x.began + x.pid} className="session out-one" title={`Runs in the background in ${x.folder}`} onClick={() => p.onPrograms(g)}>
+                  <button key={x.began + x.pid} className="session out-one" aria-current={p.program === x.began + x.pid ? true : undefined} title={`See what it prints. It runs in the background in ${x.folder}`} onClick={() => p.onProgram(x)}>
                     <i className="dot running" /><b>{x.runs}</b><span className="under"><span>In the background</span><em>{portText(x)}</em></span>
                   </button>
                 ))}

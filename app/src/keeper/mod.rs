@@ -7,6 +7,7 @@ mod pty;
 mod reports;
 mod saved;
 mod screen;
+mod shell;
 pub mod status;
 mod tunnels;
 
@@ -45,6 +46,9 @@ enum Msg {
     NoHistory(String),
 }
 
+/// An agent that ends sooner could not start, and one that ends right after a key was told to. In milliseconds.
+const SETTLED: i64 = 15_000;
+const TYPED: i64 = 5000;
 struct Live {
     run: u64, pty: Pty, screen: Screen, state: State, codex: Option<Codex>,
     /// Output that has not been sent to the windows yet.
@@ -53,6 +57,8 @@ struct Live {
     prompt_seen: bool, answered: bool,
     /// When the user last pressed Esc or Ctrl+C, until it is known what that did.
     stop_at: i64,
+    /// When the user last typed anything.
+    typed: i64,
     /// It is asking whether to trust the folder, which agents do before they report anything.
     trust: bool,
     heard: bool, sent_at: i64,
@@ -111,6 +117,7 @@ pub fn run() {
         })
     };
     let (sessions, whole) = saved::read(&home);
+    std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
     let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
@@ -284,7 +291,7 @@ impl Keeper {
                 let mut state = State::new(agent, now());
                 if !far { state.chat = chat.clone() }
                 if self.quitting { pty.kill() }
-                self.live.insert(id.into(), Live { run, pty, screen: Screen::new(begun.size, if agent.chats() { FEW } else { MANY }), state, codex: (agent == Agent::Codex).then(Codex::default), group: String::new(), last_output: now(), tail: String::new(), closing: (!open).then(|| Instant::now() + actions::UNDO), prompt_seen: false, answered: false, stop_at: 0, trust: false, heard: false, sent_at: 0, began: now(), kept: now() });
+                self.live.insert(id.into(), Live { run, pty, screen: Screen::new(begun.size, if agent.chats() { FEW } else { MANY }), state, codex: (agent == Agent::Codex).then(Codex::default), group: String::new(), last_output: now(), typed: 0, tail: String::new(), closing: (!open).then(|| Instant::now() + actions::UNDO), prompt_seen: false, answered: false, stop_at: 0, trust: false, heard: false, sent_at: 0, began: now(), kept: now() });
                 self.change(id, true, |s| if let Some(r) = &mut s.remote { r.chat = chat } else { s.chat_id = chat });
             }
         }
@@ -339,7 +346,10 @@ impl Keeper {
             if self.quitting { write() } else { std::thread::spawn(write); }
         }
         if self.session(id).is_some_and(|s| s.open) { self.last.insert(id.into(), (l.screen.snapshot(), l.screen.size)); }
-        let cut = self.quitting || win::shutting_down(); // it did not fail: shellBay or Windows ended it
+        // Nobody typed, so the person did not end it: something else did. A command may have done its work, so that does not count
+        let killed = code != 0 && self.session(id).is_some_and(|s| s.open && s.remote.is_none() && s.agent != Agent::Command) && now() - l.began > SETTLED && now() - l.typed > TYPED;
+        if killed { log(&self.home, &format!("a session was ended from outside, with code {code}")) }
+        let cut = killed || self.quitting || win::shutting_down(); // it did not fail: shellBay or Windows ended it
         self.change(id, true, |s| {
             s.midway = cut && s.status == Status::Working;
             (s.status, s.note, s.ended_at, s.exit_code) = (Status::Ended, String::new(), Some(now()), (!cut).then_some(code));

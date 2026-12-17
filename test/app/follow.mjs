@@ -1,0 +1,45 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
+
+const shots = path.resolve('out/shots')
+
+test('a tab is shown whole, the list moves to its project, and a project opens by a click anywhere on its line', async () => {
+  const home = newHome(), q = JSON.stringify, names = Array.from({ length: 9 }, (_, i) => `project-${i + 1}`)
+  for (const n of names) fs.mkdirSync(path.join(home, n, '.git'), { recursive: true })
+  const app = await launch(home)
+  try {
+    const p = await app.page()
+    await p.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 640, deviceScaleFactor: 1, mobile: false })
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    await p.eval(`for(const cwd of ${q(names.map((n) => path.join(home, n)))})for(const n of [1,2])await bay.ask('create',{command:'ping -n 170 127.0.0.1',cwd})`)
+    await until('all of them', () => p.eval(`return document.querySelectorAll('.tab').length===18&&document.querySelectorAll('[data-session]').length===18`), 40_000)
+    const whole = () => p.eval(`const s=document.querySelector('.tabs').getBoundingClientRect(),t=document.querySelector('.tab.on').getBoundingClientRect();return t.left>=s.left-1&&t.right<=s.right+1`)
+    const inList = () => p.eval(`const n=document.querySelector('aside nav').getBoundingClientRect(),i=document.querySelector('aside [data-session][aria-current=true]'),h=i.closest('[data-key]').querySelector('header');return [i,h].every(e=>{const r=e.getBoundingClientRect();return r.top>=n.top-1&&r.bottom<=n.bottom+1})`)
+    for (const at of [17, 0, 9, 16, 4]) {
+      await p.eval(`document.querySelectorAll('.tab [role=tab]')[${at}].click()`)
+      await until(`tab ${at} to be whole`, whole)
+      await until(`its project in the list`, inList)
+    }
+    // the one on screen, after the person scrolled both away
+    await p.eval(`document.querySelector('.tabs').scrollLeft=9999;document.querySelector('aside nav').scrollTop=9999`)
+    await sleep(300)
+    assert.deepEqual([await whole(), await inList()], [false, false])
+    await p.eval(`document.querySelector('.tab.on [role=tab]').click()`)
+    await until('both back', async () => (await whole()) && (await inList()))
+    await p.shot(path.join(shots, 'follow.png'))
+
+    // a click at the far end of a project's line, with a hand that moves a little
+    const at = await p.eval(`const h=document.querySelector('[data-session][aria-current=true]').closest('[data-key]').querySelector('header'),r=h.querySelector('.project').getBoundingClientRect();return {x:r.right-6,y:r.top+r.height/2,name:h.parentElement.dataset.project,width:r.width}`)
+    assert.ok(at.width > 150, 'the whole line takes the click')
+    const mouse = (type, x, y) => p.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    await mouse('mousePressed', at.x, at.y); await mouse('mouseReleased', at.x, at.y)
+    await until('its page', () => p.eval(`return document.querySelector('.tab.on')?.innerText.trim()===${q(at.name)}&&!!document.querySelector('.project-page:not([hidden])')`))
+    await until('its tab to be whole', whole)
+    assert.equal(await p.eval(`return document.querySelector('aside .project[aria-current=page]').innerText`), at.name)
+    await p.shot(path.join(shots, 'follow-project.png'))
+    p.close()
+  } finally { app.killTree(); await endKeeper(home) }
+})

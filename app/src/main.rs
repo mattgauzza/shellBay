@@ -11,6 +11,7 @@ fn main() {
         Some("--keeper") => keeper::run(),
         Some("--history") => history::run(),
         Some("--add-to-explorer") => window::explorer::add(),
+        Some("--what-it-prints") => window::says::run(),
         Some("--quit") => base::start::quit(),
         _ => window::run(),
     }

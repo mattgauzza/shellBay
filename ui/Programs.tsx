@@ -36,7 +36,7 @@ export function usePrograms(roots: string[]) {
 }
 
 /** Programs that keep running by themselves, with a way to open and to stop each. */
-export function Programs({ all, onChange, onError }: { all: Program[]; onChange(): void; onError(text: string): void }) {
+export function Programs({ all, onOpen, onChange, onError }: { all: Program[]; /** Shows what it prints. */ onOpen?(p: Program): void; onChange(): void; onError(text: string): void }) {
   const [sure, setSure] = useState<string | null>(null), [busy, setBusy] = useState<string | null>(null)
   const stop = async (p: Program) => {
     setBusy(p.began); setSure(null)
@@ -49,7 +49,7 @@ export function Programs({ all, onChange, onError }: { all: Program[]; onChange(
   }
   return all.map((p) => (
     <div key={p.began + p.pid} className="program">
-      <i className="dot running" /><b title={`${p.runs}\nin ${p.folder}`}>{p.runs}</b>
+      <i className="dot running" />{onOpen ? <button className="name" title={`See what it prints\n${p.runs}\nin ${p.folder}`} onClick={() => onOpen(p)}>{p.runs}</button> : <b title={`${p.runs}\nin ${p.folder}`}>{p.runs}</b>}
       <span>{[portText(p), `${size(p.memory)}`, `started ${ago(p.at) === 'now' ? 'just now' : `${ago(p.at)} ago`}`].filter(Boolean).join(', ')}</span>
       {p.ports.some((x) => x.open) && <span>Other devices on your network can reach it</span>}
       <div>

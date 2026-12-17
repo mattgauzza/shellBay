@@ -76,7 +76,7 @@ test('a project can have its own window, and closing it brings the project back'
     const more = await start(own, STAY(`'second'`), shop)
     await until('a new one in its own window', async () => (await ids(own)).join() === [a, more].join())
     await own.shot(path.join(shots, 'project.png')); await p.shot(path.join(shots, 'project-main.png'))
-    await own.eval(`document.querySelector('[aria-label="Close window"]').click()`)
+    await own.eval(`document.querySelector('.put-back').click()`)
     await until('all back', async () => (await ids(p)).length === 3)
     await p.eval(`document.querySelector('[data-session="${a}"]').click()`)
     await until('the same output', () => p.eval(`return /in shop/.test(window.shellbayTerminal?.buffer.active.getLine(0).translateToString())`))

@@ -16,7 +16,7 @@ type Props = Opens & {
   hidden: boolean; of: Opened
   /** What runs and ran in it. Missing when nothing has yet. */
   place: Place | null
-  programs: Program[]; onPrograms(): void
+  programs: Program[]; onPrograms(): void; onProgram(p: Program): void
   installed: Record<string, boolean>; opening: string | null
   onStart(command: string, folder: string, account?: string): Promise<void>
   /** Asks what to run. */
@@ -27,7 +27,7 @@ const EVERY_MS = 15_000, SAVE_MS = 600
 const AGENTS = [['claude', 'Claude'], ['codex', 'Codex'], ['copilot', 'Copilot']] as const
 
 /** Everything about one project: what is open, what was before, and ways to start. */
-export function Project({ hidden, of, place, programs, onPrograms, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
+export function Project({ hidden, of, place, programs, onPrograms, onProgram, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
   const far = of.root.startsWith('ssh://'), folder = of.folder || of.root
   const [about, setAbout] = useState<About | null | undefined>(undefined), [accounts, setAccounts] = useState<string[]>([]), [text, setText] = useState(''), [reviewing, setReviewing] = useState(false), [starting, setStarting] = useState(false)
   useEffect(() => { void bay.accounts().then(setAccounts, () => {}) }, [])
@@ -61,8 +61,8 @@ export function Project({ hidden, of, place, programs, onPrograms, installed, op
       <header>
         <h1>{of.name}</h1>
         <p>{folder}{git && <span>Branch: {git.branch}</span>}</p>
-        {!far && !gone && <button onClick={() => bay.openFolder(folder)}>Show in Explorer</button>}
-        {sessions.length > 0 && <button onClick={() => bay.popProject(of.root)}>Own window</button>}
+        {!far && !gone && <button onClick={() => bay.openFolder(folder)}>Open in Explorer</button>}
+        {sessions.length > 0 && <button onClick={() => bay.popProject(of.root)} title="Shows this project in a window of its own. You can put it back any time">Move to a separate window</button>}
       </header>
       {gone ? <p className="error" role="alert">This folder is gone, so nothing can start in it. What was done here is below.</p> : (
         <section className="starts" aria-label="Start new">
@@ -85,7 +85,7 @@ export function Project({ hidden, of, place, programs, onPrograms, installed, op
           {programs.length > 0 && (
             <section>
               <header><h2>Running in the background</h2></header>
-              <div className="card"><Programs all={programs} onChange={onPrograms} onError={onError} /></div>
+              <div className="card"><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></div>
             </section>
           )}
           <section>

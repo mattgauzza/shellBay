@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import type { Info, RecentChat, CutChat, Helper } from '../shared/bridge.ts'
+import type { Info, RecentChat, CutChat, Helper, Program } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { chatCalled } from '../shared/drag.ts'
 import { Gather } from './Gather.tsx'
@@ -27,6 +27,8 @@ import { Storage } from './Storage.tsx'
 import { Tabs } from './Tabs.tsx'
 import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
+import { ProgramPage } from './ProgramPage.tsx'
+import { useFiles } from './useFiles.ts'
 import { usePrograms } from './Programs.tsx'
 import { useProjects } from './useProjects.ts'
 import { useRecent } from './useRecent.ts'
@@ -53,6 +55,8 @@ export function App({ info }: { info: Info }) {
   const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [page, setPage] = useState<Page | null>(null), [pages, setPages] = useState<Page[]>([])
   const showPage = (p: Page) => { setPages((l) => (l.includes(p) ? l : [...l, p])); setPage(p) }, closePage = (p: Page) => { setPages((l) => l.filter((x) => x !== p)); setPage((n) => (n === p ? null : n)) }
   const setPicked = (id: string) => { setPickedOnly(id); setPage(null) }
+  /** Goes up when a tab is clicked, so that the list moves to what it shows. */
+  const [seek, setSeek] = useState(0)
   const [open, setOpen] = useState<Open>(null), [renaming, setRenaming] = useState<string | null>(null), [toast, setToast] = useState<Toast | null>(null)
   const [files, setFiles] = useState(() => (alone ? localStorage.getItem(filesKey) === '1' : localStorage.getItem(filesKey) !== '0'))
   useEffect(() => { localStorage.setItem(filesKey, files ? '1' : '0') }, [files])
@@ -136,6 +140,18 @@ export function App({ info }: { info: Info }) {
     const back = list.filter((s) => s.interrupted && s.endedAt !== null && ((s.agent === 'shell' && !s.remote) || goesOn(s))), first = back.filter((s) => s.id === now?.id)
     void restore([...first, ...back.filter((s) => s.id !== now?.id).reverse()]).finally(() => setRestoring(false))
   }, [epoch])
+  // one that was ended from outside while it was open here comes back, but not again and again
+  const ran = useRef(new Set<string>()), brought = useRef(new Map<string, number>())
+  useEffect(() => {
+    const mine = alone ? (now ? [now] : []) : list.filter((s) => !popped.includes(s.id))
+    const back = mine.filter((s) => s.endedAt !== null && s.interrupted && ran.current.has(s.id) && goesOn(s) && Date.now() - (brought.current.get(s.id) ?? 0) > 60_000)
+    for (const s of mine) if (s.endedAt === null) ran.current.add(s.id); else ran.current.delete(s.id)
+    if (!epoch || !back.length) return
+    for (const s of back) brought.current.set(s.id, Date.now())
+    void restore(back, back.length === 1 ? `${back[0].title} stopped unexpectedly, so it was opened again` : `${back.length} sessions stopped unexpectedly, so they were opened again`)
+  }, [list, now, epoch])
+  /** The program whose page is open. */
+  const [shownProgram, setShownProgram] = useState<Program | null>(null), showProgram = (x: Program) => { setShownProgram(x); showPage('program') }
   /** The project whose page is open. */
   const [shownProject, setShownProject] = useState<Opened | null>(null)
   const showProject = (root: string, folder = root) => {
@@ -252,17 +268,22 @@ export function App({ info }: { info: Info }) {
   useEffect(() => { if (epoch && asks && !asking.current) { asking.current = true; showPage('home') } }, [epoch, asks])
   const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null)
   useEffect(() => { if (update?.failed) setToast({ text: 'The update could not be installed. Try again.' }) }, [update])
+  /** Who the chat on screen is signed in as. */
+  const [emails, setEmails] = useState<Record<string, string>>({}), own = now?.agent === 'claude' && !now.remote
+  useEffect(() => { if (own) void bay.signedIn().then(setEmails, () => {}) }, [now?.id, now?.status, own])
+  const who = own ? emails[now!.account ?? ''] ?? now!.account ?? '' : ''
+  const work = useFiles(page ? null : now, files)
   const busy = useLoad(page ? null : now), away = !!now && !alone && popped.includes(now.id), ended = !!now && now.endedAt !== null
   return (
     <div className="app" style={{ gridTemplateColumns: alone ? '1fr' : `${narrow ? 56 : width}px minmax(0, 1fr)` }}>
       {!alone && (
-        <Sidebar programs={programs} onPrograms={(g) => { if (!page && now && projectKey(now) === g.key) { setFiles(true); turnTo('running') } else showProject(g.root) }} helpers={helpers} helper={page ? null : reads?.id ?? null} onHelper={openHelper} places={places} reading={finding} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={bare ? 'home' : page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={showProject} shown={page === 'project' ? shownProject?.root.toLowerCase() ?? null : null} onNew={newIn}
+        <Sidebar seek={seek} onProgram={showProgram} program={page === 'program' && shownProgram ? shownProgram.began + shownProgram.pid : null} programs={programs} onPrograms={(g) => { if (!page && now && projectKey(now) === g.key) { setFiles(true); turnTo('running') } else showProject(g.root) }} helpers={helpers} helper={page ? null : reads?.id ?? null} onHelper={openHelper} places={places} reading={finding} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={bare ? 'home' : page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={showProject} shown={page === 'project' ? shownProject?.root.toLowerCase() ?? null : null} onNew={newIn}
           onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onOpen={openPast} onMore={showMore} onShowWindow={showWindow} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onClose={close} onPopOut={(id) => bay.popOut(id)} onMove={move} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
         <header className="bar">
-          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject?.name ?? null} onProject={showProject} onPage={showPage} onClosePage={closePage} alone={!!alone} onPick={choose} onClose={close} onNew={() => run('new')} onMove={move} /> : <h1>shellBay</h1>}
+          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject?.name ?? null} program={shownProgram?.runs ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={closePage} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} /> : <h1>shellBay</h1>}
           {!alone && (
             <div className="title-tools">
               {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={() => bay.installUpdate()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
@@ -271,15 +292,17 @@ export function App({ info }: { info: Info }) {
               <button className="tool gear" aria-label="Settings" title="Settings" aria-pressed={page === 'settings'} onClick={() => showPage('settings')}>{PAGES.settings.icon}</button>
             </div>
           )}
+          {(alone || project) && <button className="put-back" title="Closes this window and shows this in the main one again. Dragging the window onto the list there does the same" onClick={() => bay.window('close')}>Put back</button>}
           <WindowButtons />
         </header>
         {now && !page && (
           <div className="address">
             <span title={now.cwd}>{now.cwd}</span>
+            {who && <em className="who" title={`This chat runs as ${who}${now.account ? `, your "${now.account}" Claude account` : ', your default Claude account'}`}>{who}</em>}
             {busy && <em title={`The session and everything it started: ${busy.processes} ${busy.processes === 1 ? 'program' : 'programs'}`}>{busyText(busy)}</em>}
             {isAgent(now) && now.chatId && !away && <button className="read" aria-pressed={reading === now.id} onClick={() => setReading(reading === now.id ? null : now.id)}>{reading === now.id ? 'Terminal' : 'Read'}</button>}
             {host && !ended && <button className="open" onClick={() => bay.openLink(now.url!)}>Open {host}</button>}
-            {!away && !now.remote && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : 'Show files'}><svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
+            {!away && !now.remote && <button className={`icon show-files ${files ? 'on' : ''}`} aria-pressed={files} onClick={() => setFiles(!files)} aria-label="Files" title={files ? 'Hide files' : work.waiting ? `Show files. ${work.waiting} to look at` : 'Show files'}>{!files && work.waiting > 0 && <i className="count">{work.waiting}</i>}<svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M10 2.5v11" /></svg></button>}
           </div>
         )}
         {!page && now?.asked && isAgent(now) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
@@ -289,7 +312,7 @@ export function App({ info }: { info: Info }) {
         {!saving && <div className="banner" role="alert">The session list cannot be saved. Check that the disk is not full.</div>}
         {now && ended && !away && !page && busyWith !== now.id && (
           <div className="banner">
-            {now.remote?.lost ? `Disconnected from ${now.remote.host}.${now.remote.chat && now.started ? '' : ' What ran there may have stopped.'}` : now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This ended with code ${now.exitCode}.` : 'This session has ended.'}
+            {now.remote?.lost ? `Disconnected from ${now.remote.host}.${now.remote.chat && now.started ? '' : ' What ran there may have stopped.'}` : now.interrupted ? 'This session was interrupted.' : now.exitCode ? `This stopped with code ${now.exitCode}.` : 'This session has ended.'}{goesOn(now) && ' Press a key to continue.'}
             <button onClick={() => void reopen(now)}>{now.remote?.lost ? 'Reconnect' : (isAgent(now) || now.remote?.chat) && now.started ? 'Continue the chat' : 'Run again'}</button>
           </div>
         )}
@@ -301,17 +324,18 @@ export function App({ info }: { info: Info }) {
           </div>
         )}
         {atHome !== null && <Home hidden={!atHome} places={places} cut={offered} onCut={() => setOpen({ t: 'cut' })} onReopenAll={() => void settleCut(offered)} opening={busyWith} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onOpenAll={(l) => void openAll(l)} onMore={showMore} onGather={() => setOpen({ t: 'gather' })} onNew={newIn} onProject={showProject} onFindProject={() => void findProject()} />}
-        {pages.includes('project') && shownProject && <Project key={`${shownProject.root} ${shownProject.folder}`.toLowerCase()} hidden={page !== 'project'} of={shownProject} place={places.find((x) => x.key === shownProject.root.toLowerCase()) ?? null} programs={programs.get(shownProject.root.toLowerCase()) ?? []} onPrograms={lookAgain} installed={installed} opening={busyWith} onStart={(command, folder, account) => create(command, folder, undefined, account)} onNew={newIn} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onGather={() => setOpen({ t: 'gather' })} onError={(text) => setToast({ text })} />}
+        {pages.includes('project') && shownProject && <Project key={`${shownProject.root} ${shownProject.folder}`.toLowerCase()} hidden={page !== 'project'} of={shownProject} place={places.find((x) => x.key === shownProject.root.toLowerCase()) ?? null} programs={programs.get(shownProject.root.toLowerCase()) ?? []} onPrograms={lookAgain} onProgram={showProgram} installed={installed} opening={busyWith} onStart={(command, folder, account) => create(command, folder, undefined, account)} onNew={newIn} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onGather={() => setOpen({ t: 'gather' })} onError={(text) => setToast({ text })} />}
+        {pages.includes('program') && shownProgram && <ProgramPage key={shownProgram.began + shownProgram.pid} of={shownProgram} running={(programs.get(shownProgram.root.toLowerCase()) ?? []).find((x) => x.pid === shownProgram.pid && x.began === shownProgram.began) ?? null} hidden={page !== 'program'} onChange={lookAgain} onError={(text) => setToast({ text })} />}
         {pages.includes('search') && <Search hidden={page !== 'search'} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onProject={showProject} onClose={() => setPage(null)} />}
         {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
-        {pages.includes('live') && <Live programs={[...programs.values()].flat()} onPrograms={lookAgain} hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
+        {pages.includes('live') && <Live programs={[...programs.values()].flat()} onPrograms={lookAgain} onProgram={showProgram} hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
         {pages.includes('servers') && <Servers hidden={page !== 'servers'} tunnels={tunnels} used={[...new Set(everything.flatMap((s) => (s.remote ? [s.remote.host] : [])))]} onNew={(server) => setOpen({ t: 'new', folder: lastFolder.current, server })} onPick={setPicked} onError={(text) => setToast({ text })} />}
         {pages.includes('history') && <History hidden={page !== 'history'} project={project} from={from} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
         {page ? null
-          : away ? <div className="empty"><p>This session is in its own window.</p><button onClick={() => bay.popOut(now.id)}>Show it</button></div>
+          : away ? <div className="empty"><p>This session is in a separate window.</p><span><button onClick={() => bay.popOut(now.id)}>Show it</button> <button onClick={() => bay.putBack(`session=${now.id}`)}>Put it back here</button></span></div>
           : now && reviewing === now.id ? <Review of={now.id} back="Back to the session" onClose={() => setReviewing(null)} />
-          : now ? <div className="work">{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} />}{files && !now.remote && <FilesPanel session={now} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className="work">{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : reading === now.id && now.chatId ? <Reading key={now.chatId} agent={now.agent} chatId={now.chatId} title={now.title} live={!ended} onFile={(f) => bay.openFile(now.id, f)} /> : <Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />}{files && !now.remote && <FilesPanel session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => setReviewing(now.id)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch && !alone ? null
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}

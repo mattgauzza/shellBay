@@ -34,6 +34,15 @@ impl Homes {
     /// Claude's folders, the usual one first.
     pub fn claudes(&self) -> impl Iterator<Item = &PathBuf> { std::iter::once(&self.claude).chain(&self.more) }
     pub fn names(&self) -> Vec<String> { self.more.iter().filter_map(|d| Some(self.account(d)?.1)).collect() }
+    /// Who is signed in to each account, by its name. The first has none. Claude writes this down itself, and nothing else in that file is used.
+    pub fn signed_in(&self) -> std::collections::BTreeMap<String, String> {
+        let email = |dir: &PathBuf| {
+            // the usual folder has its settings beside it, the others inside
+            let beside = (dir.file_name()? == ".claude").then(|| dir.with_file_name(".claude.json"));
+            std::iter::once(dir.join(".claude.json")).chain(beside).find_map(|f| serde_json::from_slice::<serde_json::Value>(&fs::read(f).ok()?).ok()?["oauthAccount"]["emailAddress"].as_str().map(str::to_owned))
+        };
+        self.claudes().filter_map(|d| Some((self.account(d).map_or_else(String::new, |a| a.1), email(d)?))).collect()
+    }
     pub fn of_account(&self, name: &str) -> Option<&PathBuf> { self.more.iter().find(|d| self.account(d).is_some_and(|a| a.1 == name)) }
     /// Makes the folder for another account. Claude asks to sign in when it first runs there.
     pub fn add_account(&self, name: &str) -> Result<(), String> {
@@ -62,6 +71,9 @@ fn other_claude_accounts_are_found_beside_the_first() {
     assert!(of(".claude").account(&dir.join(".claude").join("projects")).is_none());
     assert_eq!(of(".claude-personal").more, [dir.join(".claude")], "also when the second one is in use");
     of(".claude").add_account("work").unwrap();
+    fs::write(dir.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"a@example.com"}}"#).unwrap();
+    fs::write(dir.join(".claude-personal").join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"b@example.com"}}"#).unwrap();
+    assert_eq!(of(".claude").signed_in().into_iter().collect::<Vec<_>>(), [("".into(), "a@example.com".to_owned()), ("personal".into(), "b@example.com".into())]);
     assert_eq!(of(".claude").names(), ["personal", "work"]);
     assert!(["work", "..", "a/b", "", "A"].iter().all(|n| of(".claude").add_account(n).is_err()));
     fs::remove_dir_all(dir).unwrap();

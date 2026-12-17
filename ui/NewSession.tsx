@@ -16,7 +16,8 @@ export function NewSession({ folder, known, kind: first, server: there, installe
   const [far, setFar] = useState(''), remote = where !== HERE
   useEffect(() => { void bay.servers().then((l) => setHosts([...new Set([...(there ? [there] : []), ...l])]), () => {}) }, [])
   const [accounts, setAccounts] = useState<string[]>([]), [account, setAccount] = useState(''), [name, setName] = useState('')
-  useEffect(() => { void bay.accounts().then(setAccounts, () => {}) }, [])
+  const [emails, setEmails] = useState<Record<string, string>>({})
+  useEffect(() => { void bay.accounts().then(setAccounts, () => {}); void bay.signedIn().then(setEmails, () => {}) }, [])
   const adding = account === ADD
   const program = KINDS[kind], other = program === null
   const start = async () => {
@@ -56,10 +57,11 @@ export function NewSession({ folder, known, kind: first, server: there, installe
           <p className="note">{kind} is not installed on this PC. <button type="button" className="link" onClick={() => bay.installPage(program)}>How to install it</button></p>
         )}
         {kind === 'Claude' && !remote && (
-          <label className="field">Account
+          <label className="field">Claude account
             <select value={account} onChange={(e) => { setAccount(e.target.value); setError('') }}>
-              <option value="">Default account</option>{accounts.map((a) => <option key={a}>{a}</option>)}<option value={ADD}>Add another account</option>
+              <option value="">{emails[''] ? `${emails['']} (default)` : 'Default account'}</option>{accounts.map((a) => <option key={a} value={a}>{emails[a] ? `${emails[a]} (${a})` : a}</option>)}<option value={ADD}>Add another account</option>
             </select>
+            {!adding && <small>The Claude sign-in this session uses. Each has its own plan, limits and chats.</small>}
           </label>
         )}
         {kind === 'Claude' && !remote && adding && <>

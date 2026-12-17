@@ -48,11 +48,12 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 - Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
 - New session finds a project as you type its name. "New project" picks another folder.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.
-- A session or a whole project can be moved to its own window: drag it out of the list. Closing that window, or dragging it back onto the list, puts it back.
+- A session or a whole project can be moved to its own window: drag it out of the list. "Put back", closing that window or dragging it onto the list brings it back.
 - The line above the terminal shows the last thing you said. "Read" shows the chat as a page.
 
 **After a power cut or a Windows update**
 
+- A chat that something else ended while shellBay was open comes back by itself. One that stopped is dimmed, and any key continues it.
 - The chats and shells that were open in shellBay come back by themselves. Commands wait for you. You can turn this off in Settings.
 - For the rest, shellBay lists what was open, by project, with the last thing you asked and which ones were still working. Untick what you don't need and reopen the rest.
 - That includes terminals outside shellBay, with or without an agent in them, as long as shellBay was running too. It can open when Windows starts.
@@ -64,7 +65,9 @@ shellBay looks for a newer version on GitHub when it starts and every half hour.
 
 - Drag the edge of the panel to make it wider. A double click makes it wide and back.
 - Running: servers and other programs an agent left running in the project, with their ports. You can open or stop each one. They are in the list and on the page of the project too.
-- Files: the branch, changed lines, documents and pictures the agent made or wants you to look at, and the files it is editing and reading. A click opens a file with the program Windows uses for it. A right-click chooses the program. Review shows the changes inside shellBay.
+- Files: what the agent made or wants you to look at comes first, marked until you open it. Below that are the files it changed and read. A click opens a file with the program Windows uses for it, the folder button opens it in Explorer and a right-click has every program you can open it with. Review shows the changes inside shellBay.
+- A server or a long job that an agent left running is in the list too. Click it to see what it prints, open it in the browser or stop it.
+- With more than one Claude account you pick which one a session uses, and the bar above the terminal shows who it's signed in as.
 - Agents: the agents a Claude or Codex chat started, each under the one that started it, with what it is doing. A click shows what it said and did. The ones still working are also under their session in the list. Copilot doesn't write these down.
 - Usage: what the chat holds and has used, what is left of your plan where the agent writes that down, and the processor and memory the session uses.
 
@@ -127,7 +130,7 @@ One program has three parts, each a process of its own:
 
 | Part | Where | What it does |
 |---|---|---|
-| Keeper | `app/src/keeper` | Owns the terminals and port forwards. Has no window. An installed one runs from a copy in the data folder, so an update can replace the program while sessions go on. |
+| Keeper | `app/src/keeper` | Owns the terminals and port forwards. Has no window. An installed one runs from a copy in the data folder, so an update can replace the program while sessions go on. PowerShell 7 from the Microsoft Store is copied there too (about 300 MB), because Windows can end all Store PowerShells at once. |
 | History | `app/src/history` | Reads, searches and keeps past chats. If it fails, sessions go on. |
 | Window | `app/src/window`, `ui` | Shows them, and can be closed or crash freely. |
 

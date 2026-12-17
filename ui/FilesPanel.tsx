@@ -1,16 +1,41 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import type { FileRow, FilesView, Helper, Program } from '../shared/bridge.ts'
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import type { FileRow, Helper, Program, ShownFile } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Agents } from './Agents.tsx'
+import { FileMenu, type MenuAt } from './FileMenu.tsx'
 import { Programs } from './Programs.tsx'
+import { ago } from './Sidebar.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { isAgent } from './store.ts'
+import type { Files } from './useFiles.ts'
 import { Usage, type Busy } from './Usage.tsx'
 
-const EVERY_MS = 3000
-/** The last look at each chat, shown at once when it is opened again. */
-const before = new Map<string, FilesView>()
+/** A long list starts with this many. */
+const FEW = 6
 const Lines = ({ added, removed }: { added: number | null; removed: number | null }) => <span className="lines">{!!added && <ins>+{added}</ins>} {!!removed && <del>-{removed}</del>}</span>
+
+const PICTURE = /\.(png|jpe?g|gif|webp|bmp|svg|tiff?|heic|avif|psd|gdesign|drawio|excalidraw)$/i, TABLE = /\.(xlsx?|csv|tsv|ods)$/i, MEDIA = /\.(mp4|mov|webm|mkv|avi|mp3|wav|m4a|ogg|flac)$/i
+/** What kind of thing a file is, at a glance. */
+const Kind = ({ f }: { f: FileRow }) => (
+  <svg className="kind" viewBox="0 0 16 16" aria-hidden>{PICTURE.test(f.name) ? <><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="m2.500 11.500 3.500-3.500 2.500 2.500 2-2 3 3" /></>
+    : TABLE.test(f.name) ? <><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6.500h12M2 9.700h12M6.500 3v10" /></>
+    : MEDIA.test(f.name) ? <><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="m6.500 5.700 4 2.300-4 2.300z" /></>
+    : f.place ? (/\.\w{2,5}$/.test(f.name) ? <path d="m8 2 5.500 2.700v6.600L8 14l-5.500-2.700V4.700zM2.500 4.700 8 7.500l5.500-2.800M8 7.500V14" /> : <path d="M2 12.500v-9h4l1.500 1.700H14v7.300z" />)
+    : <path d="M4 2h5l3.500 3.500V14H4zM9 2v3.500h3.500M6 8.500h4.500M6 11h4.500" />}</svg>
+)
+
+/** A list that can be folded. It remembers how it was left. */
+function Part({ name, rows, open: first = true, row }: { name: string; rows: FileRow[]; open?: boolean; row(f: FileRow): React.ReactNode }) {
+  const kept = `files part ${name}`, [open, setOpen] = useState(() => (localStorage.getItem(kept) ?? (first ? '1' : '0')) === '1'), [all, setAll] = useState(false)
+  if (!rows.length) return null
+  return (
+    <section>
+      <h3><button className="fold-part" aria-expanded={open} onClick={() => { setOpen(!open); localStorage.setItem(kept, open ? '0' : '1') }}><svg viewBox="0 0 16 16" aria-hidden><path d="m6 4.500 4 3.500-4 3.500" /></svg>{name}<em>{rows.length}</em></button></h3>
+      {open && (all ? rows : rows.slice(0, FEW)).map(row)}
+      {open && rows.length > FEW && <button className="rest" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show ${rows.length - FEW} more`}</button>}
+    </section>
+  )
+}
 
 const NARROW = 220, USUAL = 290, WIDTH = 'files width'
 /** How wide the panel is. The edge is dragged or moved with the arrow keys, and a double click makes it wide and back. */
@@ -35,36 +60,33 @@ function useWidth(onClose: () => void) {
 }
 
 /** What the session on screen is working with. */
-export function FilesPanel({ session, busy, programs, onPrograms, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError }: { session: Session; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
-  const key = `${session.id} ${session.chatId}`, [view, setView] = useState<FilesView | null>(before.get(key) ?? null), { id } = session
-  useEffect(() => {
-    let off = false, timer: ReturnType<typeof setTimeout>
-    const look = async () => {
-      if (document.visibilityState === 'visible') {
-        const v = await bay.files(id).catch(() => null)
-        if (off) return
-        if (v) { before.set(key, v); setView(v) }
-      }
-      timer = setTimeout(look, EVERY_MS) // after the answer, so a slow one never piles up
-    }
-    setView(before.get(key) ?? null)
-    void look()
-    return () => { off = true; clearTimeout(timer) }
-  }, [id, session.chatId])
-
+export function FilesPanel({ session, files: { view, isNew, markOpened, waiting }, busy, programs, onPrograms, onProgram, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError }: { session: Session; files: Files; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; onProgram(p: Program): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
+  const { id } = session, [menu, setMenu] = useState<MenuAt | null>(null)
+  useEffect(() => setMenu(null), [id])
   const { width, panel, edge } = useWidth(onClose)
-  const list = (name: string, rows: FileRow[], none?: string) => (rows.length > 0 || none) && (
-    <section>
-      <h3>{name}</h3>
-      {rows.map((f) => (
-        <button key={f.file} className="file" title={`Open ${f.file}`} onClick={() => bay.openFile(id, f.file)}>
-          <b>{f.name}</b><Lines added={f.added} removed={f.removed} /><span>{f.folder}</span>
-        </button>
-      ))}
-      {!rows.length && <p>{none}</p>}
-    </section>
+  const ask = (f: FileRow) => (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); const b = e.currentTarget.getBoundingClientRect(), byKey = !e.clientX && !e.clientY; setMenu({ f, x: byKey ? b.left + 20 : e.clientX, y: byKey ? b.bottom : e.clientY }) }
+  const show = (f: FileRow) => void bay.view(id, f.file).then((wrong) => { if (wrong) onError(wrong); else markOpened(f.file) }, (e) => onError(e.message))
+  /** What the agent points to is shown as it is meant to be seen. Other files can be code, which is never run. */
+  const open = (f: FileRow) => (pointed.has(f.file) ? show(f) : bay.openFile(id, f.file))
+  const pointed = new Set(view?.shown.map((f) => f.file))
+  const reveal = (f: FileRow) => void bay.reveal(id, f.file).then((wrong) => { if (wrong) onError(wrong); else markOpened(f.file) }, (e) => onError(e.message))
+  // a folder opens in Explorer anyway
+  const more = (f: FileRow) => <>{!f.place && <button className="icon dots3" aria-label={`Open ${f.name} in Explorer`} title="Open in Explorer" onClick={() => reveal(f)}><svg className="line" viewBox="0 0 16 16" aria-hidden><path d="M2 12.500v-9h4l1.500 1.700H14v7.300z" /></svg></button>}<button className="icon dots3" aria-haspopup="menu" aria-label={`What to do with ${f.name}`} title="Open with, copy path" onClick={ask(f)}><svg viewBox="0 0 16 16" aria-hidden><circle cx="3.500" cy="8" r="1.200" /><circle cx="8" cy="8" r="1.200" /><circle cx="12.500" cy="8" r="1.200" /></svg></button></>
+  const row = (f: FileRow) => (
+    <div key={f.file} className="file-row" onContextMenu={ask(f)}>
+      <button className="file" title={`Open ${f.file}`} onClick={() => open(f)}><b>{f.name}</b><Lines added={f.added} removed={f.removed} /><span>{f.folder || 'In this folder'}</span></button><span className="over">{more(f)}</span>
+    </div>
   )
-  const show = (file: string, ask = false) => void bay.view(id, file, ask).then((wrong) => { if (wrong) onError(wrong) }, (e) => onError(e.message))
+  const forYou = (f: ShownFile) => {
+    const fresh = isNew(f)
+    return (
+      <div key={f.file} className={`file-row for-you ${fresh ? 'new' : ''}`} onContextMenu={ask(f)}>
+        <button className="file" title={f.place ? `Open ${f.file} in Explorer` : `Open ${f.file}`} onClick={() => open(f)}>
+          <Kind f={f} /><b>{f.name}</b>{fresh && <i className="dot needs-you" role="img" aria-label="New" />}<span>{[f.said > 0 && (ago(f.said) === 'now' ? 'Just now' : `${ago(f.said)} ago`), f.folder].filter(Boolean).join(', ') || 'In this folder'}</span>
+        </button>{more(f)}
+      </div>
+    )
+  }
   const tab = wanted === 'running' && !programs.length ? 'files' : wanted, agent = isAgent(session), working = helpers?.filter((h) => h.state === 'working').length
   return (
     <aside className="files" aria-label="Files" ref={panel} style={{ width }}>
@@ -73,25 +95,25 @@ export function FilesPanel({ session, busy, programs, onPrograms, tab: wanted, o
         <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view ? view.branch && <span>Branch: {view.branch}</span> : <span>&nbsp;</span>}</div>
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
-      <div className="views" role="group" aria-label="Show">{[['files', 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
-      {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
+      <div className="views" role="group" aria-label="Show">{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
+      {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
         {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}
         <div className="scroll">
-          {view.shown.length > 0 && (
-            <section>
-              <h3>To look at</h3>
-              {view.shown.map((f) => (
-                <button key={f.file} className="file" title={f.place ? `Show ${f.file} in Explorer` : `Open ${f.file}\nRight-click to choose the program`} onClick={() => show(f.file)} onContextMenu={(e) => { e.preventDefault(); show(f.file, !f.place) }}><b>{f.name}</b><span>{f.folder}</span></button>
-              ))}
+          {agent && (
+            <section className="to-you">
+              <h3>For you to look at</h3>
+              {view.shown.map(forYou)}
+              {!view.shown.length && <p>Pictures, documents and builds the agent tells you about show up here.</p>}
             </section>
           )}
-          {agent && list('Editing', view.edited, 'No direct edits yet')}
-          {agent && list('Read', view.read, view.readsKnown ? undefined : 'Codex does not record which files it reads')}
-          {list(agent ? 'Also changed in this folder' : 'Changed', view.others)}
-          {!agent && !view.branch && !view.others.length && !view.shown.length && <p>This folder is not in git, so changes in it are not listed.</p>}
+          <Part key={`${id} edited`} name="Changed by the agent" rows={view.edited} row={row} />
+          <Part key={`${id} others`} name={agent ? 'Also changed in this folder' : 'Changed'} rows={view.others} open={!agent} row={row} />
+          <Part key={`${id} read`} name="Read" rows={view.read} open={false} row={row} />
+          {!agent && !view.branch && !view.others.length && <p>This folder is not in git, so changes in it are not listed.</p>}
           {view.more > 0 && <p>and {view.more} more</p>}
         </div>
       </>}
+      {menu && <FileMenu key={menu.f.file} of={id} at={menu} onOpen={open} onUsed={(f) => markOpened(f.file)} onClose={() => setMenu(null)} onError={onError} />}
     </aside>
   )
 }

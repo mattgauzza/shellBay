@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "shellbay"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -3283,6 +3283,7 @@ dependencies = [
  "tokio",
  "uuid",
  "webview2-com",
+ "windows",
  "windows-core",
  "windows-sys 0.101.0",
  "winreg",

@@ -5,6 +5,8 @@ import path from 'node:path'
 import { ensureKeeper } from './client/ensure.ts'
 import type { Session } from '../shared/types.ts'
 
+// Ending a PowerShell from the Microsoft Store while it starts can end every other one on this PC, so tests run a copy.
+process.env.SHELLBAY_POWERSHELL ??= path.join(os.tmpdir(), 'shellbay-powershell')
 // No test may read this computer's real chats. Tests of the history turn it on for their own folders.
 process.env.SHELLBAY_HISTORY ??= '0'
 

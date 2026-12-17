@@ -1,6 +1,7 @@
+use super::shell::powershell;
 use crate::{base::{text::is_chat_id, types::{Agent, Remote}}, re};
 use fancy_regex::Regex;
-use std::{collections::BTreeMap, env, path::PathBuf, sync::OnceLock};
+use std::{collections::BTreeMap, env, path::PathBuf};
 
 pub type Env = BTreeMap<String, String>;
 
@@ -96,15 +97,6 @@ fn known_alone(w: &str) -> bool { ["exec", "e", "review", "resume", "fork"].cont
 /// True when the command turns off the agent's own permission checks.
 pub fn skips_permissions(command: &str) -> bool {
     agent_of(command) != Agent::Command && re!(r"(?i)--dangerously-|bypassPermissions|--yolo\b|--allow-all(-tools)?\b|danger-full-access|approval_policy\W{1,3}never|\s(-a|--ask-for-approval)[\s=]+never\b").is_match(command).unwrap_or(true)
-}
-
-pub fn powershell() -> PathBuf {
-    static FOUND: OnceLock<PathBuf> = OnceLock::new();
-    FOUND.get_or_init(|| {
-        let path = env::var_os("PATH").unwrap_or_default();
-        // the Microsoft Store version of PowerShell 7 is a link that exists() says is missing
-        ["pwsh.exe", "powershell.exe"].iter().find_map(|n| env::split_paths(&path).map(|d| d.join(n)).find(|f| f.is_absolute() && f.symlink_metadata().is_ok())).unwrap_or_else(|| "powershell.exe".into())
-    }).clone()
 }
 
 pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks: Hooks) -> Result<Plan, String> {

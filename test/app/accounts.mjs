@@ -21,6 +21,7 @@ test('a second Claude account is seen, continued in its own folder, and can be a
   const runs = spawn('ping', ['-n', '300', '127.0.0.1'], { stdio: 'ignore' })
   fs.writeFileSync(path.join(second, 'sessions', `${runs.pid}.json`), JSON.stringify({ pid: runs.pid, sessionId: id(1), status: 'idle', entrypoint: 'cli', name: 'Poster agent', startedAt: Date.now(), updatedAt: Date.now() }))
   for (let n = 100; n < 160; n++) { const x = String(n); fs.writeFileSync(path.join(first, 'projects', 'a', `00000${x}-0000-4000-8000-000000000000.jsonl`), JSON.stringify({ type: 'user', entrypoint: 'cli', cwd: social, message: { content: `Chat ${x}` } }) + '\n') }
+  for (const [dir, emailAddress] of [[first, 'me@work.example'], [second, 'me@home.example']]) fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress } }))
   const stub = path.join(home, 'claude.cmd')
   fs.writeFileSync(stub, '@echo in [%CLAUDE_CONFIG_DIR%]\r\n@ping -n 60 127.0.0.1 >nul\r\n')
   Object.assign(process.env, { CLAUDE_CONFIG_DIR: first, CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p') })
@@ -40,6 +41,7 @@ test('a second Claude account is seen, continued in its own folder, and can be a
     assert.equal(made.account, 'personal')
     await p.eval(`document.querySelector('[data-session="${made.id}"]').click()`)
     await until('its folder', async () => (await screen()).replace(/\s/g, '').includes(`in[${second}]`.replace(/\s/g, '')))
+    await until('who it runs as', async () => /me@home\.example/.test(await at('.address')))
     // a new one
     assert.deepEqual(await p.eval(`return bay.addAccount('work')`), ['personal', 'work'])
     assert.ok(fs.existsSync(path.join(home, 'c-work', 'projects')))
@@ -49,8 +51,8 @@ test('a second Claude account is seen, continued in its own folder, and can be a
     await p.eval(`document.querySelector('.menu button').click()`)
     await until('the dialog', async () => /New session/.test(await at('dialog')))
     await p.eval(`[...document.querySelectorAll('dialog input[name=kind]')][0].click()`)
-    await until('the choice', async () => /Account/.test(await at('dialog')))
-    await until('both', async () => /Default account[\s\S]*personal[\s\S]*work[\s\S]*Add another account/.test(await p.eval(`return [...document.querySelectorAll('dialog option')].map(o=>o.textContent).join(' ')`)))
+    await until('the choice', async () => /Claude account[\s\S]*The Claude sign-in this session uses/.test(await at('dialog')))
+    await until('both', async () => /me@work\.example \(default\) me@home\.example \(personal\) work Add another account/.test(await p.eval(`return [...document.querySelectorAll('dialog option')].map(o=>o.textContent).join(' ')`)))
     await p.shot(path.join(shots, 'accounts.png'))
     await p.eval(`[...document.querySelectorAll('dialog button')].find(b=>b.innerText==='Cancel').click()`)
     await click('.menu button', 'Home')

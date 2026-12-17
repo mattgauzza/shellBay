@@ -39,7 +39,8 @@ test('History lists every chat by day, finds what was said, and continues one', 
 
     await p.key('Ctrl+k')
     await p.type('half cents')
-    await until('it in quick search too', async () => /Cart total is a cent off/.test(await p.text()))
+    // the list at the side has the title too
+    await until('it in quick search too', async () => /Cart total is a cent off/.test(await main()))
     await p.shot(path.join(shots, 'palette-said.png'))
     await p.key('Enter')
     await until('the chat to be a session', () => p.eval(`return [...document.querySelectorAll('[data-session] b')].some(b=>b.innerText==='Cart total is a cent off')`))

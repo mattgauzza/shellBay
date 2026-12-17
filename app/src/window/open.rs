@@ -3,7 +3,7 @@ use crate::{base::home::user_folder, re};
 use std::{ffi::OsStr, os::windows::{ffi::OsStrExt, process::CommandExt}, path::{Component, Path, PathBuf}, process::Command, ptr::{null, null_mut}};
 use windows_sys::Win32::UI::{Shell::{ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocIsDangerous, AssocQueryStringW, ShellExecuteW}, WindowsAndMessaging::SW_SHOWNORMAL};
 
-fn wide(s: impl AsRef<OsStr>) -> Vec<u16> { s.as_ref().encode_wide().chain([0]).collect() }
+pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> { s.as_ref().encode_wide().chain([0]).collect() }
 
 /// A path without ".." or "." in it, going by its text only.
 pub fn resolve(cwd: &Path, name: &str) -> PathBuf {
@@ -11,7 +11,7 @@ pub fn resolve(cwd: &Path, name: &str) -> PathBuf {
     for c in cwd.join(name).components() { match c { Component::ParentDir => { out.pop(); } Component::CurDir => {} c => out.push(c) } }
     out
 }
-fn on_this_pc(file: &Path) -> bool { re!(r"^[A-Za-z]:\\[^:]*$").is_match(&*file.to_string_lossy()).unwrap_or(false) }
+pub fn on_this_pc(file: &Path) -> bool { re!(r"^[A-Za-z]:\\[^:]*$").is_match(&*file.to_string_lossy()).unwrap_or(false) }
 
 /// Where a printed file name points, or None for anything not plainly on this PC. Network paths can leak the Windows sign-in.
 pub fn target_of(cwd: &str, text: &str) -> Option<PathBuf> {
@@ -33,7 +33,7 @@ const MAYBE: &str = " html htm md txt csv tsv ";
 const RUNS: &str = " py pyw pyz js jse mjs cjs ts ps1 psm1 sh bash rb pl php jar ahk lua go rs jnlp application appref-ms diagcab diagcfg diagpkg ";
 /// What an agent builds for a person. It is shown in its folder and never opened, because some of these run.
 const BUILT: &str = " apk aab ipa exe msi msix appx zip 7z rar tar gz tgz whl nupkg vsix iso dmg deb rpm crx xpi ttf otf woff2 stl step 3mf blend glb gltf ";
-fn kind(file: &Path) -> String { format!(" {} ", file.extension().unwrap_or_default().to_string_lossy().to_lowercase()) }
+pub fn kind(file: &Path) -> String { format!(" {} ", file.extension().unwrap_or_default().to_string_lossy().to_lowercase()) }
 pub fn shown(file: &Path) -> bool { SHOWN.contains(&kind(file)) }
 /// True for pictures, documents, sound and video on this PC. Never for anything that runs when opened.
 pub fn viewable(file: &Path) -> bool { on_this_pc(file) && (shown(file) || MAYBE.contains(&kind(file))) }
@@ -55,12 +55,12 @@ fn program(file: &Path) -> String {
     let found = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, ending(file).as_ptr(), null(), out.as_mut_ptr(), &mut n) } == 0;
     if found { String::from_utf16_lossy(&out[..(n as usize).saturating_sub(1).min(1024)]) } else { String::new() }
 }
-fn system(name: &str) -> PathBuf { PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(name) }
+pub fn system(name: &str) -> PathBuf { PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(name) }
 /// The file itself, when the name is a link.
-fn real(file: &Path) -> Option<PathBuf> { std::fs::canonicalize(file).ok().map(|f| PathBuf::from(f.display().to_string().trim_start_matches(r"\\?\"))).filter(|f| on_this_pc(f)) }
+pub fn real(file: &Path) -> Option<PathBuf> { std::fs::canonicalize(file).ok().map(|f| PathBuf::from(f.display().to_string().trim_start_matches(r"\\?\"))).filter(|f| on_this_pc(f)) }
 
 /// Shows a file in its folder, or a folder.
-fn reveal(file: &Path) {
+pub fn reveal(file: &Path) {
     if file.is_dir() { return folder(file) }
     let explorer = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("explorer.exe");
     let _ = Command::new(explorer).raw_arg(format!("/select,\"{}\"", file.display())).spawn();

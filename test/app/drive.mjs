@@ -6,6 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// Ending a PowerShell from the Microsoft Store while it starts can end every other one on this PC, so tests run a copy.
+process.env.SHELLBAY_POWERSHELL ??= path.join(os.tmpdir(), 'shellbay-powershell')
 const root = fileURLToPath(new URL('../../', import.meta.url))
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export const newHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-test-'))

@@ -19,15 +19,16 @@ const COUNT_SIZE: u64 = 2 << 20;
 #[derive(Clone)]
 pub struct Asked { pub agent: Agent, pub chat: Option<String>, pub cwd: String }
 #[derive(Serialize)]
-pub struct Row { /** Clicking it shows it in Explorer. */ place: bool, file: String, name: String, folder: String, added: Option<u64>, removed: Option<u64> }
+pub struct Row { /** When the agent pointed to it last, and whether that was since the person's last message. Only for those it pointed to. */ said: i64, latest: bool, /** Clicking it shows it in Explorer. */ place: bool, file: String, name: String, folder: String, added: Option<u64>, removed: Option<u64> }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View { root: String, branch: Option<String>, changed: usize, added: u64, removed: u64, shown: Vec<Row>, edited: Vec<Row>, read: Vec<Row>, others: Vec<Row>, more: usize, reads_known: bool }
 
 struct Use { file: PathBuf, edit: bool, at: u64 }
-struct Pointed { file: PathBuf, sure: bool, at: u64 }
+struct Pointed { file: PathBuf, sure: bool, at: u64, said: i64 }
 #[derive(Default)]
-struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64, used: Used, /// When the chat began, as far as it was read.
+struct Log { file: PathBuf, offset: u64, rest: Vec<u8>, uses: HashMap<String, Use>, shown: HashMap<String, Pointed>, count: u64, /// The count when the person last said something.
+    turn: u64, used: Used, /// When the chat began, as far as it was read.
     began: i64 }
 struct Change { file: PathBuf, added: Option<u64>, removed: Option<u64>, fresh: bool }
 struct Repo { root: PathBuf, branch: String, changes: Vec<Change>, filters: Settings }
@@ -117,9 +118,9 @@ fn touched(root: &Path, since: i64) -> Vec<PathBuf> {
     found.into_iter().map(|f| f.1).collect()
 }
 /// Files an agent points to in what it says, in order, and whether that alone makes them worth a look.
-fn pointed(agent: Agent, line: &str, cwd: &Path) -> Vec<(PathBuf, bool)> {
+fn pointed(facts: &[Fact], cwd: &Path) -> Vec<(PathBuf, bool)> {
     let mut out: Vec<(usize, PathBuf, bool)> = vec![];
-    for f in lines_of(agent, line) {
+    for f in facts {
         let Fact::Said { who: Who::Agent, text, .. } = f else { continue };
         let text = text.as_str();
         let mut add = |t: &str, at: usize, linked: bool, whole: bool| {
@@ -161,18 +162,20 @@ impl Watch {
         let root = repo.as_ref().map_or(cwd, |r| &r.root);
         let changes: &[Change] = repo.as_ref().map_or(&[], |r| &r.changes);
         let by: HashMap<String, &Change> = changes.iter().map(|c| (key(&c.file), c)).collect();
+        let turn = log.as_ref().map_or(0, |l| l.turn);
         let row = |file: &Path| {
             let (c, folder) = (by.get(&key(file)), file.parent().unwrap_or(file));
-            Row { place: built(file) || file.is_dir(), file: file.display().to_string(), name: name(file), folder: inside(root, folder).unwrap_or_else(|| folder.display().to_string()), added: c.and_then(|c| c.added), removed: c.and_then(|c| c.removed) }
+            Row { said: 0, latest: false, place: built(file) || file.is_dir(), file: file.display().to_string(), name: name(file), folder: inside(root, folder).unwrap_or_else(|| folder.display().to_string()), added: c.and_then(|c| c.added), removed: c.and_then(|c| c.removed) }
         };
-        let shown: Vec<&Path> = points.iter().filter(|p| p.file.exists()).take(MOST_SHOWN).map(|p| p.file.as_path()).collect();
-        let listed: HashSet<String> = wrote.into_iter().chain(shown.iter().map(|f| key(f))).collect();
+        let shown: Vec<&Pointed> = points.into_iter().filter(|p| p.file.exists()).take(MOST_SHOWN).collect();
+        let first: HashSet<String> = shown.iter().map(|p| key(&p.file)).collect();
+        let listed: HashSet<String> = wrote.into_iter().chain(first.iter().cloned()).collect();
         let loose = if repo.is_none() { log.as_ref().map_or(vec![], |l| touched(cwd, l.began)) } else { vec![] };
         let others: Vec<&Path> = changes.iter().map(|c| c.file.as_path()).chain(loose.iter().map(PathBuf::as_path)).filter(|f| !listed.contains(&key(f))).collect();
         View {
             root: root.display().to_string(), branch: repo.as_ref().map(|r| r.branch.clone()), changed: changes.len(), added: changes.iter().filter_map(|c| c.added).sum(), removed: changes.iter().filter_map(|c| c.removed).sum(),
-            shown: shown.iter().map(|f| row(f)).collect(),
-            edited: uses.iter().filter(|u| u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
+            shown: shown.iter().map(|p| Row { said: p.said, latest: p.at > turn, ..row(&p.file) }).collect(),
+            edited: uses.iter().filter(|u| u.edit && !first.contains(&key(&u.file))).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
             read: uses.iter().filter(|u| !u.edit).take(MOST_ROWS).map(|u| row(&u.file)).collect(),
             others: others.iter().take(MOST_ROWS).map(|f| row(f)).collect(), more: others.len().saturating_sub(MOST_ROWS), reads_known: matches!(q.agent, Agent::Claude | Agent::Copilot),
         }
@@ -216,11 +219,14 @@ impl Log {
     fn line(&mut self, agent: Agent, line: &str, cwd: &Path) {
         self.used.line(agent, line);
         if self.began == 0 && let Some(m) = re!(r#""timestamp":"([^"]{10,40})""#).captures(line).ok().flatten() { self.began = time(&m[1]) }
-        for (file, sure) in pointed(agent, line, cwd) {
+        let facts = lines_of(agent, line);
+        if facts.iter().any(|f| matches!(f, Fact::Said { who: Who::You, .. })) { self.turn = self.count }
+        let said = facts.iter().map(|f| if let Fact::Said { who: Who::Agent, at, .. } = f { *at } else { 0 }).max().unwrap_or(0);
+        for (file, sure) in pointed(&facts, cwd) {
             self.count += 1;
             let (k, at) = (key(&file), self.count);
             let sure = sure || self.shown.get(&k).is_some_and(|p| p.sure);
-            self.shown.insert(k, Pointed { file, sure, at });
+            self.shown.insert(k, Pointed { file, sure, at, said });
         }
         for (file, edit) in uses_in(agent, line) {
             let file = resolve(cwd, &file);
@@ -357,13 +363,17 @@ mod tests {
         assert_eq!((names(&v.shown), names(&v.edited), names(&v.read)), (vec!["/my shot.png".into()], vec!["src/a.ts".into()], vec!["/r.ts".into()]));
         assert_eq!((v.changed, v.edited[0].added, names(&v.others)), (3, Some(2), vec!["/notes.md".to_owned()]));
         fs::write(&log, fs::read_to_string(&log).unwrap() + &say("Read [the notes](notes.md)")).unwrap();
-        assert_eq!(names(&watch.look_in(&q, &at).shown), ["/notes.md", "/my shot.png"]);
+        let v = watch.look_in(&q, &at);
+        assert_eq!((names(&v.shown), v.shown.iter().all(|r| r.latest)), (vec!["/notes.md".to_owned(), "/my shot.png".into()], true));
+        // once the person has said something, what was there before that is no longer the latest
+        fs::write(&log, fs::read_to_string(&log).unwrap() + r#"{"type":"user","message":{"content":"thanks"}}"# + "\n" + &say("Also see my shot.png or `my shot.png`")).unwrap();
+        assert_eq!(watch.look_in(&q, &at).shown.iter().map(|r| (r.name.as_str(), r.latest)).collect::<Vec<_>>(), [("my shot.png", true), ("notes.md", false)]);
         // made with a command, so the log does not say the agent wrote it
         fs::write(work.join("draft.csv"), "x").unwrap();
         fs::write(work.join("old.csv"), "x").unwrap();
         File::options().write(true).open(work.join("old.csv")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)).unwrap();
         fs::write(&log, fs::read_to_string(&log).unwrap() + &say("The draft is `draft.csv`, made from old.csv").replacen('{', r#"{"timestamp":"2026-01-01T00:00:00.000Z","#, 1)).unwrap();
-        assert_eq!(names(&watch.look_in(&q, &at).shown), ["/draft.csv", "/notes.md", "/my shot.png"]);
+        assert_eq!(names(&watch.look_in(&q, &at).shown), ["/draft.csv", "/my shot.png", "/notes.md"]);
         // what it built, and a folder it made. One that was there before is only named
         fs::write(work.join("App.apk"), "x").unwrap();
         fs::create_dir(work.join("inbox")).unwrap();

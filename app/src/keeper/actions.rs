@@ -227,6 +227,7 @@ impl Keeper {
     fn write(&mut self, id: &str, data: &str) {
         let Some(l) = self.live.get_mut(id) else { return };
         l.pty.write(data);
+        l.typed = now();
         if re!(r"(?i)^(\r|\x1b|\d|[yn])$").is_match(data).unwrap_or(false) { l.answered = true }
         if data == "\x1b" || data == "\x03" { l.stop_at = now() }
         if data.contains('\r') && l.sent_at == 0 { l.sent_at = now(); self.change(id, true, |s| s.started |= s.remote.is_some()) }

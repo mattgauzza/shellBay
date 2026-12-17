@@ -34,6 +34,8 @@ export type Stored = {
   projects: { name: string; root: string; chats: number }[]
 }
 export type FileRow = { /** Clicking it shows it in Explorer. */ place?: boolean; file: string; name: string; folder: string; /** Lines, when git knows them. */ added: number | null; removed: number | null }
+/** A file the agent pointed to. */
+export type ShownFile = FileRow & { /** When it last did. 0 when that is not known. */ said: number; /** True when that was after the person's last message. */ latest: boolean }
 export type FilesView = {
   root: string
   /** Null outside a git repository. */
@@ -42,7 +44,7 @@ export type FilesView = {
   added: number
   removed: number
   /** Pictures, documents and pages the agent pointed to, the latest first. */
-  shown: FileRow[]
+  shown: ShownFile[]
   edited: FileRow[]
   read: FileRow[]
   /** Changed, but not by this chat as far as its log says. */
@@ -106,6 +108,8 @@ export type OutsideTerminal = {
 }
 export type Port = { port: number; host: string; /** Other devices can reach it. */ open: boolean }
 export type Program = { pid: number; began: string; at: number; runs: string; folder: string; root: string; ports: Port[]; memory: number }
+/** What a program prints. */
+export type Says = { text: string; /** The file it goes to. Null for a console. */ file: string | null; /** It cannot be read from here. */ hidden: boolean }
 export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
 export type Info = { home: string; folder: string; build: number; version: string; /** Other terminals are listed. */ shells: boolean; keys: Record<string, string>; popped: string | null; project: string | null }
 export type Event =
@@ -146,9 +150,13 @@ export type Bay = {
   closeEmpty(shells: Shell[]): Promise<number>
   /** Claude accounts besides the default one. */
   accounts(): Promise<string[]>
+  /** The email address each Claude account is signed in with, by its name. The default one's name is empty. */
+  signedIn(): Promise<Record<string, string>>
   addAccount(name: string): Promise<string[]>
   /** Programs that run by themselves in these projects, such as a server an agent started. */
   background(roots: string[]): Promise<Program[]>
+  /** What one of them printed last. Null when it has ended. */
+  says(pid: number, began: string): Promise<Says | null>
   stopProgram(p: Program): Promise<boolean>
   /** The web address of a port. Null when nothing answers there. */
   portAddress(host: string, port: number): Promise<string | null>
@@ -185,6 +193,12 @@ export type Bay = {
   openFile(id: string, name: string): void
   /** Opens a picture or document with what Windows uses for it, or asks which program to use. */
   view(id: string, file: string, ask?: boolean): Promise<string | null>
+  /** Programs a file can be opened with. */
+  programs(id: string, file: string): Promise<{ id: string; name: string }[]>
+  /** Opens a file with one of those, or lets Windows ask. Returns what went wrong. */
+  openWith(id: string, file: string, program?: string): Promise<string | null>
+  /** Shows a file in its folder. */
+  reveal(id: string, file: string): Promise<string | null>
   files(id: string): Promise<FilesView | null>
   /** What changed since the last commit, file by file. Takes a session's ID or a folder. */
   review(id: string): Promise<Compared[]>
