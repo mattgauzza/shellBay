@@ -7,7 +7,7 @@ pub type Env = BTreeMap<String, String>;
 
 /// What one session's agent needs in order to report to shellBay.
 #[derive(Default)]
-pub struct Hooks { pub claude_settings: Option<String>, pub copilot_plugin: Option<String> }
+pub struct Hooks { /** What to ask it first. */ pub request: Option<String>, pub claude_settings: Option<String>, pub copilot_plugin: Option<String> }
 pub struct Plan { pub file: PathBuf, pub args: Vec<String>, pub env: Vec<(&'static str, String)>, pub chat: Option<String> }
 
 // Codex reports through its window title and terminal alerts, which needs no trust question.
@@ -99,6 +99,13 @@ pub fn skips_permissions(command: &str) -> bool {
     agent_of(command) != Agent::Command && re!(r"(?i)--dangerously-|bypassPermissions|--yolo\b|--allow-all(-tools)?\b|danger-full-access|approval_policy\W{1,3}never|\s(-a|--ask-for-approval)[\s=]+never\b").is_match(command).unwrap_or(true)
 }
 
+/// A request that arrives whole through PowerShell and the small scripts that agents are installed with. Those lose what comes after a double quote or a line end.
+/// The space in front keeps it from being read as an option.
+fn one_line(request: &str) -> String {
+    let t = request.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("  ").replace('"', "'").replace(char::is_control, " ");
+    format!(" {}{}", t, if t.ends_with('\\') { " " } else { "" })
+}
+
 pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks: Hooks) -> Result<Plan, String> {
     if chat.is_some_and(|c| !is_chat_id(c)) { return Err("That is not a valid chat ID".into()) }
     if resume && chat.is_none() { return Err("There is no chat ID to continue".into()) }
@@ -127,6 +134,10 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
             if resume { extra.extend(["resume".into(), fresh(&mut id)]) }
         }
         _ => {}
+    }
+    if let Some(r) = hooks.request.filter(|_| agent.chats() && !resume) {
+        if agent == Agent::Copilot { extra.push("--interactive".into()) }
+        extra.push(one_line(&r));
     }
     // An agent that updates itself is gone for some seconds. Only a plain name is put in the script
     let program = words(&command, '`').0.first().copied().unwrap_or_default().to_owned();

@@ -4,6 +4,7 @@ import type { Session } from '../shared/types.ts'
 import { chatCalled } from '../shared/drag.ts'
 import { Gather } from './Gather.tsx'
 import { Bell, useNews } from './Bell.tsx'
+import { usePairs } from './Tree.tsx'
 import { Heart, Support } from './Support.tsx'
 import { Home } from './Home.tsx'
 import { useHelpers } from './Agents.tsx'
@@ -14,6 +15,7 @@ import { NewSession } from './NewSession.tsx'
 import { History } from './History.tsx'
 import { ALL, PAGES, type Page } from './pages.tsx'
 import { Live } from './Live.tsx'
+import { Schedule } from './Schedule.tsx'
 import { Servers } from './Servers.tsx'
 import { Search, type Command } from './Search.tsx'
 import { Prompts, type Open } from './Prompts.tsx'
@@ -113,7 +115,7 @@ export function App({ info }: { info: Info }) {
     const beside = (l: Session[]) => { const i = l.findIndex((x) => x.id === s.id); return l[i + 1] ?? l[i - 1] }
     return beside(tabs.filter((x) => projectKey(x) === projectKey(s))) ?? beside(tabs) ?? null
   }
-  const { restore, openPast, openAll, reopenCut, gather, busyWith, reopen, resume, undo, close, create, rename } = useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
+  const { restore, openPast, openAll, reopenCut, gather, busyWith, reopen, resume, undo, close, closeAll, create, rename } = useActions({ project, sessions, near, onClosedAll: (all) => { const gone = (s: Session) => all.some((x) => x.id === s.id), rest = tabs.find((s) => !gone(s)); if (now && gone(now) && rest) setPicked(rest.id); if (page === 'project' && shownProject?.root.toLowerCase() === projectKey(all[0])) closePage('project') }, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo })
   // what stopped with the PC, here and in outside terminals. One session here is offered by its own banner.
   const [cutChats, setCutChats] = useState<CutChat[]>([])
   useEffect(() => { if (!alone) void bay.cut().then(setCutChats, () => {}) }, [])
@@ -254,6 +256,7 @@ export function App({ info }: { info: Info }) {
     el.addEventListener('lostpointercapture', () => el.removeEventListener('pointermove', move), { once: true })
   }
 
+  const pairs = usePairs(sessions, outside)
   // the agents each session started, and the one being read instead of the terminal
   const helpers = useHelpers(sessions, page ? null : now), [helper, setHelper] = useState<{ of: string; one: Helper } | null>(null), reads = helper && helper.of === now?.id ? helper.one : null
   const [tab, setTab] = useState(() => localStorage.getItem('panel') ?? 'files'), turnTo = (t: string) => { setTab(t); localStorage.setItem('panel', t) }
@@ -268,6 +271,7 @@ export function App({ info }: { info: Info }) {
   // one that goes on by itself, or that has its own banner, is no reason to ask
   const left = offered.filter((w) => !(w.session && w.session.id === now?.id && goesOn(now))), asks = left.length > 1 || !!left[0]?.chat
   useEffect(() => { if (epoch && asks && !asking.current) { asking.current = true; showPage('home') } }, [epoch, asks])
+  const toUpdate = () => { setToast({ text: 'Updating to the newest version. shellBay opens again by itself.' }); bay.installUpdate() }
   const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null, info.version, update?.version)
   useEffect(() => { if (update?.failed) setToast({ text: 'The update could not be installed. Try again.' }) }, [update])
   /** Who the chat on screen is signed in as. */
@@ -303,17 +307,17 @@ export function App({ info }: { info: Info }) {
   return (
     <div className="app" style={{ gridTemplateColumns: alone ? '1fr' : `${narrow ? 56 : width}px minmax(0, 1fr)` }}>
       {!alone && (
-        <Sidebar seek={seek} onProgram={showProgram} program={page === 'program' && shownProgram ? shownProgram.began + shownProgram.pid : null} programs={programs} onPrograms={(g) => { if (!page && now && projectKey(now) === g.key) { setFiles(true); turnTo('running') } else showProject(g.root) }} helpers={helpers} helper={page ? null : reads?.id ?? null} onHelper={openHelper} places={places} reading={finding} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={bare ? 'home' : page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={showProject} shown={page === 'project' ? shownProject?.root.toLowerCase() ?? null : null} onNew={newIn}
+        <Sidebar seek={seek} onProgram={showProgram} program={page === 'program' && shownProgram ? shownProgram.began + shownProgram.pid : null} programs={programs} onPrograms={(g) => { if (!page && now && projectKey(now) === g.key) { setFiles(true); turnTo('running') } else showProject(g.root) }} pairs={pairs} helpers={helpers} helper={page ? null : reads?.id ?? null} onHelper={openHelper} places={places} reading={finding} apart={project ? null : projects.flatMap((k) => everything.find((s) => s.open && projectKey(s) === k) ?? [])} popped={popped} now={page ? null : now?.id ?? null} page={bare ? 'home' : page} onPage={showPage} narrow={narrow} renaming={renaming} onPick={choose} onPickProject={showProject} shown={page === 'project' ? shownProject?.root.toLowerCase() ?? null : null} onNew={newIn}
           onToggle={() => run('toggle-sidebar')} onStartRename={(id) => { setNarrow(false); setRenaming(id) }} onRename={rename} onOpen={openPast} onMore={showMore} onShowWindow={showWindow} onWatch={watch} watched={page === 'watch' ? watching?.chatId ?? null : null} cut={offered.length} onCut={() => setOpen({ t: 'cut' })} onGather={() => setOpen({ t: 'gather' })} opening={busyWith} onClose={close} onPopOut={(id) => bay.popOut(id)} onMenu={menuOf} onPastMenu={pastMenu} onNote={copyNote} />
       )}
       {!alone && !narrow && <div className="edge" style={{ left: width - 3 }} onPointerDown={dragEdge} />}
       <main>
         <header className="bar">
-          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject && { name: shownProject.name, key: shownProject.root.toLowerCase() }} program={shownProgram?.runs ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={closePage} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} onMenu={menuOf} /> : <h1>shellBay</h1>}
+          {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject && { name: shownProject.name, key: shownProject.root.toLowerCase() }} program={shownProgram?.runs ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={closePage} onCloseAll={closeAll} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} onMenu={menuOf} /> : <h1>shellBay</h1>}
           {!alone && (
             <div className="title-tools">
-              {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={() => bay.installUpdate()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
-              <Bell news={news} onUpdate={() => bay.installUpdate()} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
+              {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={toUpdate}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
+              <Bell news={news} onUpdate={toUpdate} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
               <button className="tool" aria-label="Support shellBay" title="Support shellBay" onClick={() => setSupport(true)}><Heart /></button>
               <button className="tool gear" aria-label="Settings" title="Settings" aria-pressed={page === 'settings'} onClick={() => showPage('settings')}>{PAGES.settings.icon}</button>
             </div>
@@ -356,6 +360,7 @@ export function App({ info }: { info: Info }) {
         {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
         {pages.includes('live') && <Live programs={[...programs.values()].flat()} onPrograms={lookAgain} onProgram={showProgram} hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
+        {pages.includes('schedule') && <Schedule hidden={page !== 'schedule'} folder={now && !now.remote ? now.cwd : lastFolder.current} known={grouped(sessions).filter((g) => !g.root.startsWith('ssh://')).map((g) => ({ name: g.name, root: g.root }))} onSession={(id) => { const s = everything.find((x) => x.id === id); if (s) s.open ? choose(s.id) : void reopen(s); return !!s }} onError={(text) => setToast({ text })} />}
         {pages.includes('servers') && <Servers hidden={page !== 'servers'} tunnels={tunnels} used={[...new Set(everything.flatMap((s) => (s.remote ? [s.remote.host] : [])))]} onNew={(server) => setOpen({ t: 'new', folder: lastFolder.current, server })} onPick={setPicked} onError={(text) => setToast({ text })} />}
         {pages.includes('history') && <History hidden={page !== 'history'} project={project} from={from} openNow={new Set(everything.filter((s) => s.open).flatMap((s) => [s.id, s.chatId ?? '']))} opening={busyWith} onOpen={openPast} onOpenAll={(items) => void openAll(items)} onError={(text) => setToast({ text })} />}
         {page ? null
@@ -373,7 +378,7 @@ export function App({ info }: { info: Info }) {
       {open?.t === 'new' && <NewSession key={open.folder} folder={open.folder} known={grouped(sessions).filter((g) => !g.root.startsWith('ssh://')).map((g) => ({ name: g.name, root: g.root }))} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}
       {dragged && <div className={`zone top ${dragged.inside ? 'inside' : ''}`} style={{ left: zone }}>Or here</div>}
       {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
-      <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onReopen={(s) => void reopen(s, { confirm: true })}
+      <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onCloseAll={(name, l) => closeAll(name, l, true)} onReopen={(s) => void reopen(s, { confirm: true })}
         onShell={() => setOpen({ t: 'new', folder: near0(), kind: 'PowerShell' })} />
       {toast && <div className="toast" role="status">{toast.text}{toast.undo && <button onClick={toast.undo}>Undo</button>}</div>}
     </div>

@@ -4,7 +4,7 @@ import type { Session } from '../shared/types.ts'
 import { Skeleton } from './Skeleton.tsx'
 import { isAgent } from './store.ts'
 
-const EVERY_MS = 3000, SHOWN = 5
+const EVERY_MS = 3000
 const STATE = { working: 'Working', done: 'Done', stopped: 'Stopped' }, DOT = { working: 'working', done: 'idle', stopped: 'ended' }
 export type Row = Helper & { depth: number }
 
@@ -16,7 +16,7 @@ export function nested(all: Helper[]): Row[] {
   return out
 }
 const spent = (ms: number) => { const m = Math.round(ms / 60_000); return m < 1 ? `${Math.max(1, Math.round(ms / 1000))} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min` }
-const took = (h: Helper) => (h.began ? spent(Math.max(0, (h.state === 'working' ? Date.now() : h.at) - h.began)) : '')
+export const took = (h: Helper) => (h.began ? spent(Math.max(0, (h.state === 'working' ? Date.now() : h.at) - h.began)) : '')
 
 /** The agents that the running sessions started, looked at every few seconds. Null until the first look. */
 export function useHelpers(sessions: Session[], now: Session | null) {
@@ -36,22 +36,6 @@ export function useHelpers(sessions: Session[], now: Session | null) {
     return () => { off = true; clearTimeout(timer) }
   }, [ids])
   return all
-}
-
-/** Under a session in the list: what it has working for it right now. */
-export function Working({ all, now, onOpen, onAll }: { all: Helper[]; now: string | null; onOpen(h: Helper): void; onAll(): void }) {
-  const rows = nested(all.filter((h) => h.state === 'working'))
-  if (!rows.length) return null
-  return (
-    <div className="helpers" role="group" aria-label="Agents it started">
-      {rows.slice(0, SHOWN).map((h) => (
-        <button key={h.id} className="helper" aria-current={now === h.id ? true : undefined} style={{ paddingLeft: 12 + h.depth * 14 }} title={[h.title, h.doing].filter(Boolean).join('\n\n')} onClick={() => onOpen(h)}>
-          <i className="dot working" /><span>{h.title || h.kind}</span><em>{took(h)}</em>
-        </button>
-      ))}
-      {rows.length > SHOWN && <button className="helper more" onClick={onAll}><span>and {rows.length - SHOWN} more</span></button>}
-    </div>
-  )
 }
 
 /** Beside the terminal: every agent the chat started. */

@@ -5,11 +5,11 @@ import { ELSEWHERE } from './Sidebar.tsx'
 import { agentName } from './store.ts'
 
 /** What is open over the window. */
-export type Open = { t: 'gather' } | { t: 'cut' } | { t: 'new'; folder: string; kind?: string; server?: string } | { t: 'permissions'; session: Session } | { t: 'take'; title: string; go(): void } | { t: 'which'; title: string; folder?: string | null } | { t: 'close'; session: Session } | null
-type Props = { open: Open; set(o: Open): void; chats: RecentChat[]; onResume(c: RecentChat): void; onClose(s: Session): void; onReopen(s: Session): void; onShell(): void }
+export type Open = { t: 'gather' } | { t: 'cut' } | { t: 'new'; folder: string; kind?: string; server?: string } | { t: 'permissions'; session: Session } | { t: 'take'; title: string; go(): void } | { t: 'which'; title: string; folder?: string | null } | { t: 'close'; session: Session } | { t: 'close-all'; name: string; sessions: Session[] } | null
+type Props = { open: Open; set(o: Open): void; chats: RecentChat[]; onResume(c: RecentChat): void; onClose(s: Session): void; onCloseAll(name: string, sessions: Session[]): void; onReopen(s: Session): void; onShell(): void }
 
 /** The questions asked before something that cannot simply be taken back. */
-export function Prompts({ open, set, chats, onResume, onClose, onReopen, onShell }: Props) {
+export function Prompts({ open, set, chats, onResume, onClose, onCloseAll, onReopen, onShell }: Props) {
   return (
     <>
       {open?.t === 'take' && (
@@ -32,6 +32,17 @@ export function Prompts({ open, set, chats, onResume, onClose, onReopen, onShell
           <div className="actions">
             <button onClick={() => set(null)}>Cancel</button>
             <button className="main" onClick={onShell}>New PowerShell</button>
+          </div>
+        </Dialog>
+      )}
+      {open?.t === 'close-all' && (
+        <Dialog label={`Close ${open.name}?`} onClose={() => set(null)}>
+          <h2>Close {open.name}?</h2>
+          <p>This closes {open.sessions.length === 1 ? 'its tab' : `its ${open.sessions.length} tabs`} and ends what runs in {open.sessions.length === 1 ? 'it' : 'them'}. Still busy:</p>
+          <ul>{open.sessions.filter((s) => s.status === 'working' || s.status === 'needs-you' || s.status === 'running').map((s) => <li key={s.id}>{s.title}</li>)}</ul>
+          <div className="actions">
+            <button onClick={() => set(null)}>Cancel</button>
+            <button className="main" autoFocus onClick={() => { set(null); onCloseAll(open.name, open.sessions) }}>{open.sessions.length === 1 ? 'Close it' : `Close all ${open.sessions.length}`}</button>
           </div>
         </Dialog>
       )}

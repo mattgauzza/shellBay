@@ -10,6 +10,8 @@ type Props = {
   project: string | null; sessions: Session[]; lastFolder: RefObject<string>
   /** The session to show when this one is closed. Null when another one is on screen. */
   near(s: Session): Session | null
+  /** Turns to something else when what is on screen goes with these. */
+  onClosedAll(all: Session[]): void
   setPicked(id: string): void; setOpen(o: Open): void; setToast(t: Toast | null): void; setRenaming(id: string | null): void; tryTo(p: Promise<unknown>): void
 }
 
@@ -19,7 +21,7 @@ const WHY: Record<string, string> = { 'no-folder': 'its folder is gone', 'skips-
 const serverOf = (c: Hit) => (c.root.startsWith('ssh://') ? c.root.slice(6) : undefined)
 
 /** Opening, closing and renaming sessions, with the questions and messages that go with them. */
-export function useActions({ project, sessions, near, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo }: Props) {
+export function useActions({ project, sessions, near, onClosedAll, setPicked, setOpen, setToast, setRenaming, lastFolder, tryTo }: Props) {
   /** The chat or session that was clicked and is being opened. */
   const [busyWith, setBusyWith] = useState<string | null>(null)
   /** With "quiet" nobody clicked, so anything that would need an answer is left for later. */
@@ -55,6 +57,13 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     const after = near(s)
     if (after) setPicked(after.id)
     tryTo(bay.ask('close', { id: s.id }).then(() => setToast({ text: `Closed ${s.title}`, undo: () => undo(s) })))
+  }
+  /** Closes every tab of a project. One question for all of them, and one undo. */
+  const closeAll = (name: string, all: Session[], sure = false) => {
+    if (!sure && all.some((s) => s.status === 'working' || s.status === 'needs-you' || s.status === 'running')) return setOpen({ t: 'close-all', name, sessions: all })
+    onClosedAll(all)
+    const back = () => { setToast(null); tryTo(Promise.all(all.map((s) => bay.ask('undo', { id: s.id }))).then(() => setPicked(all[0].id))) }
+    tryTo(Promise.all(all.map((s) => bay.ask('close', { id: s.id }))).then(() => setToast({ text: `Closed ${name}`, undo: back })))
   }
   const create = async (command: string, cwd: string, server?: string, account?: string) => {
     const s: Session = await bay.ask('create', { command, cwd, ...(account && { account }), ...(server !== undefined && { server }) })
@@ -131,5 +140,5 @@ export function useActions({ project, sessions, near, setPicked, setOpen, setToa
     const empty = shells.filter((x) => moved.has(x.chat)), closed = empty.length ? await bay.closeEmpty(empty).catch(() => 0) : 0
     setToast({ text: `Brought in ${moved.size}${closed ? ` and closed ${closed} ${closed === 1 ? 'window' : 'windows'}` : ''}.${failed.length ? ` Not moved: ${failed.join(', ')}` : ''}` })
   }
-  return { restore, gather, openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, create, rename }
+  return { restore, gather, openPast, openAll, reopenCut, busyWith, reopen, resume, undo, close, closeAll, create, rename }
 }

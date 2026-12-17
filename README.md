@@ -31,7 +31,7 @@ I looked for something that could do all that and nothing really fit my niche, s
 
 Download the installer from the [Releases page](https://github.com/mattgauzza/shellBay/releases/latest) and run it. It installs for your user only and doesn't ask for an administrator. The installer isn't code signed, so Windows may show "Windows protected your PC". Choose More info, then Run anyway.
 
-shellBay looks for a newer version on GitHub when it starts and every half hour. When one is ready, a green arrow at the top of the window installs it. Your sessions keep running while it does.
+shellBay looks for a newer version on GitHub when it starts and every ten minutes. When one is ready, a green arrow at the top of the window installs it. It always goes to the newest one, however many you missed. Your sessions keep running while it does.
 
 ## A look around
 
@@ -49,7 +49,7 @@ Live terminals lists what's running, even if you started it somewhere else. Jump
 
 ### Dev servers that agents leave running
 
-They're listed under the project with their port. Read what one prints, open it in the browser or stop it.
+They're listed under the agent that started them with their port. Read what one prints, open it in the browser or stop it.
 
 ![A server left running on port 4100, with what it printed and buttons to open or stop it](site/media/background.png)
 
@@ -79,6 +79,9 @@ Choose which account a session uses when you start it.
 - The list is by project, with the latest at the top. In a project, what needs you comes first, then what's working, then the latest. Each has what's open in shellBay, what's open in other terminals and the last few chats. More shows the rest of that project in History, and View more at the bottom shows every project.
 - Click a project's name, in the list or in front of its tabs, for its own page. It has what's open, every previous session in it and buttons to start a new one. It also has the commands from package.json, what isn't committed yet, the last commits and a note you can write to yourself.
 - Each session says what it is doing: needs you, working, running, quiet, done. The top of the window has a tab for each open session, project by project.
+- The tabs of a project have a line under them in one color. The close button on the project's page closes all of its tabs, and asks first if something in them is still running.
+- Agents and servers that a session started are under it in the list. Click the line above them to fold them away.
+- When two Claude chats send each other messages, a line in the list joins them.
 - Closing the window, or the app crashing, does not end a session. "Quit and end all sessions" in the tray menu does. A program with its own window that was started from a session stays open.
 - New session finds a project as you type its name. "New project" picks another folder.
 - A session closed by mistake can be undone for 10 seconds, and reopened later. Agents continue the same chat.
@@ -101,7 +104,7 @@ Choose which account a session uses when you start it.
 - Drag the edge of the panel to make it wider. A double click makes it wide and back.
 - Running: servers and other programs an agent left running in the project, with their ports. You can open or stop each one. They are in the list and on the page of the project too.
 - Files: what the agent made or wants you to look at comes first, marked until you open it. Below that are the files it changed and read. A click opens a file with the program Windows uses for it, the folder button opens it in Explorer and a right-click has every program you can open it with. Review shows the changes inside shellBay.
-- A server or a long job that an agent left running is in the list too. Click it to see what it prints, open it in the browser or stop it.
+- A server or a long job that an agent left running is in the list too, under the agent that started it. If that isn't known it's under the project. Click it to see what it prints, open it in the browser or stop it.
 - With more than one Claude account you pick which one a session uses, and the bar above the terminal shows who it's signed in as.
 - Agents: the agents a Claude or Codex chat started, each under the one that started it, with what it is doing. A click shows what it said and did. The ones still working are also under their session in the list. Copilot doesn't write these down.
 - Usage: what the chat holds and has used, what is left of your plan where the agent writes that down, and the processor and memory the session uses.
@@ -110,6 +113,14 @@ Choose which account a session uses when you start it.
 
 - New session has a list of accounts and can add one. Each has its own sign-in, settings and chats, in a folder such as `.claude-work` beside `.claude`.
 - Accounts you set up yourself with `CLAUDE_CONFIG_DIR` are found when their folder is named that way. A chat always continues in the account it belongs to.
+
+**Schedule**
+
+- Give Claude, Codex, Copilot or any command something to do at set times. It can repeat every day, on the days you choose or every hour, or run once.
+- Each run opens as a session in its project and takes the place of the last one. If the last one is still working or waiting for you, the new one is skipped.
+- If the agent asks for permission it waits until you answer. Claude also asks once whether you trust a folder it hasn't worked in.
+- Windows keeps the time, so a task runs while you're signed in even when shellBay is closed. One that was missed runs as soon as it can.
+- Scripts that are already in Windows' Task Scheduler are listed too, with when they last ran and which ones start an agent. You can run them or turn them off there.
 
 **History**
 

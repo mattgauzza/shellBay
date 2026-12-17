@@ -16,7 +16,7 @@ test('a tab is shown whole, the list moves to its project, and a project opens b
     await until('the window', async () => /Start a session/.test(await p.text()))
     await p.eval(`for(const cwd of ${q(names.map((n) => path.join(home, n)))})for(const n of [1,2])await bay.ask('create',{command:'ping -n 170 127.0.0.1',cwd})`)
     await until('all of them', () => p.eval(`return document.querySelectorAll('.tab').length===18&&document.querySelectorAll('[data-session]').length===18`), 40_000)
-    const whole = () => p.eval(`const s=document.querySelector('.tabs').getBoundingClientRect(),t=document.querySelector('.tab.on, .of.here').getBoundingClientRect();return t.left>=s.left-1&&t.right<=s.right+1`)
+    const whole = () => p.eval(`const s=document.querySelector('.tabs').getBoundingClientRect(),t=document.querySelector('.tab.on, .lead.here').getBoundingClientRect();return t.left>=s.left-1&&t.right<=s.right+1`)
     const inList = () => p.eval(`const n=document.querySelector('aside nav').getBoundingClientRect(),i=document.querySelector('aside [data-session][aria-current=true]'),h=i.closest('[data-key]').querySelector('header');return [i,h].every(e=>{const r=e.getBoundingClientRect();return r.top>=n.top-1&&r.bottom<=n.bottom+1})`)
     for (const at of [17, 0, 9, 16, 4]) {
       await p.eval(`document.querySelectorAll('.tab [role=tab]')[${at}].click()`)

@@ -140,6 +140,28 @@ unsafe extern "system" { fn NtQueryInformationProcess(process: HANDLE, what: i32
 pub fn folder_of(pid: u32) -> Option<String> { setting(pid, 0x38).map(|f| if f.len() > 3 { f.trim_end_matches('\\').into() } else { f }) }
 /// The command a process was started with, read the same way.
 pub fn command_of(pid: u32) -> Option<String> { setting(pid, 0x70) }
+/// Some of the settings a process was given by what started it, read the same way. It gives them to what it starts, so they say where something came from long after that is gone.
+pub fn given(pid: u32, names: &[&str]) -> Vec<Option<String>> {
+    const AT: usize = 0x80;
+    const SIZE: usize = 0x3f0;
+    const MOST: usize = 256 << 10;
+    let text = (|| {
+        let p = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)?;
+        let (at, size) = (settings_at(&p, AT)?[0], settings_at(&p, SIZE)?[0].min(MOST));
+        let mut text = vec![0u16; size / 2];
+        (size > 1 && unsafe { ReadProcessMemory(p.0, at as *const c_void, text.as_mut_ptr().cast(), text.len() * 2, null_mut()) } != 0).then_some(text)
+    })().unwrap_or_default();
+    let all: Vec<String> = text.split(|c| *c == 0).map(String::from_utf16_lossy).collect();
+    names.iter().map(|n| all.iter().find_map(|l| { let (k, v) = l.split_once('=')?; k.eq_ignore_ascii_case(n).then(|| v.to_owned()) })).collect()
+}
+#[test]
+fn what_a_process_was_given_can_be_read() {
+    let mut c = std::process::Command::new("ping").args(["-n", "20", "127.0.0.1"]).env("SHELLBAY_SESSION", "s-1").stdout(std::process::Stdio::null()).spawn().unwrap();
+    let got = given(c.id(), &["shellbay_session", "SHELLBAY_NOTHING"]);
+    let _ = c.kill();
+    assert_eq!(got, [Some("s-1".to_owned()), None]);
+    assert_eq!(given(4, &["PATH"]), [None]);
+}
 /// Where a 64-bit process sends what it prints and its errors. Asking what those are can wait for a long time when they are pipes.
 pub fn printed_to(pid: u32) -> Vec<std::os::windows::io::OwnedHandle> {
     use {std::os::windows::io::FromRawHandle, windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle}};

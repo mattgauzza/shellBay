@@ -107,7 +107,14 @@ export type OutsideTerminal = {
   load: Load | null; window: boolean; chat: string | null; working: boolean
 }
 export type Port = { port: number; host: string; /** Other devices can reach it. */ open: boolean }
-export type Program = { pid: number; began: string; at: number; runs: string; folder: string; root: string; ports: Port[]; memory: number }
+export type Program = { pid: number; began: string; at: number; runs: string; folder: string; root: string; ports: Port[]; memory: number; /** The chat and the session it was started from, when known. */ chat: string | null; session: string | null }
+/** An agent task at set times. Days count from Sunday. Dates and times are as this PC's clock has them. */
+export type Task = { id: string; title: string; command: string; account: string | null; cwd: string; prompt: string; every: 'once' | 'days' | 'hour'; days: number[]; from: string; time: string; wake: boolean }
+export type Scheduled = Task & { /** Null when it is no longer in Windows' schedule. */ on: boolean | null; next: string | null; runs: { at: number; session: string | null; /** Why it did not start. */ note: string }[] }
+/** A script in Windows' own schedule that shellBay did not put there. */
+export type OtherTask = { path: string; name: string; runs: string; folder: string; agent: 'claude' | 'codex' | 'copilot' | null; when: string; time: string | null; on: boolean; busy: boolean; next: string | null; last: string | null; code: number | null }
+/** One agent sent another a message. */
+export type Talk = { from: string; to: string; at: number; said: string }
 /** What a program prints. */
 export type Says = { text: string; /** The file it goes to. Null for a console. */ file: string | null; /** It cannot be read from here. */ hidden: boolean }
 export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
@@ -204,6 +211,14 @@ export type Bay = {
   review(id: string): Promise<Compared[]>
   /** The agents each of these sessions started. One without any is left out. */
   helpers(ids: string[]): Promise<Record<string, Helper[]>>
+  schedule(): Promise<{ own: Scheduled[]; others: OtherTask[] }>
+  saveTask(t: Task): Promise<void>
+  dropTask(id: string): Promise<void>
+  /** By ID for one of shellBay's own, by its path for another. */
+  turnTask(id: string, on: boolean): Promise<void>
+  runTask(id: string): Promise<void>
+  /** The last message between each two of these chats, the latest first. */
+  talks(chats: string[]): Promise<Talk[]>
   used(id: string): Promise<Used | null>
   load(id: string): Promise<Load | null>
   /** What a command had printed when it ended. */

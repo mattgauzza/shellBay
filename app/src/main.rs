@@ -12,6 +12,8 @@ fn main() {
         Some("--history") => history::run(),
         Some("--add-to-explorer") => window::explorer::add(),
         Some("--what-it-prints") => window::says::run(),
+        Some("--scheduled") => window::schedule::run(),
+        Some("--drop-schedule") => window::schedule::drop_all(),
         Some("--quit") => base::start::quit(),
         _ => window::run(),
     }

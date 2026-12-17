@@ -74,7 +74,7 @@ try {
   const cart = await start('W:\\bin\\claude.ps1 cart', shop, scenes.cart.title)
   await start('W:\\bin\\vite.cmd', shop, 'Dev server')
   await start('W:\\bin\\claude.ps1 season', notes, scenes.season.title)
-  await start('W:\\bin\\codex.ps1 cache', api, scenes.cache.title)
+  const cache = await start('W:\\bin\\codex.ps1 cache', api, scenes.cache.title)
   await until('them all', async () => { const t = await p.text(); return /Needs you/.test(t) && /Working/.test(t) && /Done/.test(t) }, 30_000)
   // the files panel goes by the chat's own log
   const chatId = JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((s) => s.id === cart).chatId
@@ -109,9 +109,9 @@ try {
   await click('Servers', '.menu'); await until('how they are', async () => /12 days/.test(await p.text())); await shot('servers.png')
   // what was left running
   // started by something that has ended, as an agent's would be. It ends by itself
-  const left = Number(execFileSync('powershell', ['-NoProfile', '-Command', `(Start-Process node -ArgumentList server.mjs -WindowStyle Hidden -PassThru -WorkingDirectory '${api}').Id`], { windowsHide: true }).toString())
+  const left = Number(execFileSync('powershell', ['-NoProfile', '-Command', `(Start-Process node -ArgumentList server.mjs -WindowStyle Hidden -PassThru -WorkingDirectory '${api}').Id`], { windowsHide: true, env: { ...process.env, SHELLBAY_SESSION: cache } }).toString())
   try {
-    await until('it in the list', () => p.eval(`const b=[...document.querySelectorAll('aside .out-one')].find(b=>/Port 4100/.test(b.innerText));b?.click();return !!b`), 40_000)
+    await until('it in the list', () => p.eval(`const b=[...document.querySelectorAll('aside .helper.runs')].find(b=>/Port 4100/.test(b.innerText));b?.click();return !!b`), 40_000)
     await sleep(2500); await shot('background.png')
   } finally { process.kill(left) }
   // what is open in other terminals. The real list has what is open on this computer, so the page is given one

@@ -8,6 +8,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::time::sleep;
 
 const FIRST: Duration = Duration::from_secs(10);
+const LAST: Duration = Duration::from_secs(20);
 const EVERY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
@@ -37,8 +38,13 @@ pub async fn watch(s: Arc<Shell>) {
     }
 }
 
+/// Looks once more before it installs, because a newer one may have come out since. When that takes long, the one that is here goes in.
+pub async fn latest(s: Arc<Shell>) {
+    let _ = tokio::time::timeout(LAST, look(&s)).await;
+    let _ = tokio::task::spawn_blocking(move || install(&s)).await;
+}
 /// Starts the installer and ends this process. The installer opens the new version.
-pub fn install(s: &Shell) {
+fn install(s: &Shell) {
     let Some((u, file)) = s.update.0.lock().unwrap().take() else { return };
     if let Err(e) = u.install(&file) {
         let version = u.version.clone();

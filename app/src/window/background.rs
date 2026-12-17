@@ -1,6 +1,6 @@
 //! Programs that an agent left running: a server, a watcher, a long job. They have no window and belong to no terminal, so nothing else shows them.
 use super::outside::{self, AGENTS, SHELLS};
-use crate::base::{home::user_folder, win::{self, Port, Processes}};
+use crate::base::{home::user_folder, text::is_chat_id, win::{self, Port, Processes}};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, io::{Read, Write}, net::{TcpStream, ToSocketAddrs}, path::Path, time::Duration};
 
@@ -18,6 +18,9 @@ pub struct Program {
     root: String,
     ports: Vec<Port>,
     memory: u64,
+    /// The chat and the session it was started from, as far as that is known.
+    chat: Option<String>,
+    session: Option<String>,
 }
 #[derive(Deserialize)]
 pub struct Which { pid: u32, began: String, root: String }
@@ -68,7 +71,10 @@ pub fn list(roots: &[String], keeper: Option<u32>) -> Vec<Program> {
         let began = win::started(pid)?;
         // commands of an agent come and go by themselves
         if ports.is_empty() && crate::base::now() - win::unix(began) < LASTS_MS { return None }
-        Some(Program { pid, began: began.to_string(), at: win::unix(began), runs, folder, root, ports, memory: win::load_in(pid, &all).map_or(0, |l| l.memory()) })
+        // Git Bash keeps what it was given to itself, so what it started is asked too
+        let given: Vec<_> = std::iter::once(pid).chain(all.under(pid)).take(12).map(|p| win::given(p, &["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "SHELLBAY_SESSION"])).collect();
+        let first = |i: usize| given.iter().find_map(|g| g[i].clone());
+        Some(Program { chat: first(0).or_else(|| first(1)).filter(|c| is_chat_id(c)), session: first(2), pid, began: began.to_string(), at: win::unix(began), runs, folder, root, ports, memory: win::load_in(pid, &all).map_or(0, |l| l.memory()) })
     }).collect();
     out.sort_by_key(|p| std::cmp::Reverse(p.at));
     out

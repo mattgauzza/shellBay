@@ -12,6 +12,7 @@ pub mod status;
 mod tunnels;
 
 use crate::{base::{asked::{codex_asked, request}, home, now, text::clean_line, types::*, win, wire::{self, Heard, Peer}}, re};
+pub use launch::agent_of;
 use pty::Pty;
 use reports::{Codex, Reports, last_words};
 use screen::{FEW, MANY, Said, Screen};
@@ -76,6 +77,8 @@ struct Keeper {
     sessions: Vec<Session>, live: HashMap<String, Live>, starting: HashMap<String, Starting>,
     /// Sessions whose folder is being looked at, with what was asked meanwhile, and what was found for the request being answered.
     looking: HashMap<String, Vec<(u64, Value)>>, looked: Option<actions::Looked>,
+    /// What a new session's agent is asked first, until it starts.
+    first: HashMap<String, String>,
     /// The last screen of sessions that ended but are still in the list, so an error stays readable.
     last: HashMap<String, (String, Size)>,
     held: Vec<(u64, String)>, runs: u64, save_failed: bool, quitting: bool,
@@ -120,7 +123,7 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -254,7 +257,8 @@ impl Keeper {
         self.last.remove(id);
         self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, ..s.clone() });
         let Some(s) = self.session(id).cloned() else { return };
-        let hooks = self.reports.files_for(s.agent, id);
+        let mut hooks = self.reports.files_for(s.agent, id);
+        if let (Ok(h), Some(r)) = (&mut hooks, self.first.remove(id)) { h.request = Some(r) }
         self.runs += 1;
         let (run, me) = (self.runs, self.me.clone());
         self.starting.insert(id.into(), Starting { run, size, waiting: vec![], early: vec![] });
@@ -272,7 +276,7 @@ impl Keeper {
                     let dir = home::homes().of_account(name).cloned().ok_or_else(|| format!("The Claude account \"{name}\" is not on this PC anymore"))?;
                     env.insert("CLAUDE_CONFIG_DIR".into(), dir.display().to_string());
                 }
-                env.extend(p.env.into_iter().chain([("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
+                env.extend(p.env.into_iter().chain([("SHELLBAY_SESSION", s.id.clone()), ("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
                 let (a, b, x, y) = (me.clone(), me.clone(), s.id.clone(), s.id.clone());
                 let pty = Pty::start(&p.file, &p.args, &cwd, &env, size, move |text| { let _ = a.send(Msg::Output { id: x.clone(), run, text }); }, move |code| { let _ = b.send(Msg::Over { id: y, run, code }); }).map_err(|e| e.to_string())?;
                 Ok((pty, p.chat))

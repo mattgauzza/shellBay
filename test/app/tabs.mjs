@@ -44,3 +44,48 @@ test('the header has a tab for each open session, and they stay when another pro
     p.close()
   } finally { app.killTree(); await endKeeper(home) }
 })
+
+test('the tabs of a project are marked as one group, and closing its page closes them all', async () => {
+  const home = newHome(), app = await launch(home)
+  try {
+    const p = await app.page(), dirs = ['shop', 'blog'].map((n) => path.join(home, n))
+    dirs.forEach((d) => fs.mkdirSync(d))
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const start = async (name, cwd) => { const id = await p.eval(`return (await bay.ask('create',{command:${JSON.stringify(STAY(name))},cwd:${JSON.stringify(cwd)}})).id`); await p.eval(`await bay.ask('rename',{id:'${id}',title:'${name}'})`) }
+    for (const [name, dir] of [['Cart', dirs[0]], ['Server', dirs[0]], ['Posts', dirs[1]]]) await start(name, dir)
+    const tabs = () => p.eval(`return [...document.querySelectorAll('.tab [role=tab]')].map(t=>t.innerText.trim()).join()`)
+    const press = (label) => p.eval(`document.querySelector('[role=tablist] [aria-label="${label}"]').click()`)
+    const name = (n) => p.eval(`[...document.querySelectorAll('.tabs .of')].find(b=>b.innerText.trim()==='${n}').click()`)
+    await until('all tabs', async () => await tabs() === 'Cart,Server,Posts')
+    // the line has one color for each project, and no gap inside one
+    const lines = await p.eval(`return [...document.querySelectorAll('.tabs > *')].map(e=>{const r=e.getBoundingClientRect(),l=getComputedStyle(e,'::before');return {color:l.backgroundColor,height:l.height,left:r.left+parseFloat(l.left),right:r.right-parseFloat(l.right)}})`)
+    assert.equal(lines.length, 5)
+    assert.ok(lines.every((l) => l.height === '2px'), JSON.stringify(lines))
+    assert.equal(new Set(lines.slice(0, 3).map((l) => l.color)).size, 1)
+    assert.notEqual(lines[0].color, lines[3].color)
+    assert.equal(lines[3].color, lines[4].color)
+    for (const i of [1, 2, 4]) assert.ok(lines[i].left <= lines[i - 1].right + 0.5, `a gap before ${i}`)
+    assert.ok(lines[3].left > lines[2].right + 3, 'room between two projects')
+    await name('shop')
+    await until('its page', () => p.eval(`return !!document.querySelector('[role=tablist] [aria-label="Close shop and its 2 tabs"]')`))
+    await sleep(300); await p.shot(path.join(shots, 'tabs-group.png'))
+    // programs that run are asked about first
+    await press('Close shop and its 2 tabs')
+    await until('the question', () => p.eval(`return /Close shop\\?/.test(document.querySelector('[role=dialog], dialog')?.innerText ?? '')`))
+    await p.shot(path.join(shots, 'tabs-close-all.png'))
+    await p.eval(`[...document.querySelectorAll('button')].find(b=>b.innerText==='Close all 2').click()`)
+    await until('only the other project', async () => await tabs() === 'Posts')
+    assert.equal(await p.eval(`return document.querySelector('.tab [aria-selected=true]')?.innerText.trim()`), 'Posts')
+    await p.eval(`[...document.querySelectorAll('.toast button')].find(b=>b.innerText==='Undo').click()`)
+    await until('both again', async () => await tabs() === 'Cart,Server,Posts')
+    // another project, closed with the middle button: what is on screen stays
+    await p.eval(`document.querySelectorAll('.tab [role=tab]')[1].click()`)
+    await until('the second tab', () => p.eval(`return document.querySelector('.tab [aria-selected=true]')?.innerText.trim()==='Server'`))
+    await p.eval(`[...document.querySelectorAll('.lead')][1].dispatchEvent(new MouseEvent('auxclick',{button:1,bubbles:true}))`)
+    await until('the question', () => p.eval(`return [...document.querySelectorAll('button')].some(b=>b.innerText==='Close it')`))
+    await p.eval(`[...document.querySelectorAll('button')].find(b=>b.innerText==='Close it').click()`)
+    await until('only shop', async () => await tabs() === 'Cart,Server')
+    assert.equal(await p.eval(`return document.querySelector('.tab [aria-selected=true]')?.innerText.trim()`), 'Server')
+    p.close()
+  } finally { app.killTree(); await endKeeper(home) }
+})

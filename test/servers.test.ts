@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { client, newHome, until } from './helpers.ts'
+import { alive, client, newHome, until } from './helpers.ts'
 
 process.env.SHELLBAY_SSH = path.join(import.meta.dirname, '../app/target/debug/examples/pretend_ssh.exe')
 const freePort = () => new Promise<number>((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as net.AddressInfo; s.close(() => r(port)) }) })
@@ -63,7 +63,11 @@ test('what a command prints is kept, ten thousand lines of it', async () => {
   const c = await client(newHome())
   try {
     const id = await c.start('1..12000 | % { "line $_" }')
-    await until('it to end', () => c.sessions.get(id)!.endedAt, 60_000)
+    // it once did not end in time, and nobody could tell why
+    await until('it to end', () => c.sessions.get(id)!.endedAt, 60_000).catch(async (e) => {
+      const { status, note } = c.sessions.get(id)!, pid = await c.ask('process', { id })
+      throw new Error(`${e.message}: ${status} ${note}, process ${pid} ${pid && alive(pid) ? 'runs' : 'is gone'}, the last it said: ${JSON.stringify((c.text.get(id) ?? '').slice(-200))}`)
+    })
     const lines = (await until('it to be kept', () => c.ask('output', { id }))).split('\n')
     assert.ok(lines.length >= 10_000 && lines.length < 10_200 && lines.at(-1) === 'line 12000', `${lines.length} ${lines.at(-1)}`)
   } finally { await c.quit() }

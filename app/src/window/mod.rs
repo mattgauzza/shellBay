@@ -10,7 +10,9 @@ mod open;
 mod outside;
 mod recent;
 pub mod says;
+pub mod schedule;
 mod servers;
+mod talks;
 mod tray;
 mod update;
 mod usage;
@@ -58,6 +60,7 @@ pub struct Shell {
     /// Agents in terminals outside shellBay.
     left: left::Left,
     helpers: helpers::Helpers,
+    talks: talks::Talks,
 }
 fn shell(app: &AppHandle) -> Arc<Shell> { app.state::<Arc<Shell>>().inner().clone() }
 fn text(v: Option<&Value>) -> &str { v.and_then(Value::as_str).unwrap_or("") }
@@ -75,7 +78,7 @@ pub fn run() {
     let app = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            left: left::Left::read(&at), helpers: helpers::Helpers::default(), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
+            left: left::Left::read(&at), helpers: helpers::Helpers::default(), talks: talks::Talks::default(), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -306,7 +309,7 @@ impl Shell {
             "popOut" => if self.session(text(a)).is_some_and(|s| s.open) { self.pop_out(format!("session={}", text(a)), b, scale) },
             "popProject" => { let key = project_key(text(a)); if self.list().iter().any(|s| s.open && project_key(&s.project_root) == key) { self.pop_out(format!("project={key}"), b, scale) } }
             "putBack" => self.windows.close(text(a)),
-            "installUpdate" => update::install(self),
+            "installUpdate" => { let s = shell(&self.app); tauri::async_runtime::spawn(async move { update::latest(s).await }); }
             _ => {}
         }
     }
@@ -318,6 +321,9 @@ fn still_there(all: &Value) -> Vec<Value> {
     all.as_array().into_iter().flatten().filter(|p| { let root = text(p.get("root")); *known.entry(root.to_lowercase()).or_insert_with(|| root.starts_with(r"\\") || root.starts_with("ssh://") || Path::new(root).is_dir()) }).cloned().collect()
 }
 async fn slow<T: serde::Serialize + Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<Value, Value> { work::spawn_blocking(f).await.map(|v| json!(v)).map_err(|_| json!({ "message": "That did not work" })) }
+
+/// The answer of something that can fail, or what went wrong.
+fn said(r: Result<Value, Value>) -> Result<Value, Value> { let mut v = r?; match v.get("Err") { Some(e) => Err(json!({ "message": e })), None => Ok(v["Ok"].take()) } }
 
 /// Things that have an answer.
 #[tauri::command]
@@ -397,6 +403,12 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             let ids: Vec<_> = args[0].as_array().into_iter().flatten().filter_map(Value::as_str).take(60).map(str::to_owned).collect();
             ids.into_iter().filter_map(|id| { let q = s.here(&id)?; let all = s.helpers.of(q.agent, q.chat_id.as_deref()?); (!all.is_empty()).then_some((id, all)) }).collect::<HashMap<_, _>>()
         }).await,
+        "schedule" => said(slow(schedule::list).await),
+        "saveTask" => said(slow(move || schedule::save(&args[0])).await),
+        "dropTask" => said(slow(move || schedule::drop(&id)).await),
+        "turnTask" => said(slow(move || schedule::turn(&id, args[1] == true)).await),
+        "runTask" => said(slow(move || schedule::run_now(&id)).await),
+        "talks" => slow(move || s.talks.among(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).take(100).map(str::to_owned).collect::<Vec<_>>())).await,
         "used" => slow(move || { let q = s.here(&id)?; s.files.used(&files::Asked { agent: q.agent, chat: q.chat_id, cwd: q.cwd }) }).await,
         "load" => {
             let pid = s.keeper.ask("process", json!({ "id": id }), WAIT).await?;

@@ -5,7 +5,7 @@ import type { Session } from '../shared/types.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
 import { SHORT, type Place } from './useProjects.ts'
 import { toldOf, toldOfPast, type Told } from './note.ts'
-import { Working } from './Agents.tsx'
+import { idOf, Links, Talking, Under, type Pair } from './Tree.tsx'
 import { portText } from './Programs.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { barelyMoved, letGoOutside, pressed } from './Tabs.tsx'
@@ -56,6 +56,8 @@ type Props = {
   helpers: Record<string, Helper[]> | null
   helper: string | null
   onHelper(s: Session, h: Helper | null): void
+  /** Chats that talk to each other. */
+  pairs: Pair[]
   /** Programs that run by themselves, by project. */
   programs: Map<string, Program[]>
   onPrograms(g: Place): void
@@ -70,7 +72,7 @@ type Props = {
 }
 
 /** Projects that are always listed. Those where something is open come on top of that. */
-const LISTED = 8, FOLDED = 'folded'
+const LISTED = 8, FOLDED = 'folded', MENU = ' menu'
 export const ELSEWHERE = { open: 'Idle', working: 'Working' }
 export const hostOf = (url: string) => { try { return new URL(url).host } catch { return null } }
 const isCommand = (c: Hit) => c.agent === 'command' || c.agent === 'shell'
@@ -87,9 +89,13 @@ const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3
 const COPY = <svg viewBox="0 0 16 16" aria-hidden><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.5v-1h-8v8h1" /></svg>
 
 export function Sidebar(p: Props) {
-  const left = (g: Place) => p.programs.get(g.key) ?? []
+  // a program is under what started it, when that is in the list
+  const here = p.places.flatMap((g) => g.sessions), there = p.places.flatMap((g) => g.outside)
+  const startedBy = (x: Program) => here.find((s) => x.chat && s.chatId === x.chat)?.id ?? (x.chat && there.some((c) => c.chatId === x.chat) ? x.chat : here.find((s) => s.id === x.session)?.id)
+  const owned = Map.groupBy([...p.programs.values()].flat(), startedBy), left = (g: Place) => (p.programs.get(g.key) ?? []).filter((x) => !startedBy(x))
+  const nameOf = (chat: string) => here.find((s) => s.chatId === chat)?.title ?? there.find((c) => c.chatId === chat)?.title
   const opened = (g: Place) => left(g).length > 0 || g.sessions.length > 0 || g.outside.length > 0 || working(g).length > 0
-  const flat = p.places.flatMap((g) => g.sessions), shown = p.places.filter((g, i) => opened(g) || (i < LISTED && g.past.length > 0)), movable = p.places.flatMap((g) => g.outside).filter((c) => !c.auto).length
+  const flat = here, shown = p.places.filter((g, i) => opened(g) || (i < LISTED && g.past.length > 0)), movable = there.filter((c) => !c.auto).length
   const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(FOLDED) ?? '[]') } catch { return [] } })
   const fold = (key: string) => setFolded((l) => { const now = l.includes(key) ? l.filter((k) => k !== key) : [...l, key]; localStorage.setItem(FOLDED, JSON.stringify(now)); return now })
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
@@ -120,6 +126,11 @@ export function Sidebar(p: Props) {
   /** Ctrl+C, while the list has the keyboard. */
   const copies = (t: Told | null) => (e: KeyboardEvent) => { if (t && e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); e.stopPropagation(); p.onNote(t) } }
 
+  const under = (id: string, title: string, s?: Session) => {
+    const all = s && p.helpers?.[s.id] || [], key = `under ${id}`
+    return <Under title={title} helpers={all} programs={owned.get(id) ?? []} shut={folded.includes(key)} onFold={() => fold(key)} now={p.helper} onOpen={(h) => s && p.onHelper(s, h)} onAll={() => s && p.onHelper(s, null)} program={p.program} onProgram={p.onProgram} />
+  }
+
   const item = (s: Session) => {
     if (p.renaming === s.id && !p.narrow) return (
       <input key={s.id} className="rename" aria-label="Session title" autoFocus defaultValue={s.title} onFocus={(e) => e.target.select()} onBlur={(e) => p.onRename(s.id, e.target.value)}
@@ -128,7 +139,7 @@ export function Sidebar(p: Props) {
     const told = toldOf(s)
     return (
       <div key={s.id} className="item">
-      <button data-session={s.id} aria-current={p.now === s.id} draggable className={`session ${dragged === s.id ? 'dragged' : ''}`}
+      <button data-session={s.id} data-chat={s.chatId ?? undefined} aria-current={p.now === s.id} draggable className={`session ${dragged === s.id ? 'dragged' : ''}`}
         {...(p.narrow && { title: `${s.title}, ${statusText(s).toLowerCase()}`, 'aria-label': `${s.title}, ${statusText(s)}` })}
         onClick={() => p.onPick(s.id)} onDoubleClick={() => p.onStartRename(s.id)}
         onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay', s.id); pressed(e); setDragged(s.id) }}
@@ -139,6 +150,7 @@ export function Sidebar(p: Props) {
           <span className="under"><span>{whatRuns(s)}{p.popped.includes(s.id) && ', in a separate window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
           {s.asked && s.status === 'working' && <span className="doing">{s.asked}</span>}
           {s.note && (s.status === 'needs-you' || s.status === 'quiet') && <span className="ask">{s.note}</span>}
+          <Talking chat={s.chatId} pairs={p.pairs} nameOf={nameOf} />
         </>}
       </button>
       {!p.narrow && (
@@ -148,16 +160,17 @@ export function Sidebar(p: Props) {
           <button className="icon" tabIndex={-1} onClick={() => p.onClose(s)} aria-label={`Close ${s.title}`} title="Close (Ctrl+Shift+W)"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
         </span>
       )}
-      {!p.narrow && p.helpers?.[s.id] && <Working all={p.helpers[s.id]} now={p.helper} onOpen={(h) => p.onHelper(s, h)} onAll={() => p.onHelper(s, null)} />}
+      {!p.narrow && under(s.id, s.title, s)}
       </div>
     )
   }
 
   const other = (c: RecentChat) => (
-    <button key={c.chatId} className="session out-one" aria-current={p.watched === c.chatId ? true : undefined} title={`Look at it in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onWatch(c)}>
+    <div key={c.chatId} className="item"><button data-chat={c.chatId} className="session out-one" aria-current={p.watched === c.chatId ? true : undefined} title={`Look at it in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onWatch(c)}>
       <i className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} /><b>{c.title}</b>
       <span className="under"><span>{agentName(c)}, {c.place === 'app' ? 'in the Claude app' : 'another terminal'}</span>{p.opening === c.chatId ? OPENING : <em className={c.elsewhere}>{ELSEWHERE[c.elsewhere ?? 'open']}</em>}</span>
-    </button>
+      <Talking chat={c.chatId} pairs={p.pairs} nameOf={nameOf} />
+    </button>{under(c.chatId, c.title)}</div>
   )
   const past = (c: Hit) => (
     <button key={c.chatId} className="session past-one" title={`${isCommand(c) ? 'Run again' : 'Continue'} in ${c.cwd}${c.asked ? `\n\nYou said: ${c.asked.slice(0, 300)}` : ''}`} onClick={() => p.onOpen(c)} onContextMenu={(e) => p.onPastMenu(e, c)} onKeyDown={copies(toldOfPast(c))}>
@@ -165,6 +178,8 @@ export function Sidebar(p: Props) {
     </button>
   )
 
+  /** Only the icons of the menu. */
+  const bare = p.narrow || folded.includes(MENU)
   const menu: { name: string; keys?: string; icon: ReactNode; on?: boolean; go(): void }[] = [
     { name: 'New session', keys: 'Ctrl+Shift+N', icon: icon(<path d="M8 2.5v11M2.5 8h11" />), go: () => p.onNew() },
     ...ALL.map((x) => ({ name: PAGES[x].name, keys: PAGES[x].keys, icon: PAGES[x].icon, on: p.page === x, go: () => p.onPage(x) }))
@@ -177,17 +192,19 @@ export function Sidebar(p: Props) {
           <svg viewBox="0 0 16 16" aria-hidden><rect x="1.5" y="2.5" width="13" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
         </button>
       </div>
-      <div className="menu">
+      <div className={`menu ${!p.narrow && folded.includes(MENU) ? 'small' : ''}`}>
         {menu.map((m) => (
-          <button key={m.name} className={p.narrow ? 'icon wide' : ''} aria-current={m.on ? 'page' : undefined} onClick={m.go} title={p.narrow || m.keys ? `${m.name}${m.keys ? ` (${m.keys})` : ''}` : undefined} {...(p.narrow && { 'aria-label': m.name })}>
-            {m.icon}{!p.narrow && <span>{m.name}</span>}
+          <button key={m.name} className={bare ? 'icon wide' : ''} aria-current={m.on ? 'page' : undefined} onClick={m.go} title={bare || m.keys ? `${m.name}${m.keys ? ` (${m.keys})` : ''}` : undefined} {...(bare && { 'aria-label': m.name })}>
+            {m.icon}{!bare && <span>{m.name}</span>}
           </button>
         ))}
+        {!p.narrow && <button className="icon wide turn-menu" aria-expanded={!bare} aria-label={bare ? 'Show the menu' : 'Make the menu small'} title={bare ? 'Show the menu' : 'Make the menu small'} onClick={() => fold(MENU)}>{icon(<path d={bare ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} />)}</button>}
       </div>
       {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
       {!p.narrow && p.cut > 0 && <button className="reopen" disabled={!!p.opening} onClick={p.onCut}>Reopen the {p.cut === 1 ? 'session' : `${p.cut} sessions`} you had open</button>}
       {!p.narrow && movable > 0 && <button className="gather" title="Move these chats into shellBay" onClick={p.onGather}>Bring in {movable} from other terminals</button>}
       <nav ref={nav}>
+        {!p.narrow && p.pairs.length > 0 && <Links pairs={p.pairs} list={nav} />}
         {(p.narrow ? p.places.filter((g) => g.sessions.length) : shown).map((g) => {
           const shut = !p.narrow && folded.includes(g.key), on = p.shown === g.key || g.sessions.some((s) => s.id === p.now)
           return (
@@ -204,7 +221,7 @@ export function Sidebar(p: Props) {
               {!shut && g.sessions.map(item)}
               {!p.narrow && !shut && <>
                 {left(g).slice(0, 3).map((x) => (
-                  <button key={x.began + x.pid} className="session out-one" aria-current={p.program === x.began + x.pid ? true : undefined} title={`See what it prints. It runs in the background in ${x.folder}`} onClick={() => p.onProgram(x)}>
+                  <button key={idOf(x)} className="session out-one" aria-current={p.program === idOf(x) ? true : undefined} title={`See what it prints. It runs in the background in ${x.folder}`} onClick={() => p.onProgram(x)}>
                     <i className="dot running" /><b>{x.runs}</b><span className="under"><span>In the background</span><em>{portText(x)}</em></span>
                   </button>
                 ))}

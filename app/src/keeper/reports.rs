@@ -77,7 +77,7 @@ impl Reports {
             let hook = json!([{ "hooks": [{ "type": "http", "url": format!("{base}/{id}"), "headers": { "x-shellbay": key }, "timeout": 2 }] }]);
             let file = dir.join("claude.json");
             fs::write(&file, json!({ "hooks": CLAUDE.iter().map(|e| (e.to_string(), hook.clone())).collect::<Map<_, _>>() }).to_string())?;
-            return Ok(Hooks { claude_settings: Some(file.display().to_string()), copilot_plugin: None });
+            return Ok(Hooks { request: None, claude_settings: Some(file.display().to_string()), copilot_plugin: None });
         }
         // A Copilot hook that fails can block the agent's tool, so this always succeeds.
         let command = |e: &str| format!("try {{ [Console]::InputEncoding = [Text.UTF8Encoding]::new($false); $b = [Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd()); Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 -Method Post -Uri '{base}/{id}/{e}' -Headers @{{ 'x-shellbay' = '{key}' }} -ContentType 'application/json' -Body $b | Out-Null }} catch {{ }}; exit 0");
@@ -88,7 +88,7 @@ impl Reports {
         }).collect::<Map<_, _>>();
         fs::write(dir.join("plugin.json"), json!({ "name": "shellbay", "version": "1.0.0", "description": "Tells shellBay when this session needs you", "hooks": "hooks.json" }).to_string())?;
         fs::write(dir.join("hooks.json"), json!({ "version": 1, "hooks": hooks }).to_string())?;
-        Ok(Hooks { claude_settings: None, copilot_plugin: Some(dir.display().to_string()) })
+        Ok(Hooks { request: None, claude_settings: None, copilot_plugin: Some(dir.display().to_string()) })
     }
     pub fn forget(&self, id: &str) {
         if self.keys.lock().unwrap().remove(id).is_some() { let _ = fs::remove_dir_all(self.root.join(id)); }

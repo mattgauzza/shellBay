@@ -27,7 +27,7 @@ impl Keeper {
     /// The folder a request needs, and the chat another terminal has to let go of.
     fn needs(&self, m: &Value) -> Option<(String, Option<String>)> {
         let (s, command) = match text(m, "t") {
-            "create" if !m["server"].is_string() => {
+            "create" | "task" if !m["server"].is_string() => {
                 let agent = agent_of(text(m, "command"));
                 (m["chatId"].as_str().and_then(|c| self.sessions.iter().find(|x| agent.chats() && x.agent == agent && x.chat_id.as_deref() == Some(c))), text(m, "command"))
             }
@@ -35,7 +35,7 @@ impl Keeper {
             _ => return None,
         };
         if s.is_some_and(|s| s.remote.is_some() || self.runs(&s.id)) { return None }
-        let own = text(m, "t") != "create" || s.is_none();
+        let own = !matches!(text(m, "t"), "create" | "task") || s.is_none();
         let cwd = Some(text(m, "cwd")).filter(|c| own && !c.is_empty()).map(str::to_owned).or_else(|| s.map(|s| s.cwd.clone())).unwrap_or_default();
         let chat = match s { Some(s) => s.chat_id.clone().filter(|_| s.started), None => m["chatId"].as_str().map(str::to_owned) };
         let sure = m["take"] == true && agent_of(command) == Agent::Claude && (s.is_none() || m["confirm"] == true || !skips_permissions(command));
@@ -61,7 +61,8 @@ impl Keeper {
             "quit" => { self.quit(); return Ok(Value::Null) }
             // a newer version takes over once nothing would be cut off
             "retire" => { let free = self.live.is_empty() && self.starting.is_empty() && !self.tunnels.would_stay_off(); if free { self.quit() } return Ok(json!(free)) }
-            "create" => return self.create(m),
+            // a task is named apart, so that an older keeper, which would leave out what to ask, refuses it
+            "create" | "task" => return self.create(m),
             "process" => return Ok(json!(self.live.get(&id).map(|l| l.pty.pid))),
             "output" => return Ok(json!(saved::screen(&self.home, &id).map(|s| s.text))),
             "save-tunnel" => return done(self.tunnels.put(Tunnel { id, host: text(m, "host").into(), port: m["port"].as_u64().and_then(|n| n.try_into().ok()).unwrap_or(0), to: text(m, "to").into(), auto: m["auto"] == true })),
@@ -131,6 +132,12 @@ impl Keeper {
             return self.reopen(&there, &m);
         }
         let Place { cwd, project, root: project_root } = self.place(text(m, "cwd"))?;
+        // a task that runs at set times takes the place of its last run, and waits while that one is not done
+        if let Some(s) = m["after"].as_str().and_then(|i| self.session(i)).filter(|s| s.open).cloned() {
+            if self.runs(&s.id) && matches!(s.status, Status::Working | Status::Running | Status::Quiet) { return refuse("The last run is still going") }
+            if self.runs(&s.id) && s.status == Status::NeedsYou { return refuse("The last run is waiting for you") }
+            self.act(0, &json!({ "t": "close", "id": s.id }))?;
+        }
         let title = match agent { Agent::Shell => "PowerShell".into(), Agent::Command => clean_line(&command, 80), Agent::Claude => "Claude".into(), Agent::Codex => "Codex".into(), Agent::Copilot => "Copilot".into() };
         let order = self.sessions.iter().map(|x| x.order).max().unwrap_or(0).max(0) + 1;
         let mut s = Session { id: uuid::Uuid::new_v4().to_string(), agent, command, cwd, project, project_root, title, status: Status::Idle, created_at: now(), order, open: true, ..Session::default() };
@@ -148,6 +155,9 @@ impl Keeper {
             if crate::base::home::homes().of_account(name).is_none() { return refuse("That Claude account is not on this PC") }
             s.account = Some(name.into());
         }
+        let (prompt, name) = (text(m, "prompt").trim(), clean_line(text(m, "title"), 80));
+        if !resume && !name.is_empty() { (s.title, s.title_by) = (name, TitleBy::User) }
+        if !resume && agent.chats() && !prompt.is_empty() { s.asked = request(prompt); self.first.insert(s.id.clone(), prompt.into()); }
         let id = s.id.clone();
         self.tell(&json!({ "t": "session", "session": s }));
         self.sessions.push(s);
