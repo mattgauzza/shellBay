@@ -442,7 +442,11 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .reading-view pre { margin: 0; padding: 12px 14px; border-radius: 6px; background: var(--side); overflow-x: auto; font: 13px/1.5 'Cascadia Mono', Consolas, monospace }
 .reading-view pre code { padding: 0; background: none; font: inherit }
 .reading-view table { display: block; overflow-x: auto; border-collapse: collapse }
-.reading-view :is(th, td) { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left }
+.reading-view :is(th, td) { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; hyphens: none }
+.reading-view th { border-bottom-color: var(--edge); font-weight: 600; white-space: nowrap }
+/* a short cell, such as a number or one word, stays on one line */
+.reading-view td:not(:has(br)) { min-width: 3ch }
+.reading-view td :is(code, a) { overflow-wrap: anywhere }
 .reading-view blockquote { margin-left: 0; padding-left: 14px; border-left: 2px solid var(--edge); color: var(--soft) }
 .steps { margin: 8px 0 14px; color: var(--soft); font-size: 14px }
 .steps summary { cursor: pointer }
@@ -475,8 +479,9 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .reading-view .from[open] { padding-bottom: 4px; border-bottom: 1px solid var(--line) }
 .reading-view .from > :is(p, ul, ol, pre) { margin: 10px 0 }
 .reading-view { position: relative }
-.reading-view > .to-end { position: absolute; left: 50%; bottom: 14px; display: grid; place-items: center; width: 34px; min-height: 34px; margin-left: -17px; padding: 0; border-radius: 50%; background: var(--on); box-shadow: 0 2px 10px rgb(10 18 24 / .5); z-index: 2 }
-.reading-view:has(> .composer) > .to-end { bottom: 128px }
+.reading-view .to-end { position: absolute; left: 50%; bottom: 14px; display: grid; place-items: center; width: 34px; min-height: 34px; margin-left: -17px; padding: 0; border-radius: 50%; background: var(--on); box-shadow: 0 2px 10px rgb(10 18 24 / .5); z-index: 2 }
+.reading-view > .below { position: relative; flex: none; display: flex; flex-direction: column }
+.reading-view > .below > .to-end { bottom: calc(100% + 10px) }
 .to-end svg, .composer svg { width: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
 
 /* a chat to write in. Its terminal stays behind it at the same size */
@@ -704,9 +709,8 @@ input[role=switch]:disabled { opacity: .45 }
 .project-page section > h2, .project-page section > header { min-height: 34px; align-content: center }
 .project-page section > header { margin-bottom: 8px; flex-wrap: wrap }
 .project-page section > header input { flex: 0 1 240px; min-width: 120px; height: 32px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 16px; background: var(--term) }
-.project-page .starts { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px; max-width: 1180px; padding: 14px 16px; border-radius: 10px; background: var(--on) }
-.project-page .starts h2 { margin: 0 8px 0 0; padding: 0; color: var(--text) }
-.project-page .starts > button { align-self: center }
+.project-page .starts { max-width: 1180px; padding: 14px 16px; border-radius: 10px; background: var(--on) }
+.project-page .starts h2 { padding: 0; color: var(--text) }
 .halves { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 0 24px; align-items: start; max-width: 1180px }
 .project-page .card { padding: 8px }
 .project-page .none { margin: 0; padding: 8px; color: var(--soft) }
@@ -888,3 +892,40 @@ body:has(.toast) .ask-page { padding-bottom: 76px }
 @keyframes lap-in { from { transform: translateY(-11.500px) scaleY(.15); animation-timing-function: cubic-bezier(.35, .25, .4, 1) } 44%, to { transform: translateY(-.4px) scaleY(.98) } }
 @keyframes lap-sink { 0% { opacity: 0 } 15%, 38% { opacity: 1; stroke-width: 1.4 } 66%, 100% { opacity: 0; stroke-width: .5 } }
 @media (prefers-reduced-motion: reduce) { .lap path:last-child { display: none } .lap path:nth-child(2) { animation: none; transform: translateY(-5px) scaleY(.6) } }
+.reading-view button.code-file { font: inherit; text-align: left; overflow-wrap: anywhere }
+.reading-view button.code-file code { color: var(--blue); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--blue) 50%, transparent) }
+/* Ctrl+F in a chat */
+.reading-view > .find { position: absolute; top: 10px; right: 22px; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--side); box-shadow: 0 6px 20px #0006 }
+.find input { width: 240px; height: 34px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--term); color: var(--text); font: inherit; font-size: 14px; user-select: text }
+.find input:focus-visible { outline: none; border-color: var(--blue) }
+.find .found { padding: 0 8px; color: var(--soft); font-size: 13px; white-space: nowrap }
+.find .icon { min-height: 32px; border-radius: 8px }
+.find .icon:hover:enabled { background: var(--on) }
+.find .icon svg { width: 16px; fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+.find .icon:disabled svg { stroke: var(--soft); opacity: .5 }
+::highlight(find) { background-color: #7a5d0f; color: var(--text) }
+::highlight(find-now) { background-color: #f2b940; color: #13202a }
+/* what a session starts with, as tiles */
+.launchers { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 8px; width: 100% }
+.launch { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 12px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--side); color: var(--text); text-align: left; cursor: pointer }
+.launch:hover:not(:disabled) { border-color: var(--edge); background: color-mix(in srgb, var(--by, var(--edge)) 10%, var(--side)) }
+.launch > span { display: flex; flex-direction: column; min-width: 0 }
+.launch b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.launch small { color: var(--soft); font: 12px/1.4 'Cascadia Mono', Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.launch .mark { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--by, var(--edge)); color: var(--term); font: 700 15px/1 'Hanken Grotesk Variable', 'Segoe UI', sans-serif; font-style: normal }
+.launch .mark.plain { border: 1px solid var(--edge); background: transparent; color: var(--soft); font: 600 12px/1 'Cascadia Mono', Consolas, monospace }
+.launch.plain { background: transparent; border: 1px dashed var(--edge) }
+.launch.plain small { font-family: inherit; font-size: 12px }
+/* agents and the rest are apart */
+.launchers .first-plain { grid-column-start: 1 }
+.launchers .first-plain ~ .launch.plain:not(.first-plain) { grid-column-start: auto }
+.launchers.choice input { position: absolute; opacity: 0; pointer-events: none }
+.launchers.choice .launch:has(input:checked) { border: 1px solid var(--text); background: color-mix(in srgb, var(--by, var(--edge)) 16%, var(--side)) }
+[data-keys] .launchers.choice .launch:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px }
+.project-page .starts { display: grid; gap: 10px }
+.project-page .starts h2 { margin: 0 }
+dialog .launchers { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+dialog .launchers { margin: 4px 0 6px }
+.settings .renew { padding: 16px 18px; border: 1px solid var(--edge); border-radius: 10px; background: var(--side) }
+.settings .renew p { max-width: 70ch; margin: 6px 0 12px; color: var(--soft) }
+.at-work .helping { margin-left: 14px; font-size: 13px }

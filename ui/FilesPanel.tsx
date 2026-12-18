@@ -101,9 +101,9 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
         <div className="scroll">
           {agent && (
             <section className="to-you">
-              <h3>For you to look at</h3>
+              <h3>Mentioned in the chat</h3>
               {view.shown.map(forYou)}
-              {!view.shown.length && <p>Pictures, documents and builds the agent tells you about show up here.</p>}
+              {!view.shown.length && <p>Pictures, documents and builds the agent mentions show up here, so you can open them.</p>}
             </section>
           )}
           <Part key={`${id} edited`} name="Changed by the agent" rows={view.edited} row={row} />

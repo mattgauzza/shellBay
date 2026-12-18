@@ -21,12 +21,19 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
   // null in a copy that is not installed
   const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [chat, setChat] = useState(() => allAsChat()), [looked, setLooked] = useState('')
   // null until it is known. An older part of shellBay that still runs does not know it at all
-  const [goesOn, setGoesOn] = useState<Record<string, boolean> | 'old' | null>(null)
+  const [goesOn, setGoesOn] = useState<Record<string, boolean> | 'old' | null>(null), [age, setAge] = useState<{ version: string; old: boolean } | null>(null)
   useColors()
   const resumes = (o: object = {}) => void bay.ask('resumes', o).then(setGoesOn, () => setGoesOn('old'))
-  useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}); resumes() }, [hidden])
+  useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}); resumes(); void bay.keeperAge().then(setAge, () => {}) }, [hidden])
   return (
     <div className="page settings" hidden={hidden}>
+      {age?.old && (
+        <section className="renew">
+          <h2>Your sessions run on an older version</h2>
+          <p>The part of shellBay that keeps your sessions running is still version {age.version}, so fixes since then are not working yet. Restarting it ends every session. Chats continue where they stopped when it starts again, and shells open in their folder.</p>
+          <button className="main" onClick={() => bay.renewKeeper()}>Restart it and continue the chats</button>
+        </section>
+      )}
       <section>
         <h2>When it starts</h2>
         <div className="options">
@@ -48,7 +55,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
       </section>
       <section>
         <h2>Continue when a usage limit resets</h2>
-        {goesOn === 'old' && <p className="note">This needs a restart of shellBay. When your sessions can end, choose "Quit and end all sessions" from its icon near the clock and open it again.</p>}
+        {goesOn === 'old' && <p className="note">This needs the restart at the top of this page.</p>}
         <div className="options">{GOES_ON.map(([agent, name, why]) => <Line key={agent} name={name} why={why}><Switch on={goesOn && goesOn !== 'old' ? goesOn[agent] ?? true : null} set={(on) => resumes({ agent, on })} /></Line>)}</div>
       </section>
       <section>

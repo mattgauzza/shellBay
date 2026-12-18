@@ -41,7 +41,7 @@ test('Servers have sessions and port forwards, and Live terminals lists what run
     await p.key('Ctrl+Shift+N')
     await until('the form', () => p.eval(`return document.querySelectorAll('dialog option').length>=4`))
     await fill('Where', 'box')
-    await p.eval(`[...document.querySelectorAll('dialog .kinds label')].find(l=>l.innerText==='Claude').click()`)
+    await p.eval(`[...document.querySelectorAll('dialog .launchers label')].find(l=>l.querySelector('b').innerText==='Claude').click()`)
     await fill('Folder on the server', '~/app')
     await p.shot(path.join(shots, 'new-remote.png'))
     await click('Start', 'dialog')

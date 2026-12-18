@@ -4,9 +4,9 @@ import { ProjectSettings } from './ProjectSettings.tsx'
 import type { About, Hit, Program } from '../shared/bridge.ts'
 import { Programs } from './Programs.tsx'
 import { Marked } from './Past.tsx'
-import { Review } from './Review.tsx'
 import { Elsewhere, Here, type Opens } from './Rows.tsx'
 import { ago, hostOf } from './Sidebar.tsx'
+import { Launchers, type Tile } from './Launch.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { OTHER_AGENTS, agentName } from './store.ts'
 import { useHistory } from './useHistory.ts'
@@ -28,14 +28,16 @@ type Props = Opens & {
   /** Asks what to run. */
   onNew(folder: string): void
   onOpen(c: Hit): void; onMore(root: string): void; onGather(): void; onError(text: string): void
+  /** Shows what changed since the last commit. */
+  onReview(folder: string): void
 }
 const EVERY_MS = 15_000, SAVE_MS = 600
 const AGENTS = [['claude', 'Claude'], ['codex', 'Codex'], ['copilot', 'Copilot']] as const
 
 /** Everything about one project: what is open, what was before, and ways to start. */
-export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, onPrograms, onProgram, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError }: Props) {
+export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, onPrograms, onProgram, installed, opening, onStart, onNew, onPick, onWatch, onShow, onOpen, onMore, onGather, onError, onReview }: Props) {
   const far = of.root.startsWith('ssh://'), folder = of.folder || of.root
-  const [about, setAbout] = useState<About | null | undefined>(undefined), [accounts, setAccounts] = useState<string[]>([]), [text, setText] = useState(''), [reviewing, setReviewing] = useState(false), [setting, setSetting] = useState(false), [starting, setStarting] = useState(false)
+  const [about, setAbout] = useState<About | null | undefined>(undefined), [accounts, setAccounts] = useState<string[]>([]), [text, setText] = useState(''), [setting, setSetting] = useState(false), [starting, setStarting] = useState(false)
   useEffect(() => { void bay.accounts().then(setAccounts, () => {}) }, [])
   useEffect(() => {
     if (hidden || far) return
@@ -64,7 +66,6 @@ export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, 
   useColors()
   const key = of.root.toLowerCase(), color = colorsOf([key]).get(key)
   if (setting && !hidden) return <ProjectSettings root={of.root} name={of.name} onClose={() => setSetting(false)} onError={onError} />
-  if (reviewing && !hidden) return <Review of={folder} back="Back to the project" onClose={() => setReviewing(false)} />
   return (
     <div className="page project-page" hidden={hidden} style={{ '--group': color } as CSSProperties}>
       <header>
@@ -77,10 +78,12 @@ export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, 
       {gone ? <p className="error" role="alert">This folder is gone, so nothing can start in it. What was done here is below.</p> : (
         <section className="starts" aria-label="Start new">
           <h2>Start new</h2>
-          {!far && AGENTS.filter(([c]) => installed[c]).flatMap(([c, name]) => [undefined, ...(c === 'claude' ? accounts : [])].map((a) => <button key={c + a} className="main" disabled={starting} onClick={() => void start(c, a)}>{name}{a && ` ${a}`}</button>))}
-          {!far && OTHER_AGENTS.filter(([c]) => installed[c]).map(([c, name]) => <button key={c} className="main" disabled={starting} onClick={() => void start(c)}>{name}</button>)}
-          {!far && <button disabled={starting} onClick={() => void start('')}>PowerShell</button>}
-          <button onClick={() => onNew(far ? of.root : folder)}>{far ? 'New session' : 'Something else'}</button>
+          <Launchers busy={starting} onStart={(t) => t.key === 'other' ? onNew(far ? of.root : folder) : void start(t.key === 'shell' ? '' : t.key.split(' ')[0], t.key.split(' ')[1] || undefined)} tiles={[
+            ...(far ? [] : AGENTS.filter(([c]) => installed[c]).flatMap(([c, name]) => [undefined, ...(c === 'claude' ? accounts : [])].map((a): Tile => ({ key: `${c} ${a ?? ''}`, name: a ? `${name} ${a}` : name, sub: a ? `${c} · ${a} account` : c, agent: c })))),
+            ...(far ? [] : OTHER_AGENTS.filter(([c]) => installed[c]).map(([c, name]): Tile => ({ key: c, name, sub: c, agent: c }))),
+            ...(far ? [] : [{ key: 'shell', name: 'PowerShell', sub: 'A terminal here', plain: true, mark: '>_' }]),
+            { key: 'other', name: far ? 'New session' : 'Something else', sub: far ? 'On the server' : 'Type any command', plain: true }
+          ]} />
         </section>
       )}
       <WasOpen all={cut} project opening={opening} onChoose={onCut} onAll={onReopenAll} />
@@ -132,7 +135,7 @@ export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, 
             )}
             {git && (
               <section>
-                <header><h2>{git.changed ? <>Not committed <span className="lines">{!!git.added && <ins>+{git.added}</ins>} {!!git.removed && <del>-{git.removed}</del>}</span></> : 'Everything is committed'}</h2>{git.changed > 0 && <button onClick={() => setReviewing(true)}>Review {git.changed} {git.changed === 1 ? 'file' : 'files'}</button>}</header>
+                <header><h2>{git.changed ? <>Not committed <span className="lines">{!!git.added && <ins>+{git.added}</ins>} {!!git.removed && <del>-{git.removed}</del>}</span></> : 'Everything is committed'}</h2>{git.changed > 0 && <button onClick={() => onReview(folder)}>Review {git.changed} {git.changed === 1 ? 'file' : 'files'}</button>}</header>
                 {git.commits.length > 0 && <div className="card"><h4>Last commits</h4>{git.commits.map((c, i) => <p key={i} className="commit" title={c.text}><span>{c.text}</span><em>{ago(c.at)}</em></p>)}</div>}
               </section>
             )}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LaunchChoice, type Tile } from './Launch.tsx'
 import type { OtherTask, Project, Scheduled, Task } from '../shared/bridge.ts'
 import { Dialog } from './Dialog.tsx'
 import { ProjectPicker } from './ProjectPicker.tsx'
@@ -49,9 +50,10 @@ function Edit({ first, known, onSaved, onClose }: { first: Task; known: Project[
     <Dialog label={first.title ? 'Change the task' : 'New task'} onClose={onClose}>
       <form className="tasks" onSubmit={(e) => { e.preventDefault(); void save() }}>
         <h2>{first.title ? 'Change the task' : 'New task'}</h2>
-        <div className="kinds" role="radiogroup" aria-label="What to run">
-          {[...Object.entries(KINDS), ['', OTHER]].map(([k, name]) => <label key={name}><input type="radio" name="kind" checked={kind === k} onChange={() => { setKind(k); set({ command: k }) }} /><span>{name}</span></label>)}
-        </div>
+        <LaunchChoice label="What to run" chosen={kind || 'other'} onChoose={(x) => { const k = x.key === 'other' ? '' : x.key; setKind(k); set({ command: k }) }} tiles={[
+          ...Object.entries(KINDS).map(([k, name]): Tile => ({ key: k, name, sub: k, agent: k })),
+          { key: 'other', name: OTHER, sub: 'Any command you type', plain: true }
+        ]} />
         {kind ? <label className="field">What it should do<textarea data-first value={t.prompt} maxLength={6000} placeholder="Run the tests and fix what fails" onChange={(e) => set({ prompt: e.target.value })} /></label>
           : <label className="field">Command<input data-first value={t.command} spellCheck={false} placeholder="npm run report" onChange={(e) => set({ command: e.target.value })} /></label>}
         <label className="field">Name<input value={t.title} maxLength={80} placeholder={(kind ? t.prompt : t.command).trim().slice(0, 60) || 'Nightly tests'} onChange={(e) => set({ title: e.target.value })} /></label>

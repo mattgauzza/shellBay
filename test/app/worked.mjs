@@ -35,7 +35,7 @@ test('The home page shows how long each agent worked, and agents on this PC are 
 
     // what is on this PC is offered, also in the window that asks what to run
     await p.eval(`[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='New session').click()`)
-    await until('the agents', () => p.eval(`const t=[...document.querySelectorAll('.sheet .kinds span')].map(s=>s.innerText);return t.includes('Antigravity')&&t.includes('Qwen')&&!t.includes('Aider')`))
+    await until('the agents', () => p.eval(`const t=[...document.querySelectorAll('.sheet .launchers b')].map(s=>s.innerText);return t.includes('Antigravity')&&t.includes('Qwen')&&!t.includes('Aider')`))
     await p.shot(path.join(shots, 'agents.png'))
     await p.key('Escape')
 

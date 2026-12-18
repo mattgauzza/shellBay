@@ -1,6 +1,6 @@
 {
   "name": "shellbay",
-  "version": "0.2.23",
+  "version": "0.2.24",
   "private": true,
   "type": "module",
   "description": "Run all your command line tools & agents in one window",

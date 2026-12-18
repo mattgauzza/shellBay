@@ -25,7 +25,7 @@ test('a task is put in Windows’ schedule, runs as a session, and can be turned
     await press('New task'); await until('the box', () => p.eval(`return !!document.querySelector('dialog textarea')`))
     await press('Add', 'dialog'); await until('what is missing', async () => /Say what it should do/.test(await p.eval(`return document.querySelector('dialog .error')?.innerText ?? ''`)))
     await p.shot(path.join(shots, 'schedule-new.png'))
-    await p.eval(`[...document.querySelectorAll('dialog .kinds label')].find(l=>l.innerText.trim()==='Other command').querySelector('input').click()`)
+    await p.eval(`[...document.querySelectorAll('dialog .launchers label')].find(l=>l.querySelector('b').innerText==='Other command').querySelector('input').click()`)
     await until('the command', () => p.eval(`return !!document.querySelector('dialog input[placeholder="npm run report"]')`))
     await type('dialog input[placeholder="npm run report"]', 'echo made-by-schedule')
     await type('dialog input[maxlength="80"]', 'Nightly report')

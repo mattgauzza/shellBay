@@ -60,7 +60,9 @@ test('A question goes to a website in a tab, which cannot reach shellBay', async
     await until('the note in view', () => p.eval(`const t=document.querySelector('.toast'),a=window.sites.filter(a=>a[0]==='place').at(-1)?.[2];return !!t&&!!a&&(a.y+a.height)/devicePixelRatio<=t.getBoundingClientRect().top`))
     assert.equal(await p.eval(`return window.copied`), 'write a short thank you email')
     await item('Home'); await until('it to be away', async () => (await last()) === null)
-    const n = seen.length; await sleep(300); await item('Quick ask'); await sleep(800)
+    // what was still loading is let finish first
+    let n = -1; await until('the loads to settle', async () => { const was = seen.length; await sleep(600); return was === seen.length && (n = was, true) })
+    await item('Quick ask'); await sleep(800)
     assert.equal(seen.length, n, 'going back to it does not load it again')
     p.close()
   } finally { app.killTree(); server.close(); delete process.env.SHELLBAY_SITE; await endKeeper(home) }

@@ -86,7 +86,7 @@ try {
     line(now, { type: 'ai-title', aiTitle: scenes.cart.title })].join('\n') + '\n')
   await p.eval(`document.querySelector('[data-session="${cart}"]').click()`)
   await p.eval(`if(!document.querySelector('.files'))document.querySelector('[aria-label="Files"]').click()`)
-  await until('the files', async () => /For you to look at\s+[\s\S]*order-differences\.csv/.test(await p.text()))
+  await until('the files', async () => /Mentioned in the chat\s+[\s\S]*order-differences\.csv/.test(await p.text()))
   await shot('app.png')
   await click('Review', '.files'); await until('the changes', async () => /const cents|Nothing has changed/.test(await p.eval(`const b=[...document.querySelectorAll('.review .file')].find(b=>b.innerText.startsWith('total.ts'));b?.click();return document.querySelector('main').innerText`))); await shot('review.png')
   await click('History', '.menu'); await until('the chats', async () => /Checkout page copy[\s\S]*Tide table/.test(await p.eval(`return document.querySelector('.history').innerText`)))

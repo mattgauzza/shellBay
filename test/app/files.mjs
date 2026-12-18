@@ -25,7 +25,7 @@ test('the files panel follows the session on screen, and the list shows commands
     await p.eval(`const c=[...document.querySelectorAll('aside .past-one')].find(b=>b.innerText.includes('Fix cart total'));c.click()`)
     await until('the panel', async () => /Changed by the agent[\s\S]*total\.ts/.test(await panel())).catch(async (e) => { throw new Error(`${e.message}, which showed: ${await panel()} ### ${await p.text()}`) })
     const text = await panel()
-    assert.match(text, /Files 1[\s\S]*For you to look at\s+new cart\.png/)
+    assert.match(text, /Files 1[\s\S]*Mentioned in the chat\s+new cart\.png/)
     assert.equal(await p.eval(`return document.querySelectorAll('.for-you.new [aria-label=New]').length`), 1, 'it was not opened yet')
     assert.match(await p.eval(`return bay.view(document.querySelector('[data-session]').dataset.session,${JSON.stringify(total)})`), /cannot be opened/, 'code is not opened this way')
     assert.match(text, /Branch: fix\/cart-rounding/); assert.match(text, /Changes \+4 -1/); assert.match(text, /Review/); assert.match(text, /Read\s*1/); assert.doesNotMatch(text, /validate\.ts|notes\.md/, 'what matters less is folded')

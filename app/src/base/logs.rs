@@ -188,6 +188,9 @@ mod tests {
         assert!(said(Agent::Claude, &format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","content":"{other}"}}]}}}}"#)).is_empty());
         assert!(said(Agent::Codex, "broken \"type\":\"message\"").is_empty());
         // pictures that were sent, as each agent writes them down
+        // Claude puts what was pasted between tags
+        assert_eq!(said(Agent::Claude, r#"{"type":"user","message":{"content":"\n\n<pasted_content id=\"3aa0\">\nOne wrong call\n\nInsomnia\n</pasted_content id=\"3aa0\">\n"}}"#), ["You One wrong call\n\nInsomnia"]);
+        assert_eq!(said(Agent::Claude, r#"{"type":"user","message":{"content":"look at this\n<pasted_content id=\"a1\">\nthe block\n</pasted_content id=\"a1\">\nand say"}}"#), ["You look at this\nthe block\nand say"]);
         assert_eq!(said(Agent::Claude, r#"{"type":"user","isMeta":true,"message":{"content":[{"type":"text","text":"[Image: source: C:\\p\\1.png]"},{"type":"text","text":"[Image: source: C:\\p\\2.png]"}]}}"#), ["picture C:\\p\\1.png", "picture C:\\p\\2.png"]);
         assert_eq!(said(Agent::Codex, r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #1] path=\"C:\\t\\a.png\">"},{"type":"input_image","image_url":"data:x"},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"[Image #1] what is it"}]}}"#), ["You what is it", "picture C:\\t\\a.png"]);
     }

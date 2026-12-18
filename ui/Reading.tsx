@@ -4,6 +4,8 @@ import gfm from 'remark-gfm'
 import type { Said } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Command, Steps } from './Steps.tsx'
+import { Find } from './Find.tsx'
+import { wholeFile } from './links.ts'
 import { agentName } from './store.ts'
 import { usePins, useVoice } from './useMessage.ts'
 
@@ -107,11 +109,14 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
   }, [last, earlier])
   // what comes after the messages changes too, and pictures of text get taller when the window gets narrow
   const pages = useRef<HTMLDivElement>(null)
+  // Ctrl+F: 0 when closed, and counts up so it is chosen again
+  const [finding, setFinding] = useState(0), fromHere = useRef<HTMLElement | null>(null)
   useEffect(() => {
     const o = new ResizeObserver(() => { const b = box.current; if (b && atEnd.current) b.scrollTop = b.scrollHeight })
     o.observe(pages.current!); o.observe(box.current!)
     return () => o.disconnect()
   }, [])
+  const toEndButton = <button className="to-end" aria-label="Go to the end" title="Go to the end" onClick={() => toEnd()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v9.500M4 8.500l4 4 4-4" /></svg></button>
   const toEnd = () => { const b = box.current; if (b) { atEnd.current = true; setAway(false); b.scrollTop = b.scrollHeight } }
   useEffect(() => { if (jump) toEnd() }, [jump])
   const all = gathered([...before.flatMap((p) => p.said), ...(last?.said ?? [])]), none = !!last && !last.said.length && !before.length
@@ -119,10 +124,11 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     if (href && /^https?:/i.test(href)) return <a href={href} title={href} onClick={(e) => { e.preventDefault(); bay.openLink(href) }} onAuxClick={(e) => e.preventDefault()}>{inside}</a>
     return href && onFile && !/^[a-z][a-z0-9+.-]+:|^#/i.test(href) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
   }
-  const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
+  const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => !className && onFile && typeof children === 'string' && !children.includes('\n') && wholeFile(children) ? <button className="link code-file" title={`Open ${children.trim()}`} onClick={() => onFile(children.trim())}><code>{children}</code></button> : <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
   const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{t}</Markdown>
   return (
-    <div className="reading-view">
+    <div className="reading-view" onKeyDownCapture={(e) => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); if (!finding) fromHere.current = document.activeElement as HTMLElement | null; setFinding((n) => n + 1) } }}>
+      {finding > 0 && <Find within={pages} again={`${all.length} ${last?.said.length ?? 0} ${earlier.length}`} asked={finding} more={first > 0} onClose={() => { setFinding(0); fromHere.current?.focus() }} />}
       {!bare && <header><b>{title}</b>{children}</header>}
       {pins.length > 0 && (
         <details className="pins"><summary>{pins.length === 1 ? '1 pinned message' : `${pins.length} pinned messages`}</summary>
@@ -152,8 +158,8 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
           {tail}
         </div>
       </div>
-      {away && <button className="to-end" aria-label="Go to the end" title="Go to the end" onClick={toEnd}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v9.500M4 8.500l4 4 4-4" /></svg></button>}
-      {foot}
+      {/* just above the message box, however tall what is typed makes it */}
+      {foot ? <div className="below">{away && toEndButton}{foot}</div> : away && toEndButton}
     </div>
   )
 }

@@ -251,6 +251,10 @@ export type Bay = {
   restartKeeper(): void
   /** Looks for a newer version now. Gives the one that is ready, or null when this is the latest. */
   checkUpdate(): Promise<string | null>
+  /** The version that holds the sessions, and whether it is older than this shellBay. */
+  keeperAge(): Promise<{ version: string; old: boolean }>
+  /** Ends the sessions and the older keeper, after asking when something is at work. */
+  renewKeeper(): void
   /** Puts the newer version in place and opens it. Sessions go on. */
   installUpdate(): void
   copy(text: string): void

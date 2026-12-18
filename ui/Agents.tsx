@@ -6,15 +6,8 @@ import { isAgent } from './store.ts'
 
 const EVERY_MS = 3000
 const STATE = { working: 'Working', done: 'Done', stopped: 'Stopped' }, DOT = { working: 'working', done: 'idle', stopped: 'ended' }
-export type Row = Helper & { depth: number }
-
-/** Each agent under the one that started it. One whose starter is not known is listed at the top. */
-export function nested(all: Helper[]): Row[] {
-  const ids = new Set(all.map((h) => h.id)), under = Map.groupBy(all, (h) => (h.parent && ids.has(h.parent) ? h.parent : '')), out: Row[] = [], seen = new Set<string>()
-  const add = (parent: string, depth: number) => { for (const h of under.get(parent) ?? []) if (!seen.has(h.id)) { seen.add(h.id); out.push({ ...h, depth }); add(h.id, depth + 1) } }
-  add('', 0)
-  return out
-}
+export { nested, type Row } from './nested.ts'
+import { nested } from './nested.ts'
 const spent = (ms: number) => { const m = Math.round(ms / 60_000); return m < 1 ? `${Math.max(1, Math.round(ms / 1000))} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min` }
 export const took = (h: Helper) => (h.began ? spent(Math.max(0, (h.state === 'working' ? Date.now() : h.at) - h.began)) : '')
 

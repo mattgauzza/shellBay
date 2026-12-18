@@ -272,6 +272,12 @@ impl Shell {
     /// The folder of a session, or a project's folder itself.
     fn folder_at(&self, of: &str) -> Option<PathBuf> { self.here(of).map(|s| s.cwd.into()).or_else(|| explorer::folder_of(of)) }
     fn target(&self, id: Option<&Value>, name: Option<&Value>) -> Option<PathBuf> { open::target_of(&self.folder_at(text(id))?.display().to_string(), name?.as_str()?) }
+    fn keeper_age(&self) -> Value {
+        let runs = self.keeper_runs.lock().unwrap().clone();
+        // it runs from a copy in a folder named after its version, such as keeper\0.2.6-131ba00-6b232c08
+        let version = Path::new(&runs).parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()).and_then(|n| n.split('-').next()).unwrap_or("").to_owned();
+        json!({ "version": version, "old": !version.is_empty() && older(&version, env!("CARGO_PKG_VERSION")) })
+    }
     fn keeper_pid(&self) -> Option<u32> { serde_json::from_str::<Value>(&fs::read_to_string(self.home.join("keeper.json")).ok()?).ok()?["pid"].as_u64().map(|p| p as u32) }
 
     // ---- small settings
@@ -307,6 +313,8 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         "copy" => if let Some(t) = a.and_then(Value::as_str) { let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(t)); },
         "window" => { let _ = match text(a) { "smallest" => window.minimize(), "largest" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() }, "close" => window.close(), _ => Ok(()) }; }
         "restartKeeper" => if s.state.lock().unwrap().0 == "version" { s.restart.notify_one() },
+        // ends the sessions and the older keeper. A new one starts, and the chats go on by themselves.
+        "renewKeeper" => { let s = s.clone(); std::thread::spawn(move || if !s.asking.swap(true, Relaxed) { if s.sure() { s.keeper.send(&json!({ "t": "quit" })) } s.asking.store(false, Relaxed) }); }
         "openLink" => open::browse(text(a)),
         "installPage" => if let Some((_, url)) = INSTALL.iter().find(|i| i.0 == text(a)) { open::browse(url) },
         // opening a window waits for this thread, so it cannot be done on it
@@ -464,6 +472,8 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "transcript" => slow(move || { let (agent, chat) = (serde_json::from_value(args[0].clone()).ok()?, args[1].as_str().filter(|c| is_chat_id(c))?); log_of(agent, chat, &home::homes()) }).await,
         "reveal" => slow(move || match s.target(args.first(), args.get(1)).filter(|f| f.exists()) { Some(f) => { open::reveal(&f); None } None => Some("That file is not there anymore") }).await,
         "review" => work::spawn_blocking(move || files::review(&s.folder_at(&id).ok_or("That folder is gone")?.display().to_string())).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
+        // the version that holds the sessions, when it is older than this one
+        "keeperAge" => Ok(s.keeper_age()),
         "checkUpdate" => update::look(&s).await.map(|v| json!(v)).map_err(|e| json!({ "message": e })),
         "about" => slow(move || explorer::folder_of(&id).map(|f| about::about(&f, &s.home))).await,
         "note" => slow(move || about::note(&s.home, &id, args[1].as_str().unwrap_or("")).is_ok()).await,

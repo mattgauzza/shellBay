@@ -4,7 +4,9 @@ use std::{fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 
 /// What the person asked for, or nothing when a tool or the agent itself wrote it.
 pub fn typed(text: &str) -> String {
-    let t = re!(r"\s*\[Image #\d+\]\s*").replace_all(text, " ").trim().to_owned();
+    // Claude puts what was pasted between tags, and it was still typed by the person
+    let text = re!(r#"(?s)\n?<pasted_content id="([^"]*)">\n?(.*?)\n?</pasted_content id="[^"]*">\n?"#).replace_all(text, "\n$2\n");
+    let t = re!(r"\s*\[Image #\d+\]\s*").replace_all(&text, " ").trim().to_owned();
     if ["<", "[SYSTEM ", "# AGENTS.md", "This session is being continued from a previous conversation"].iter().any(|p| t.starts_with(p)) { String::new() } else { t }
 }
 /// The same, short enough to show.

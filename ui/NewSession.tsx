@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Project } from '../shared/bridge.ts'
 import { Dialog } from './Dialog.tsx'
+import { LaunchChoice, type Tile } from './Launch.tsx'
 import { ProjectPicker } from './ProjectPicker.tsx'
 import { OTHER_AGENTS } from './store.ts'
 
@@ -49,14 +50,9 @@ export function NewSession({ folder, known, kind: first, server: there, installe
           </label>
         )}
         {where === OTHER && <label className="field">Server<input value={typed} autoFocus spellCheck={false} placeholder="name@address" onChange={(e) => { setTyped(e.target.value); setError('') }} /></label>}
-        <div className="kinds" role="radiogroup" aria-label="What to run">
-          {Object.entries(KINDS).map(([name, c]) => (
-            <label key={name}>
-              <input type="radio" name="kind" checked={kind === name} autoFocus={kind === name} onChange={() => { setKind(name); setCommand(c ?? ''); setError('') }} />
-              <span>{remote && name === 'PowerShell' ? 'Shell' : name}</span>
-            </label>
-          ))}
-        </div>
+        <LaunchChoice label="What to run" chosen={kind} onChoose={(t) => { setKind(t.key); setCommand(KINDS[t.key] ?? ''); setError('') }} tiles={Object.entries(KINDS).map(([name, c]): Tile => (
+          c === '' ? { key: name, name: remote ? 'Shell' : name, sub: 'A terminal', plain: true, mark: '>_' } : c === null ? { key: name, name, sub: 'Any command you type', plain: true } : { key: name, name, sub: c, agent: c }
+        ))} />
         {program && !remote && installed[program] === false && (
           <p className="note">{kind} is not installed on this PC. <button type="button" className="link" onClick={() => bay.installPage(program)}>How to install it</button></p>
         )}

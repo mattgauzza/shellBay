@@ -18,7 +18,7 @@ test('A chat is written in like a message, and a question is answered with a cli
     { type: 'user', entrypoint: 'cli', cwd: shop, message: { content: 'Why is the total off?' } },
     { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cd shop && npm test -- --grep "cart total" | head -5', description: 'Run the cart tests' } }] } },
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: '4 passed\n1 failed: cart total is 10.01' }] } },
-    { type: 'assistant', message: { content: [{ type: 'text', text: 'Each line was **rounded** first. See [cart.ts](cart.ts).' }] } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Each line was **rounded** first. See [cart.ts](cart.ts). Keys go in `.env.local`, not `npm test`.' }] } },
     { type: 'user', message: { content: '<cross-session-message from="uds:x" from-name="The painter" from-mode="prompting">\nWhich build has the new colors?\n</cross-session-message>' } },
     { type: 'assistant', message: { content: [{ type: 'text', text: 'The painter asked which build has the new colors. I told it 0.4.' }] } },
     { type: 'ai-title', aiTitle: 'Cart total' }
@@ -43,6 +43,17 @@ test('A chat is written in like a message, and a question is answered with a cli
     // what it ran, with its parts in color and what came of it
     await p.eval(`document.querySelector('.steps summary').click()`)
     await until('what it ran', async () => /Bash\s*\$\s*cd shop && npm test -- --grep "cart total" \| head -5\s*4 passed\s*1 failed/.test(await page()))
+    assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.reading-view button.code-file')].map(b=>b.title)`), ['Open .env.local'], 'a file written as code opens')
+    // Ctrl+F finds words in the chat
+    await p.eval(`document.querySelector('.composer textarea').focus()`)
+    await p.key('Ctrl+f')
+    await until('the find bar', () => p.eval(`return document.activeElement===document.querySelector('.find input')`))
+    await p.type('rounded')
+    await until('a match', async () => /^1 of \d+$/.test(await p.eval(`return document.querySelector('.find .found')?.innerText??''`)))
+    assert.equal(await p.eval(`return CSS.highlights.get('find-now')?.size`), 1)
+    await p.shot(path.join(shots, 'chat-find.png'))
+    await p.key('Escape')
+    await until('it to close', () => p.eval(`return !document.querySelector('.find')&&document.activeElement===document.querySelector('.composer textarea')`))
     assert.deepEqual(await p.eval(`return ['cmd','str','opt','num'].map(k=>[...document.querySelectorAll('.steps .'+k)].map(e=>e.innerText).join(' '))`), ['cd npm head', '"cart total"', '--grep -5', ''])
     // the mark around a button is only for Tab
     const marked = () => p.eval(`return getComputedStyle(document.activeElement).outlineStyle`)

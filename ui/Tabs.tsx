@@ -23,6 +23,8 @@ type Props = {
   project: { name: string; key: string } | null
   /** What the program runs that has a page now. */
   program: string | null
+  /** The project whose changes have a page now. */
+  changes: string | null
   /** Shows the page of a project. */
   onProject(root: string): void
   /** Closes every tab of a project. */
@@ -71,7 +73,7 @@ export function Tabs(p: Props) {
     const key = projectKey(p.sessions.find((s) => s.id === dragged)!), rest = p.sessions.filter((s) => s.id !== dragged && projectKey(s) === key), i = rest.findIndex((s) => s.id === drop.id)
     p.onMove(dragged, (drop.after ? rest[i + 1]?.id : drop.id) ?? null)
   }
-  const called = (x: Page) => (x === 'project' && p.project?.name) || (x === 'program' && p.program) || PAGES[x].name
+  const called = (x: Page) => (x === 'project' && p.project?.name) || (x === 'program' && p.program) || (x === 'changes' && p.changes && `Changes: ${p.changes}`) || PAGES[x].name
   const name = p.sessions.find((s) => s.id === p.now)?.project
   /** Its page is on screen. */
   const here = (s: Session) => p.page === 'project' && projectKey(s) === p.project?.key

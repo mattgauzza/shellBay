@@ -45,7 +45,9 @@ test('a folder opened from Explorer shows the page of its project, or says that 
     await until('the note', () => p.eval(`return document.querySelector('.note-box')?.value==='Ask about the logo'`))
     await press('.project-page button', 'Review 1')
     await until('what changed', async () => /new line[\s\S]*/.test(await p.eval(`return document.querySelector('.review')?.innerText ?? ''`)))
-    await press('.review button', 'Back to the project')
+    // in a tab of its own
+    assert.ok(await p.eval(`return [...document.querySelectorAll('.tab')].some(t=>/Changes: shop/.test(t.innerText))`), 'it has a tab')
+    await press('.review button', 'Close')
     await until('the page again', async () => /^shop/.test(await page()))
     // closed, it is one of the previous ones
     await p.eval(`for(const s of document.querySelectorAll('[data-session]'))await bay.ask('close',{id:s.dataset.session})`)

@@ -33,6 +33,8 @@ test('an update leaves sessions running, and its own keeper takes over when they
     app = await launch(home, exe); p = await app.page()
     await until('the same session', async () => /ping[\s\S]*Running/.test(await p.text()))
     assert.equal(keeperOf(home), first)
+    // it knows which version holds the sessions
+    assert.deepEqual(await p.eval(`return await bay.keeperAge()`), { version: JSON.parse(fs.readFileSync('package.json', 'utf8')).version, old: false })
     // the old keeper's copy, and the new one, which the history starts again from
     assert.equal(fs.readdirSync(path.join(home, 'keeper')).length, 2)
     await p.eval(`const s=document.querySelector('[data-session]').dataset.session; await bay.ask('forget',{id:s})`)
