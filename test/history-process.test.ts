@@ -75,7 +75,7 @@ test('when it is killed, sessions go on and it comes back with what it had', asy
   for (let n = 1; n < 6; n++) say(h, n, `zebra ${n}`)
   const c = await client(h), s = await c.start('ping -n 60 127.0.0.1', h)
   await history(h)
-  const first = pidOf(h)
+  const first = await until('its pid', () => { try { return pidOf(h) } catch { return null } })
   process.kill(first)
   const x = await until('another one', async () => { try { return pidOf(h) === first ? null : await history(h) } catch { return null } })
   await until('every chat', async () => (await x.find('zebra')).length === 5)
