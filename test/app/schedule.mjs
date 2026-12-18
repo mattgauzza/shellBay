@@ -32,14 +32,14 @@ test('a task is put in Windows’ schedule, runs as a session, and can be turned
     await type('#folder', shop); await p.key('Enter')
     await type('dialog .times select', 'week')
     await press('Add', 'dialog')
-    await until('it in the list', async () => /Nightly report[\s\S]*echo made-by-schedule in shop\. Weekdays at 9:00[\s\S]*Next /.test(await list())).catch(async (e) => { throw new Error(`${e.message}: ${await list()} ${await p.eval(`return document.querySelector('dialog')?.innerText`)}`) })
+    await until('it in the list', async () => /(Today|Tomorrow|Monday)\s+9:00 AM\s+Nightly report\s+echo made-by-schedule in shop\. Weekdays at 9:00/.test(await list())).catch(async (e) => { throw new Error(`${e.message}: ${await list()} ${await p.eval(`return document.querySelector('dialog')?.innerText`)}`) })
     const [task] = JSON.parse(fs.readFileSync(path.join(home, 'schedule.json'), 'utf8'))
     assert.equal(there(), `--scheduled ${task.id}|Ready|5`)
 
     // what Windows does when it is time
     execFileSync(EXE, ['--scheduled', task.id], { env })
     await until('its session', async () => /Nightly report/.test(await p.eval(`return document.querySelector('aside nav').innerText`)))
-    await until('when it ran', async () => /Last ran today at/.test(await list()), 15_000)
+    await until('when it ran', async () => /Ran today at/.test(await list()), 15_000)
     await sleep(300); await p.shot(path.join(shots, 'schedule.png'))
     await press('Show it'); await until('its terminal', () => p.eval(`return [...Array(5).keys()].some(i=>/made-by-schedule/.test(window.shellbayTerminal?.buffer.active.getLine(i)?.translateToString() ?? ''))`))
     // the next run takes its place
@@ -47,8 +47,8 @@ test('a task is put in Windows’ schedule, runs as a session, and can be turned
     await until('one session', async () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.filter((s) => s.open).length === 1 && JSON.parse(fs.readFileSync(path.join(home, 'scheduled', `${task.id}.json`), 'utf8')).length === 2)
 
     await p.eval(`[...document.querySelectorAll('.menu button')].find(b=>b.innerText.trim()==='Schedule').click()`)
-    await press('Turn off'); await until('it off', async () => /turned off/.test(await list())); assert.match(there(), /Disabled/)
-    await press('Remove'); await until('the question', () => press('Remove it')); await until('it gone', async () => /Nothing is scheduled yet/.test(await list())); assert.equal(there(), '')
+    await p.eval(`document.querySelector('.page.tasks input[role=switch]').click()`); await until('it off', async () => /turned off/.test(await list())); assert.match(there(), /Disabled/)
+    await press('⋯'); await until('the menu', () => press('Remove')); await until('the question', () => press('Remove it')); await until('it gone', async () => /Nothing is scheduled yet/.test(await list())); assert.equal(there(), '')
 
     // the menu can be only icons, and stays so
     const high = () => p.eval(`return document.querySelector('.menu').getBoundingClientRect().height`), before = await high()

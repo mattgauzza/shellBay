@@ -805,7 +805,35 @@ main { container-type: inline-size }
 .weekdays span { display: block; padding: 6px 0; border: 1px solid var(--edge); border-radius: 6px; text-align: center; font-size: 13px }
 .weekdays input:checked + span { background: var(--text); border-color: var(--text); color: var(--term); font-weight: 600 }
 [data-keys] .weekdays input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: -2px }
-.tasks .row.off b, .tasks .row.off div > span { opacity: .6 }
+.tasks > header.top { display: flex; align-items: flex-start; gap: 16px; max-width: 980px; margin: 18px 0 6px }
+.tasks > header.top > div { flex: 1 }
+.tasks > header.top h1 { margin: 0; font-size: 22px; font-weight: 600 }
+.tasks > header.top p { margin: 4px 0 0; color: var(--soft); font-size: 14px }
+.tasks section > header { margin-bottom: 8px }
+.tasks section > header h2 { font-size: 13px; color: var(--soft) !important; font-weight: 600 }
+.tasks .task { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; padding: 12px 14px; border-radius: 10px; background: var(--side) }
+.tasks .task:hover { background: color-mix(in srgb, var(--side), var(--on) 40%) }
+.tasks .task .next { flex: none; display: flex; flex-direction: column; width: 112px; margin: 0; padding-right: 14px; border-right: 1px solid var(--line); font-variant-numeric: tabular-nums }
+.tasks .task .next b { font-size: 14px; font-weight: 600 }
+.tasks .task .next span { color: var(--soft); font-size: 13px }
+.tasks .task .about { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px }
+.tasks .task .about > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.tasks .task .about b { font-weight: 600 }
+.tasks .task .about span { color: var(--soft); font-size: 13px }
+.tasks .task .about span i { margin-right: 6px; font-style: normal; font-weight: 600; color: var(--by, var(--text)) }
+.tasks .task .about .why { color: var(--text); white-space: normal }
+.tasks .task .about .last.bad { color: var(--red) }
+.tasks .task .about .last .link { min-height: 0; padding: 0; font-weight: 600 }
+.tasks .task .dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--blue); vertical-align: 1px }
+.tasks .task > button { flex: none; height: 34px }
+.tasks .task > .more { flex: none; width: 34px }
+.tasks .task > button.more { display: grid; place-items: center; height: 34px; padding: 0 0 6px; font-size: 18px; line-height: 1; border-color: transparent; background: none }
+.tasks .task > button.more:hover { background: var(--on) }
+.tasks .task .sure { display: flex; align-items: center; gap: 8px; font-size: 13px }
+.tasks .task.off .next, .tasks .task.off .about { opacity: .55 }
+.tasks .empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 640px; padding: 18px 20px; border: 1px dashed var(--line); border-radius: 10px }
+.tasks .empty p { margin: 0 0 6px; color: var(--soft); font-size: 13px }
+.tasks .soft { margin-top: 6px }
 .tasks .check { margin-top: 14px }
 
 /* what each agent did lately, on the home page */

@@ -53,7 +53,7 @@ test('Servers have sessions and port forwards, and Live terminals lists what run
     await until('it to run again', () => p.eval(`return !document.querySelector('.banner')`))
 
     await click('Live terminals', '.menu')
-    await until('what runs', async () => { const t = await page(); return /In shellBay\s+locked\s+On locked in ~[\s\S]*claude\s+On box in ~\/app[\s\S]*Outside shellBay/i.test(t) && !/Looking/.test(t) })
+    await until('what runs', async () => { const t = await page(); const here = t.split(/Outside shellBay/i)[0]; return /In shellBay/i.test(here) && /locked\s+On locked in ~/i.test(here) && /claude\s+On box in ~\/app/i.test(here) && /Outside shellBay/i.test(t) && !/Looking/.test(t) })
     await p.shot(path.join(shots, 'live.png'))
     await click('Show', '.live')
     await until('the session', () => p.eval(`return !!document.querySelector('.term')`))

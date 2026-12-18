@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import type { OtherTask, Project, Scheduled, Task } from '../shared/bridge.ts'
 import { Dialog } from './Dialog.tsx'
 import { ProjectPicker } from './ProjectPicker.tsx'
+import { Menu } from './Menu.tsx'
+import { by } from './colors.ts'
 
 const KINDS: Record<string, string> = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot' }, OTHER = 'Other command'
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], ALL = [0, 1, 2, 3, 4, 5, 6], WEEK = [1, 2, 3, 4, 5]
@@ -74,6 +76,43 @@ function Edit({ first, known, onSaved, onClose }: { first: Task; known: Project[
   )
 }
 
+/** When it runs next, as two short lines. */
+function nextOf(at: string | number | null, on: boolean | null, what = '') {
+  if (on === false) return ['Off', 'turned off']
+  if (on === null) return ['Missing', 'from Windows']
+  if (!at) return /sign in|log ?on/i.test(what) ? ['At sign-in', ''] : /start/i.test(what) ? ['At startup', ''] : /^once/i.test(what) ? ['Done', 'ran once'] : ['Not planned', '']
+  const [day, time] = moment(at).split(' at ')
+  return [day[0].toUpperCase() + day.slice(1), time]
+}
+/** What an exit code means, when Windows says. */
+function ended(code: number) {
+  const hex = code < 0 ? `0x${(code >>> 0).toString(16)}` : String(code)
+  const known: Record<string, string> = { '0xc000013a': 'it was closed before it finished', '0x8004131f': 'it was still running from last time', '0x80070002': 'its program wasn’t found', '0x1': 'it stopped with an error', '1': 'it stopped with an error' }
+  return `${known[hex] ? `${known[hex][0].toUpperCase()}${known[hex].slice(1)}` : 'It failed'} (code ${hex})`
+}
+type Item = [string, () => void]
+
+/** One task: when it runs next, what it is, how its last run went, and what can be done with it. */
+function Row({ name, agent, what, next, on, last, bad, busy, items, onRun, onTurn, why, children }: { name: string; agent?: string; what: string; next: string[]; on: boolean | null; last: React.ReactNode; bad?: boolean; busy?: boolean; items: Item[]; onRun?(): void; onTurn?(): void; why?: string; children?: React.ReactNode }) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  return (
+    <div className={`task ${on ? '' : 'off'}`}>
+      <p className="next"><b>{next[0]}</b><span>{next[1]}</span></p>
+      <div className="about">
+        <b>{name}</b>
+        <span>{agent && <i className={by(agent)}>{KINDS[agent]}</i>}{what}</span>
+        {why && <span className="why">{why}</span>}
+        <span className={`last ${bad ? 'bad' : ''}`}>{busy && <i className="dot" />}{last}</span>
+      </div>
+      {children}
+      {onRun && <button onClick={onRun} disabled={!on || busy}>{busy ? 'Running' : 'Run now'}</button>}
+      {onTurn && <input type="checkbox" role="switch" checked={!!on} aria-label={on ? `Turn ${name} off` : `Turn ${name} on`} title={on ? 'On. Click to turn it off' : 'Off. Click to turn it on'} onChange={onTurn} />}
+      {items.length > 0 ? <button className="more" aria-label={`More for ${name}`} title="More" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 190, y: r.bottom + 4 }) }}>⋯</button> : <span className="more" />}
+      {menu && <Menu name={name} x={menu.x} y={menu.y} onClose={() => setMenu(null)}>{items.map(([n, go]) => <button key={n} role="menuitem" onClick={() => { setMenu(null); go() }}>{n}</button>)}</Menu>}
+    </div>
+  )
+}
+
 type Props = { hidden: boolean; folder: string; known: Project[]; /** Shows the session of a run. False when it is gone. */ onSession(id: string): boolean; onError(text: string): void }
 /** What runs at set times: the person's own tasks, and scripts that are in Windows' schedule already. */
 export function Schedule({ hidden, folder, known, onSession, onError }: Props) {
@@ -84,44 +123,33 @@ export function Schedule({ hidden, folder, known, onSession, onError }: Props) {
   const add = () => setEditing({ id: crypto.randomUUID(), title: '', command: 'claude', account: null, cwd: folder, prompt: '', every: 'days', days: ALL, from: dayOf(new Date()), time: '09:00', wake: false })
   return (
     <div className="page tasks" hidden={hidden}>
+      <header className="top">
+        <div><h1>Schedule</h1><p>Agents and commands that run at set times, even when shellBay is closed.</p></div>
+        <button className="main" onClick={add}>New task</button>
+      </header>
       {error && <p className="error" role="alert">{error}</p>}
       <section>
-        <header><h2>Scheduled in shellBay</h2><button className="main" onClick={add}>New task</button></header>
-        {all?.own.map((t) => { const run = t.runs.at(-1); return (
-          <div key={t.id} className={`row ${t.on ? '' : 'off'}`}>
-            <div>
-              <b>{t.title}</b>
-              <span>{KINDS[kindOf(t.command)] ?? t.command} in {last(t.cwd)}. {when(t)}{t.on === false && ', turned off'}</span>
-              {t.on === null && <span className="why">It isn’t in Windows’ schedule anymore. Choose Change and save it to put it back.</span>}
-              {run && <span>{run.note ? `Did not run ${moment(run.at)}. ${run.note}` : <>Last ran {moment(run.at)}. <button className="link" onClick={() => { if (!onSession(run.session!)) onError('That session is no longer kept') }}>Show it</button></>}</span>}
-            </div>
-            {t.next && <em>{t.next && `Next ${moment(t.next)}`}</em>}
-            {sure === t.id ? <><button onClick={() => setSure(null)}>Keep it</button><button className="main" onClick={() => { setSure(null); go(bay.dropTask(t.id)) }}>Remove it</button></> : <>
-              {t.on !== null && <button onClick={() => go(bay.runTask(t.id), true)} disabled={!t.on}>Run now</button>}
-              <button onClick={() => setEditing(t)}>Change</button>
-              {t.on !== null && <button onClick={() => go(bay.turnTask(t.id, !t.on))}>{t.on ? 'Turn off' : 'Turn on'}</button>}
-              <button onClick={() => setSure(t.id)}>Remove</button>
-            </>}
-          </div>
+        <header><h2>Your tasks</h2></header>
+        {all?.own.map((t) => { const run = t.runs.at(-1), agent = kindOf(t.command); return (
+          <Row key={t.id} name={t.title} agent={agent || undefined} what={`${agent ? '' : `${t.command} `}in ${last(t.cwd)}. ${when(t)}`} next={nextOf(t.next, t.on, t.every === 'once' ? 'once' : '')} on={t.on}
+            why={t.on === null ? 'It isn’t in Windows’ schedule anymore. Choose Change and save it to put it back.' : undefined}
+            bad={!!run?.note} last={!run ? 'Hasn’t run yet' : run.note ? `Didn’t run ${moment(run.at)}. ${run.note}` : <>Ran {moment(run.at)}. <button className="link" onClick={() => { if (!onSession(run.session!)) onError('That session is no longer kept') }}>Show it</button></>}
+            items={[['Change', () => setEditing(t)], ['Remove', () => setSure(t.id)]]}
+            onRun={t.on !== null ? () => go(bay.runTask(t.id), true) : undefined} onTurn={t.on !== null ? () => go(bay.turnTask(t.id, !t.on)) : undefined}>
+            {sure === t.id && <span className="sure">Remove it? <button onClick={() => setSure(null)}>Keep it</button><button className="main" onClick={() => { setSure(null); go(bay.dropTask(t.id)) }}>Remove it</button></span>}
+          </Row>
         ) })}
-        {all && !all.own.length && <p>Nothing is scheduled yet.</p>}
-        <p className="soft">Each run opens as a session in its project and takes the place of the last one. Tasks run while you’re signed in to Windows, even when shellBay is closed. One that was missed runs as soon as it can.</p>
+        {all && !all.own.length && <div className="empty"><b>Nothing is scheduled yet</b><p>Each run opens as a session in its project and takes the place of the last one. Tasks run while you’re signed in to Windows, even when shellBay is closed. One that was missed runs as soon as it can.</p><button onClick={add}>Schedule a task</button></div>}
+        {!!all?.own.length && <p className="soft">Each run opens as a session in its project and takes the place of the last one. One that was missed runs as soon as it can.</p>}
       </section>
       {!!all?.others.length && (
         <section>
           <header><h2>Other scripts Windows runs</h2></header>
           {all.others.map((t) => (
-            <div key={t.path} className={`row ${t.on ? '' : 'off'}`} title={t.runs}>
-              <div>
-                <b>{t.name}</b>
-                <span>{t.agent && `Runs ${KINDS[t.agent]}. `}{t.when}{t.time && ` at ${clock(t.time)}`}{!t.on && ', turned off'}</span>
-                <span>{t.busy ? 'Running now' : t.last ? `Last ran ${moment(t.last)}${t.code ? `, ended with code ${t.code < 0 ? `0x${(t.code >>> 0).toString(16)}` : t.code}` : ''}` : 'Hasn’t run yet'}</span>
-              </div>
-              {t.next && <em>Next {moment(t.next)}</em>}
-              {t.folder && <button onClick={() => bay.openFolder(t.folder)}>Open its folder</button>}
-              <button disabled={!t.on || t.busy} onClick={() => go(bay.runTask(t.path), true)}>Run now</button>
-              <button onClick={() => go(bay.turnTask(t.path, !t.on))}>{t.on ? 'Turn off' : 'Turn on'}</button>
-            </div>
+            <Row key={t.path} name={t.name} agent={t.agent || undefined} what={`${t.when}${t.time ? ` at ${clock(t.time)}` : ''}`} next={nextOf(t.next, t.on, t.when)} on={t.on} busy={t.busy}
+              bad={!t.busy && !!t.code} last={t.busy ? 'Running now' : t.last ? (t.code ? `Last run ${moment(t.last)}. ${ended(t.code)}` : `Ran ${moment(t.last)}`) : 'Hasn’t run yet'}
+              items={t.folder ? [['Open its folder', () => void bay.openFolder(t.folder)]] : []}
+              onRun={() => go(bay.runTask(t.path), true)} onTurn={() => go(bay.turnTask(t.path, !t.on))} />
           ))}
         </section>
       )}
