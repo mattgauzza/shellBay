@@ -31,3 +31,17 @@ export function partsOf(text: string, all: Attached[], name: (path: string) => s
 }
 /** The words of a message without its tags, to find it again in the chat. */
 export const wordsOf = (text: string) => text.split(TAG).filter((_, i) => i % 3 === 0).map((t) => t.trim()).filter(Boolean)
+
+/** A sent message with each tag as the file it stands for. A tag with no file stays text. */
+export function tagged(text: string, all: Attached[]): ({ text: string } | { file: Attached })[] {
+  const out: ({ text: string } | { file: Attached })[] = []
+  let from = 0
+  for (const m of text.matchAll(TAG)) {
+    const file = all.find((a) => a.tag === m[0])
+    if (!file) continue
+    if (m.index > from) out.push({ text: text.slice(from, m.index) })
+    out.push({ file }); from = m.index + m[0].length
+  }
+  if (from < text.length || !out.length) out.push({ text: text.slice(from) })
+  return out
+}

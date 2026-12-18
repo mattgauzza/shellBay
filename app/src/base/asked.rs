@@ -6,6 +6,8 @@ use std::{fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}};
 pub fn typed(text: &str) -> String {
     // Claude puts what was pasted between tags, and it was still typed by the person
     let text = re!(r#"(?s)\n?<pasted_content id="([^"]*)">\n?(.*?)\n?</pasted_content id="[^"]*">\n?"#).replace_all(text, "\n$2\n");
+    // a command run in Claude's shell mode was typed after a !
+    let text = re!(r"(?s)^\s*<bash-input>(.*)</bash-input>\s*$").replace(&text, "!$1");
     let t = re!(r"\s*\[Image #\d+\]\s*").replace_all(&text, " ").trim().to_owned();
     if ["<", "[SYSTEM ", "# AGENTS.md", "This session is being continued from a previous conversation"].iter().any(|p| t.starts_with(p)) { String::new() } else { t }
 }

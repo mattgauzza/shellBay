@@ -4,9 +4,9 @@ import { lastTold, workingSince } from './turn.ts'
 import type { Session } from '../shared/types.ts'
 import { AgentPage } from './AgentPage.tsx'
 import type { Question } from './agentScreen.ts'
-import { Reading } from './Reading.tsx'
+import { Picture, Reading } from './Reading.tsx'
 import { answer, halt, onlyPictures, printedBy, say, turnMode, useScreen } from './say.ts'
-import { attach, stillIn, wordsOf, type Attached } from './attach.ts'
+import { attach, stillIn, tagged, wordsOf, type Attached } from './attach.ts'
 import { agentName } from './store.ts'
 import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
@@ -145,6 +145,8 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   const keys = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing || hints.keys(e)) return
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyU') { e.preventDefault(); addFiles(); return }
+    // what Claude suggests to say next is written out, to be changed or sent
+    if ((e.key === 'Tab' || e.key === 'ArrowRight') && !draft && now.suggestion && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setDraft(now.suggestion); setAt(now.suggestion.length); return }
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); send() }
     else if (e.key === 'Escape' && working && listens) { e.preventDefault(); halt(s) }
   }
@@ -171,14 +173,14 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     addEventListener('dragover', over); addEventListener('dragleave', left); addEventListener('drop', drop)
     return () => { removeEventListener('dragover', over); removeEventListener('dragleave', left); removeEventListener('drop', drop) }
   }, [])
-  const hint = lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : `Message ${name}, or type / for commands and @ for files`
+  const hint = lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : now.suggestion && listens && !working ? `${now.suggestion}   (Tab to use it)` : `Message ${name}, or type / for commands and @ for files`
   // a copy has nothing of its own until something is said in it
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
   return (
     <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onFile={(f) => bay.openFile(s.id, f)}
       tail={<>
-        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text || 'A picture'}</p>{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
+        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</p>{m.files?.some((f) => f.picture) && <div className="sent-pictures">{m.files.filter((f) => f.picture).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
         {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working ? <Working from={workingSince(told, s.movedAt, began.current)} helping={helping} /> : helping && helping.working > 0 && <p className="at-work" role="status">Its own turn is done. <Helpers h={helping} /></p>}
       </>}
       foot={<div className={`composer ${dropping ? 'dropping' : ''}`}>

@@ -16,12 +16,26 @@ pub fn on_this_pc(file: &Path) -> bool { re!(r"^[A-Za-z]:\\[^:]*$").is_match(&*f
 /// Where a printed file name points, or None for anything not plainly on this PC. Network paths can leak the Windows sign-in.
 pub fn target_of(cwd: &str, text: &str) -> Option<PathBuf> {
     if text.len() > 4096 || text.contains('\0') { return None }
-    let name = re!(r"(?::\d+){1,2}$").replace(text, "").into_owned();
+    // file:///M:/a%20b.png is a file too
+    let text = match text.get(..8) { Some(p) if p.eq_ignore_ascii_case("file:///") => unescape(&text[7..]), _ => text.to_owned() };
+    // Codex links to /M:/a.html, with a slash before the drive
+    let text = re!(r"^[\\/]+([A-Za-z]:[\\/])").replace(&text, "$1").into_owned();
+    let name = re!(r"(?::\d+){1,2}$").replace(&text, "").into_owned();
     if name.is_empty() || re!(r"^[\\/]{2}").is_match(&name).unwrap_or(true) { return None }
     let name = if name.starts_with("~/") || name.starts_with("~\\") { user_folder().join(&name[2..]).display().to_string() } else { name };
     Some(resolve(Path::new(cwd), &name)).filter(|f| on_this_pc(f))
 }
 
+/// %20 and the like as the letters they stand for.
+fn unescape(t: &str) -> String {
+    let (b, mut out, mut i) = (t.as_bytes(), Vec::with_capacity(t.len()), 0);
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() { if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) { out.push((h * 16 + l) as u8); i += 3; continue } }
+        out.push(b[i]); i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
 /// The address to open in the browser, or None if it is not an ordinary web address.
 pub fn web_address(text: &str) -> Option<String> { tauri::Url::parse(text).ok().filter(|u| matches!(u.scheme(), "http" | "https")).map(Into::into) }
 
@@ -89,6 +103,9 @@ fn only_plain_files_on_this_pc_are_targets() {
     let t = |s: &str| target_of(r"C:\work\a", s).map(|p| p.display().to_string());
     assert_eq!(t("src/b.ts:12:3").as_deref(), Some(r"C:\work\a\src\b.ts"));
     assert_eq!(t("../c.md").as_deref(), Some(r"C:\work\c.md"));
+    // Codex links to a file with a slash before the drive, and some agents write it as a file address
+    assert_eq!(t("/M:/Projects/out/figure-squat.html").as_deref(), Some(r"M:\Projects\out\figure-squat.html"));
+    assert_eq!(t("file:///M:/Projects/out/a%20b.png").as_deref(), Some(r"M:\Projects\out\a b.png"));
     for bad in [r"\\server\x.txt", "//server/x.txt", "a.txt:stream", "", "x\0y"] { assert_eq!(t(bad), None, "{bad}") }
     assert!(viewable(Path::new(r"C:\a.PNG")) && !viewable(Path::new(r"C:\a.exe")) && !viewable(Path::new(r"C:\a.png:x.exe")));
     assert_eq!((web_address("https://a.b/c"), web_address("file:///c:/x"), web_address("javascript:1")), (Some("https://a.b/c".into()), None, None));

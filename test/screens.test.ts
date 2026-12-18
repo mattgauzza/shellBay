@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { boxOf, questionOf, type Screen } from '../ui/agentScreen.ts'
+import { boxOf, questionOf, shellMode, suggestionOf, type Screen } from '../ui/agentScreen.ts'
 
 // Screens of the real agents, made with test/live/screens.ts. What they draw dim is in braces.
 const agents = ['claude', 'codex', 'copilot'] as const
@@ -32,4 +32,23 @@ test('a question is read with its choices', () => {
   assert.deepEqual([copilot.about[0], copilot.about.at(-1), copilot.choices.map((c) => c.number)], ['Write test file to parent directory', 'Do you want to run this command?', ['1', '2', '3']])
   assert.match(q('copilot', 'at start').about.join('\n'), /Confirm folder trust[\s\S]*Do you trust the files in this folder\?/)
   for (const a of agents) for (const k of ['two lines in the box', 'after Esc']) assert.equal(q(a, k), null)
+})
+
+test("Claude's shell mode, which a message that begins with ! puts it in, is still its box", () => {
+  const shell = Object.fromEntries(Object.entries<any>(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'screens', 'claude-shell.json'), 'utf8'))).map(([k, s]) => [k, { x: s.x, y: s.y, cols: 81, rows: s.rows.map((r: string) => ({ text: r.replace(/[{}]/g, ''), bright: r.replace(/\{[^}]*\}?/g, (m) => ' '.repeat(m.replace(/[{}]/g, '').length)) })) }]))
+  assert.deepEqual(Object.fromEntries(Object.entries(shell).map(([k, s]) => [k, boxOf('claude', s as Screen)])), { '! typed': '', '!echo hi pasted': 'echo hi' })
+  assert.equal(questionOf('claude', shell['! typed'] as Screen), null, 'its hint is not a question')
+  assert.deepEqual(Object.values(shell).map((x) => shellMode('claude', x as Screen)), [true, true])
+  assert.equal(shellMode('claude', of('claude')['at start']), false)
+})
+
+test("Claude's suggested next message is read from its empty box, and its usual hint is not one", () => {
+  const start = of('claude')['at start'], row = start.rows[start.y]
+  // the real screen, with the dim hint swapped for a suggestion drawn the same way
+  const said = 'merge and push the ga events branch', suggested: Screen = { ...start, rows: start.rows.map((r, n) => (n === start.y ? { text: `> ${said}`.padEnd(r.text.length), bright: '>'.padEnd(r.text.length) } : r)) }
+  assert.match(row.text, /^>\sTry "/)
+  assert.equal(suggestionOf('claude', suggested), said)
+  assert.equal(suggestionOf('claude', start), null, 'its usual hint')
+  assert.equal(suggestionOf('claude', of('claude')['/model pasted']), null, 'something is typed')
+  assert.equal(suggestionOf('codex', suggested), null)
 })

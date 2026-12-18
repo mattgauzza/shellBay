@@ -11,7 +11,7 @@ const at = args.indexOf('--settings'), hook = at >= 0 ? JSON.parse(fs.readFileSy
 const report = (hook_event_name, more = {}) => hook && fetch(hook.url, { method: 'POST', headers: { ...hook.headers, 'content-type': 'application/json' }, body: JSON.stringify({ hook_event_name, session_id: id, ...more }) }).catch(() => {})
 const write = (o) => fs.appendFileSync(log, JSON.stringify({ timestamp: new Date().toISOString(), ...o }) + '\n')
 const say = (text) => write({ type: 'assistant', message: { id: `m${Date.now()}`, model: 'claude-opus-5-5', usage: { input_tokens: 10, cache_read_input_tokens: 41000, output_tokens: 20 }, content: [{ type: 'text', text }] } })
-let box = '', asks = false, mark = 0, work = null, page = 0, mode = 0, printed = ''
+let hint = null, box = '', asks = false, mark = 0, work = null, page = 0, mode = 0, printed = ''
 const MODES = ['⏸ manual mode on', '⏵⏵ accept edits on', '⏸ plan mode on']
 const CHOICES = ['Yes', 'Yes, and do not ask again for: npm *', 'No']
 function draw() {
@@ -20,7 +20,7 @@ function draw() {
   if (page) return out(`> /usage\r\n\r\n${rule}\r\n  ${page === 1 ? '[Usage]  Stats' : 'Usage  [Stats]'}\r\n\r\n  Current week\r\n  ████░░░░ 42% used\r\n\r\n  ←/→ to switch · esc to close\x1b[3;1H`)
   const lines = box.split('\n'), up = printed ? printed.split('\n').length : 0
   if (printed) out(`${printed.replaceAll('\n', '\r\n')}\r\n`)
-  out(`${rule}\r\n> ${box ? lines.join('\r\n  ') : '\x1b[2mTry "fix the tests"\x1b[0m'}\r\n${rule}\r\n  ${MODES[mode]}\x1b[${3 + up + lines.length};${3 + lines.at(-1).length}H`)
+  out(`${rule}\r\n> ${box ? lines.join('\r\n  ') : `\x1b[2m${hint ?? 'Try "fix the tests"'}\x1b[0m`}\r\n${rule}\r\n  ${MODES[mode]}\x1b[${3 + up + lines.length};${3 + lines.at(-1).length}H`)
 }
 const end = (text) => { clearTimeout(work); work = null; say(text); void report('Stop', { last_assistant_message: text }); draw() }
 function enter() {
@@ -28,6 +28,8 @@ function enter() {
   const text = box; box = ''
   if (!text) return draw()
   fs.appendFileSync(told, `${JSON.stringify(text)}\n`)
+  // like Claude, it can suggest what to say next
+  hint = /what next/.test(text) ? 'merge and push the branch' : null
   if (text === '/usage') { page = 1; return draw() }
   printed = text === '/context' ? '> /context\n  ⎿  Context: 12% used\n     Skills: 3' : ''
   if (text.startsWith('/')) return draw()

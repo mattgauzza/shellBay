@@ -10,14 +10,14 @@ const RESTORE = 'restore'
 export const restores = () => localStorage.getItem(RESTORE) !== '0'
 
 const LOOKING = 'Looking for a newer version.'
-type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number): void; update: { version: string } | null; onStorage(): void; onSupport(): void }
+type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number): void; update: { version: string } | null; onStorage(): void; onSupport(): void; onRenew(): void }
 
 const Line = ({ name, why, children }: { name: string; why?: string; children: ReactNode }) => <label className="option"><span><b>{name}</b>{why && <span>{why}</span>}</span>{children}</label>
 const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null} onChange={(e) => set(e.target.checked)} />
 /** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
 const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.'], ['codex', 'Codex', 'shellBay asks it to continue.'], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.']] as const
 
-export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport }: Props) {
+export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport, onRenew }: Props) {
   // null in a copy that is not installed
   const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [chat, setChat] = useState(() => allAsChat()), [looked, setLooked] = useState('')
   // null until it is known. An older part of shellBay that still runs does not know it at all
@@ -31,7 +31,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
         <section className="renew">
           <h2>Your sessions run on an older version</h2>
           <p>The part of shellBay that keeps your sessions running is still version {age.version}, so fixes since then are not working yet. Restarting it ends every session. Chats continue where they stopped when it starts again, and shells open in their folder.</p>
-          <button className="main" onClick={() => bay.renewKeeper()}>Restart it and continue the chats</button>
+          <button className="main" onClick={onRenew}>Restart it and continue the chats</button>
         </section>
       )}
       <section>

@@ -108,6 +108,13 @@ test('A chat is written in like a message, and a question is answered with a cli
     await until('the command', async () => got().includes('"/compact"') && /Sent \/compact\./.test(await page()))
     // what is under the box can be clicked
     assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.composer footer button')].map(b=>b.innerText.trim()).slice(0,1)`), ['shop'])
+    // what Claude suggests to say next shows in the box, and Tab writes it out
+    await put('what next'); await p.key('Enter')
+    await until('its suggestion', async () => got().includes('"what next"') && /^merge and push the branch/.test(await p.eval(`return document.querySelector('.composer textarea').placeholder`)))
+    await p.shot(path.join(shots, 'chat-suggestion.png'))
+    await p.eval(`document.querySelector('.composer textarea').focus()`); await p.key('Tab')
+    await until('it written out', async () => (await field()) === 'merge and push the branch')
+    await put('')
     await click('Opus 5.5', '.composer footer')
     await until('the model command', async () => got().includes('"/model"') && /Sent \/model\./.test(await page()))
     await p.eval(`bay.write(${q(id)},'half a thou')`); await until('it in the box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return /half a thou/.test(b.getLine(b.baseY+3).translateToString())`))

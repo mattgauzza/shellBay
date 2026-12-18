@@ -7,7 +7,8 @@ export type Screen = { rows: Row[]; x: number; y: number; cols: number }
 export type Choice = { number: string; label: string; more: string }
 export type Question = { about: string[]; choices: Choice[]; /** Which one is marked. */ at: number; /** More than one can be picked, which is left to the terminal. */ many: boolean; key: string }
 
-const RULE = /^─{10}/, MARK = /^[>❯›]([\s⠀-⣿]|$)/, MOST_ABOUT = 16
+// Claude's box begins with ! in its shell mode
+const RULE = /^─{10}/, MARK = /^[>❯›!]([\s⠀-⣿]|$)/, MOST_ABOUT = 16
 const KEYS = /\b(enter|esc)\b.{0,12}\b(confirm|select|cancel|back|submit)\b/i
 
 /** What is typed in the agent's box and not sent. Null when the box is not there or does not listen. */
@@ -32,6 +33,24 @@ export function boxOf(agent: Session['agent'], s: Screen): string | null {
   let end = y + 1
   while (end < rows.length && text(end).replace(/[⠀-⣿]/g, '').trim()) end++
   return inside(top, end, 2)
+}
+
+/** What Claude suggests to say next, drawn dim in its empty box. Its usual hint, Try "…", is not a suggestion. */
+export function suggestionOf(agent: Session['agent'], s: Screen): string | null {
+  if (agent !== 'claude' || boxOf(agent, s) !== '') return null
+  let top = s.y
+  while (top >= 0 && !MARK.test(s.rows[top]?.text ?? '')) top--
+  const end = s.rows.findIndex((r, n) => n > top && RULE.test(r.text))
+  const said = s.rows.slice(top, end).map((r) => r.text.slice(2).trim()).join(' ').trim()
+  return said && !/^Try "/.test(said) ? said : null
+}
+
+/** Claude takes what is typed as a command to run, after a ! was typed in its empty box. */
+export function shellMode(agent: Session['agent'], s: Screen): boolean {
+  if (agent !== 'claude' || boxOf(agent, s) === null) return false
+  let top = s.y
+  while (top >= 0 && !MARK.test(s.rows[top]?.text ?? '')) top--
+  return (s.rows[top]?.text ?? '').startsWith('!')
 }
 
 const bare = (t: string) => t.replace(/^[│┃] ?/, '').replace(/\s*[│┃]\s*$/, '').trimEnd()

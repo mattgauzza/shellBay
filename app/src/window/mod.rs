@@ -275,7 +275,8 @@ impl Shell {
     fn keeper_age(&self) -> Value {
         let runs = self.keeper_runs.lock().unwrap().clone();
         // it runs from a copy in a folder named after its version, such as keeper\0.2.6-131ba00-6b232c08
-        let version = Path::new(&runs).parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()).and_then(|n| n.split('-').next()).unwrap_or("").to_owned();
+        let version = std::env::var("SHELLBAY_KEEPER_VERSION").ok().filter(|v| !v.is_empty()) // tests stand in for an older one
+            .or_else(|| crate::base::start::copy_version(&runs)).unwrap_or_default();
         json!({ "version": version, "old": !version.is_empty() && older(&version, env!("CARGO_PKG_VERSION")) })
     }
     fn keeper_pid(&self) -> Option<u32> { serde_json::from_str::<Value>(&fs::read_to_string(self.home.join("keeper.json")).ok()?).ok()?["pid"].as_u64().map(|p| p as u32) }
@@ -314,7 +315,8 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         "window" => { let _ = match text(a) { "smallest" => window.minimize(), "largest" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() }, "close" => window.close(), _ => Ok(()) }; }
         "restartKeeper" => if s.state.lock().unwrap().0 == "version" { s.restart.notify_one() },
         // ends the sessions and the older keeper. A new one starts, and the chats go on by themselves.
-        "renewKeeper" => { let s = s.clone(); std::thread::spawn(move || if !s.asking.swap(true, Relaxed) { if s.sure() { s.keeper.send(&json!({ "t": "quit" })) } s.asking.store(false, Relaxed) }); }
+        // the window has asked first, and named the sessions that stop
+        "renewKeeper" => s.keeper.send(&json!({ "t": "quit" })),
         "openLink" => open::browse(text(a)),
         "installPage" => if let Some((_, url)) = INSTALL.iter().find(|i| i.0 == text(a)) { open::browse(url) },
         // opening a window waits for this thread, so it cannot be done on it

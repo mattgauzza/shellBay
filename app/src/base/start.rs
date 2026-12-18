@@ -82,6 +82,12 @@ pub fn stop_keeper() -> bool {
 fn parts(v: &str) -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap_or(0)).collect() }
 /// True when version a came before version b.
 pub fn older(a: &str, b: &str) -> bool { parts(a) < parts(b) }
+/// The version of a keeper copy, from its folder, such as keeper\0.2.6-131ba00-6b232c08. None for one run from where it was built.
+pub fn copy_version(runs: &str) -> Option<String> {
+    let name = Path::new(runs).parent()?.file_name()?.to_str()?;
+    let v = name.split('-').next()?;
+    (v.split('.').count() == 3 && v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))).then(|| v.to_owned())
+}
 /// The newest copy of shellBay in this home, when it is newer than this one. The history runs from it, so an update reaches the history without ending the sessions.
 pub fn newest_copy(home: &Path) -> Option<PathBuf> {
     let (mut best, mut best_key) = (None, (parts(env!("CARGO_PKG_VERSION")), 0u64));
@@ -99,6 +105,11 @@ pub fn newest_copy(home: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_version_a_keeper_runs_is_read_from_its_folder() {
+        assert_eq!(copy_version(r"C:\h\keeper\0.2.6-131ba00-6b232c08\shellbay-keeper.exe"), Some("0.2.6".into()));
+        assert_eq!(copy_version(r"M:\shellbay-rust\app\target\debug\shellbay.exe"), None, "one run from where it was built has no version to compare");
+    }
     #[test]
     fn versions_are_compared_by_number() {
         assert!(older("0.2.6", "0.2.22"));

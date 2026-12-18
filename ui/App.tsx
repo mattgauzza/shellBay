@@ -36,6 +36,7 @@ import { useActions, type Toast } from './useActions.ts'
 import { useKeys } from './useKeys.ts'
 import type { Other } from './useSuggest.tsx'
 import { ProgramPage } from './ProgramPage.tsx'
+import { Renew } from './Renew.tsx'
 import { useFiles } from './useFiles.ts'
 import { usePrograms } from './Programs.tsx'
 import { useProjects } from './useProjects.ts'
@@ -304,6 +305,21 @@ export function App({ info }: { info: Info }) {
   // one that goes on by itself, or that has its own banner, is no reason to ask
   const left = offered.filter((w) => !(w.session && w.session.id === now?.id && goesOn(now))), asks = left.length > 1 || !!left[0]?.chat
   useEffect(() => { if (epoch && asks && !asking.current) { asking.current = true; showPage('home') } }, [epoch, asks])
+  /** The background still runs an older version after an update. Looked at again when it connects again. */
+  const [age, setAge] = useState<{ version: string; old: boolean } | null>(null), [renewing, setRenewing] = useState(false)
+  useEffect(() => { if (epoch && !alone) void bay.keeperAge().then(setAge, () => {}) }, [epoch])
+  /** What was open when the background was restarted, brought back once the new one has it. */
+  const renewed = useRef<{ ids: string[]; gone: boolean } | null>(null)
+  useEffect(() => {
+    const r = renewed.current
+    if (!r) return
+    // the old one says they ended before it goes, and cannot open them again
+    if (link === 'lost') r.gone = true
+    const back = list.filter((s) => r.ids.includes(s.id))
+    if (!r.gone || link !== 'ready' || back.some((s) => s.endedAt === null)) return
+    renewed.current = null
+    void restore(back, back.length === 1 ? `${back[0].title} goes on, on the new version` : `${back.length} sessions go on, on the new version`)
+  }, [list, link])
   const toUpdate = () => { setToast({ text: 'Updating to the newest version. shellBay opens again by itself.' }); bay.installUpdate() }
   const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null, info.version, update?.version)
   useEffect(() => { if (update?.failed) setToast({ text: 'The update could not be installed. Try again.' }) }, [update])
@@ -349,6 +365,7 @@ export function App({ info }: { info: Info }) {
           {now || pages.length ? <Tabs sessions={tabs} now={page ? '' : now?.id ?? ''} pages={pages} page={page} project={shownProject && { name: shownProject.name, key: shownProject.root.toLowerCase() }} program={shownProgram?.runs ?? null} changes={changes?.name ?? null} onProject={showProject} onPage={(x) => { setSeek((n) => n + 1); showPage(x) }} onClosePage={(x) => { if (x === 'project' && shownProject) putAway(shownProject.root); closePage(x) }} onCloseAll={closeAll} alone={!!alone} onPick={(id) => { setSeek((n) => n + 1); choose(id) }} onClose={close} onNew={() => run('new')} onMove={move} onMenu={menuOf} /> : <h1>shellBay</h1>}
           {!alone && (
             <div className="title-tools">
+              {age?.old && <button className="finish" title={`Your sessions still run on version ${age.version}. Restart them on the new version.`} onClick={() => setRenewing(true)}>Finish the update</button>}
               {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={toUpdate}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
               <Bell news={news} onUpdate={toUpdate} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
               <button className="tool" aria-label="Support shellBay" title="Support shellBay" onClick={() => setSupport(true)}><Heart /></button>
@@ -389,7 +406,7 @@ export function App({ info }: { info: Info }) {
         {pages.includes('project') && shownProject && <Project key={`${shownProject.root} ${shownProject.folder}`.toLowerCase()} onReview={(f) => showChanges(f, shownProject.name, 'project')} hidden={page !== 'project'} of={shownProject} place={places.find((x) => x.key === shownProject.root.toLowerCase()) ?? null} programs={programs.get(shownProject.root.toLowerCase()) ?? []} onPrograms={lookAgain} onProgram={showProgram} installed={installed} opening={busyWith} onStart={(command, folder, account) => create(command, folder, undefined, account)} onNew={newIn} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} cut={cutIn(shownProject.root)} onCut={() => setOpen({ t: 'cut', root: shownProject.root })} onReopenAll={() => { const l = cutIn(shownProject.root); void settleCut(l, l) }} onGather={() => setOpen({ t: 'gather', root: shownProject.root })} onError={(text) => setToast({ text })} />}
         {pages.includes('program') && shownProgram && <ProgramPage key={shownProgram.began + shownProgram.pid} of={shownProgram} running={(programs.get(shownProgram.root.toLowerCase()) ?? []).find((x) => x.pid === shownProgram.pid && x.began === shownProgram.began) ?? null} hidden={page !== 'program'} onChange={lookAgain} onError={(text) => setToast({ text })} />}
         {pages.includes('search') && <Search hidden={page !== 'search'} sites={QUICK_ASK ? SITES : []} onAsk={(site, text) => askSite(site as Site, text)} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onProject={showProject} onClose={() => setPage(null)} />}
-        {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
+        {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onRenew={() => setRenewing(true)} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
         {pages.includes('ask') && <Ask hidden={page !== 'ask'} asked={question} onError={(text) => setToast({ text })} />}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
         {pages.includes('live') && <Live programs={[...programs.values()].flat()} onPrograms={lookAgain} onProgram={showProgram} hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
@@ -405,7 +422,8 @@ export function App({ info }: { info: Info }) {
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
       </main>
       {menu && <Menu name={menu.name} x={menu.x} y={menu.y} onClose={() => setMenu(null)}>{menu.items.map(([name, go]) => <button key={name} role="menuitem" onClick={() => { setMenu(null); go() }}>{name}</button>)}</Menu>}
-      {support && <Support onClose={() => setSupport(false)} />}
+      {renewing && age && <Renew version={age.version} sessions={list} onClose={() => setRenewing(false)} onRestart={() => { setRenewing(false); setAge(null); renewed.current = { ids: list.filter((s) => s.endedAt === null && !s.remote && (s.agent === 'shell' || (isAgent(s) && !!s.chatId))).map((s) => s.id), gone: false }; bay.renewKeeper() }} />}
+        {support && <Support onClose={() => setSupport(false)} />}
       {open?.t === 'gather' && <Gather chats={open.root ? outside.filter((c) => c.projectRoot.toLowerCase() === open.root!.toLowerCase()) : outside} onMove={(l, tidy) => { setOpen(null); void gather(l, tidy) }} onClose={() => setOpen(null)} />}
       {open?.t === 'cut' && <Cut all={cutIn(open.root)} onOpen={(w) => void settleCut(w, cutIn(open.root))} onDrop={() => void settleCut([], cutIn(open.root))} onClose={() => setOpen(null)} />}
       {open?.t === 'new' && <NewSession key={open.folder} folder={open.folder} known={grouped(sessions).filter((g) => !g.root.startsWith('ssh://')).map((g) => ({ name: g.name, root: g.root }))} kind={open.kind} server={open.server} installed={installed} onStart={create} onClose={() => setOpen(null)} />}

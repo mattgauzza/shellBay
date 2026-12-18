@@ -50,7 +50,7 @@ const SIDE = pic(<><path d="M2.500 3h8v6h-4l-2.500 2V9H2.500z" /><path d="M12.50
 
 /** Messages, with the steps between them gathered. */
 /** A picture that was sent. A click opens it with the program Windows uses for pictures. */
-function Picture({ file, onFile }: { file: string; onFile?(f: string): void }) {
+export function Picture({ file, onFile }: { file: string; onFile?(f: string): void }) {
   const [shown, setShown] = useState<string | null | undefined>(undefined)
   useEffect(() => { let off = false; void bay.picture(file).catch(() => null).then((u) => { if (!off) setShown(u) }); return () => { off = true } }, [file])
   const name = file.split(/[\\/]/).pop()
@@ -122,7 +122,8 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
   const all = gathered([...before.flatMap((p) => p.said), ...(last?.said ?? [])]), none = !!last && !last.said.length && !before.length
   const link = (href: string | undefined, inside: ReactNode) => {
     if (href && /^https?:/i.test(href)) return <a href={href} title={href} onClick={(e) => { e.preventDefault(); bay.openLink(href) }} onAuxClick={(e) => e.preventDefault()}>{inside}</a>
-    return href && onFile && !/^[a-z][a-z0-9+.-]+:|^#/i.test(href) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
+    // a file on this PC, also written as file:///M:/…
+    return href && onFile && (/^file:\/\/\//i.test(href) || !/^[a-z][a-z0-9+.-]+:|^#/i.test(href)) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
   }
   const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => !className && onFile && typeof children === 'string' && !children.includes('\n') && wholeFile(children) ? <button className="link code-file" title={`Open ${children.trim()}`} onClick={() => onFile(children.trim())}><code>{children}</code></button> : <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
   const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{t}</Markdown>
@@ -148,6 +149,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
               {helper && x.who === 'you' && <h3>Its task</h3>}
               {x.pictures && <div className="sent-pictures">{x.pictures.map((f, n) => <Picture key={n} file={f} onFile={onFile} />)}</div>}
               {x.who === 'you' ? x.text && <p className="asis">{x.text}</p> : written(x.text)}
+              {x.who === 'you' && x.printed && <pre className="ran-here">{x.printed}</pre>}
               <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
                 {onFork && x.who === 'agent' && x.at > 0 && <button aria-label="Fork" title="Start a new session from this point. This one stays as it is" onClick={() => onFork(x.at)}>{FORK}</button>}
                 {x.who === 'agent' && <button aria-label={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} title={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} onClick={() => read(`${x.at} ${i}`, x.text)}>{reading === `${x.at} ${i}` ? STOP : VOICE}</button>}

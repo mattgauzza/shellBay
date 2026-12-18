@@ -55,6 +55,16 @@ fn said_in(agent: Agent, text: &str) -> Vec<Value> {
                 _ => {}
             }
         }
+        // what a command run in Claude's shell mode printed comes in a line of its own after it
+        if agent == Agent::Claude && line.contains("<bash-std") {
+            let printed = serde_json::from_str::<Value>(line).ok().and_then(|m| m["message"]["content"].as_str().map(|t| re!(r"(?s)<bash-std(?:out|err)>(.*?)</bash-std(?:out|err)>").captures_iter(t).filter_map(|c| c.ok()).map(|c| c[1].trim().to_owned()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")));
+            if let (Some(p), Some(last)) = (printed.filter(|p| !p.is_empty()), out.last_mut().filter(|l| l["who"] == "you" && l["text"].as_str().is_some_and(|t| t.starts_with('!')))) {
+                let p = re!(r"\x1b\[[0-?]*[ -/]*[@-~]").replace_all(&p, "");
+                let more = p.chars().count() > MOST_PRINTED;
+                last["printed"] = format!("{}{}", p.chars().take(MOST_PRINTED).collect::<String>(), if more { "\n…" } else { "" }).into();
+            }
+            continue;
+        }
         let answers = ["\"tool_result\"", "_call_output\"", "\"tool.execution_complete\""].iter().any(|k| line.contains(k));
         if here.is_empty() && !answers { continue }
         let Ok(m) = serde_json::from_str::<Value>(line) else { continue };
@@ -123,4 +133,15 @@ fn a_command_has_its_purpose_and_what_it_printed() {
     assert_eq!((&l[2]["tool"], &l[2]["printed"]), (&json!("PowerShell"), &json!("today")));
     let codex = [r#"{"type":"response_item","payload":{"type":"function_call","call_id":"c","arguments":"{\"cmd\":\"ls\"}"}}"#, r#"{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"Wall time 1 s\nOutput:\na.txt\n"}}"#].join("\n");
     assert_eq!(said_in(Agent::Codex, &codex)[0]["printed"], "a.txt");
+}
+
+#[test]
+fn a_command_you_ran_with_an_exclamation_mark_shows_with_what_it_printed() {
+    let log = [
+        r#"{"type":"user","message":{"role":"user","content":"<bash-input>gcloud auth login</bash-input>"}}"#,
+        r#"{"type":"user","message":{"role":"user","content":"<bash-stdout>Go to this link to sign in:\nhttps://accounts.example/x</bash-stdout><bash-stderr>Waiting</bash-stderr>"}}"#,
+    ].join("\n");
+    let l = said_in(Agent::Claude, &log);
+    assert_eq!(l.len(), 1);
+    assert_eq!((&l[0]["who"], &l[0]["text"], &l[0]["printed"]), (&json!("you"), &json!("!gcloud auth login"), &json!("Go to this link to sign in:\nhttps://accounts.example/x\nWaiting")));
 }

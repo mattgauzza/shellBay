@@ -2,7 +2,7 @@
 import type { Terminal as Xterm } from '@xterm/xterm'
 import { useEffect, useState } from 'react'
 import type { Session } from '../shared/types.ts'
-import { boxOf, modeOf, pageOf, printedAfter, questionOf, type Question, type Screen } from './agentScreen.ts'
+import { boxOf, modeOf, pageOf, printedAfter, questionOf, shellMode, suggestionOf, type Question, type Screen } from './agentScreen.ts'
 import { shown } from './Terminal.tsx'
 import { partsOf, type Attached } from './attach.ts'
 import { named } from './suggest.ts'
@@ -26,14 +26,14 @@ function read(term: Xterm): Screen {
 }
 const termOf = (id: string) => (shown?.session.id === id ? shown.term : null)
 
-export type Look = { /** What is in the agent's box. Null when it takes no message now. */ box: string | null; question: Question | null; /** There is something on its screen. */ any: boolean; /** How Claude asks before it acts, as it names it. */ mode: string | null; /** What else it shows, such as its settings. */ page: string | null }
-const NOTHING: Look = { box: null, question: null, any: false, mode: null, page: null }
+export type Look = { /** What is in the agent's box. Null when it takes no message now. */ box: string | null; question: Question | null; /** There is something on its screen. */ any: boolean; /** How Claude asks before it acts, as it names it. */ mode: string | null; /** What else it shows, such as its settings. */ page: string | null; /** What Claude suggests to say next. */ suggestion: string | null }
+const NOTHING: Look = { box: null, question: null, any: false, mode: null, page: null, suggestion: null }
 function look(s: Session): Look {
   const term = termOf(s.id)
   if (!term) return NOTHING
   const at = read(term)
   const box = boxOf(s.agent, at), question = questionOf(s.agent, at)
-  return { box, question, any: at.rows.some((r) => r.text.trim()), mode: s.agent === 'claude' && box !== null ? modeOf(at) : null, page: box === null && !question ? pageOf(at) : null }
+  return { box, question, any: at.rows.some((r) => r.text.trim()), mode: s.agent === 'claude' && box !== null ? modeOf(at) : null, page: box === null && !question ? pageOf(at) : null, suggestion: suggestionOf(s.agent, at) }
 }
 
 /** What the agent's screen shows now, looked at a few times a second and only when it drew something. */
@@ -49,7 +49,7 @@ export function useScreen(s: Session, off: boolean): Look {
       if (!drew) return
       drew = false
       const next = look(s)
-      setNow((was) => (was.box === next.box && was.any === next.any && was.mode === next.mode && was.page === next.page && was.question?.key === next.question?.key && was.question?.at === next.question?.at ? was : next))
+      setNow((was) => (was.box === next.box && was.any === next.any && was.mode === next.mode && was.page === next.page && was.suggestion === next.suggestion && was.question?.key === next.question?.key && was.question?.at === next.question?.at ? was : next))
     }, LOOK_MS)
     return () => { clearInterval(timer); stop() }
   }, [s.id, off])
@@ -67,6 +67,12 @@ export async function say(s: Session, text: string, files: Attached[] = []): Pro
   const term = termOf(s.id), before = look(s).box
   if (!term || before === null) return 'asks'
   if (!onlyPictures(before)) return 'typed'
+  // a message would be run as a command. Backspace in the empty box leaves that mode
+  if (!text.trimStart().startsWith('!') && shellMode(s.agent, read(term))) {
+    if (before !== '') return 'typed'
+    bay.write(s.id, '\x7f')
+    if (!(await until(() => !shellMode(s.agent, read(term)), SETTLE_MS))) return 'stuck'
+  }
   const clean = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
   // Claude and Codex take a picture whose path is pasted on its own
   const parts = partsOf(clean, files, (p) => named(s.agent, p.replaceAll('\\', '/')), s.agent === 'claude' || s.agent === 'codex')
