@@ -259,9 +259,22 @@ impl Desk {
                 let (count, began): (i64, i64) = db.query_row("SELECT count(*), coalesce(min(nullif(began, 0)), 0) FROM chat WHERE turns > 0", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
                 Ok(json!({ "folder": self.at.dir, "database": file("history.db") + file("history.db-wal"), "copies": size_of(&self.copies.dir), "backup": backup::last(&self.at.dir.join("backups")), "keepDays": settings::keep_days(db)?, "waiting": *self.at.waiting.lock().unwrap(), "off": settings::off(db)?, "projects": search::projects(db)?, "chats": count, "began": began }))
             }
+            // a newer shellBay was installed, and the keeper starts it again from there
+            "renew" => { self.renew()?; Ok(Value::Null) }
             "move" => { let dir = self.relocate(Path::new(text(m, "folder")))?; self.moved = true; Ok(dir) }
             t => Err(format!("The history does not know \"{}\"", t.chars().take(40).collect::<String>()).into()),
         }
+    }
+    /// Ends when nothing is being written, so the keeper starts it again from the newest shellBay.
+    fn renew(&self) -> Done<()> {
+        let ((held, is_held), (let_go, wait)) = (mpsc::channel(), mpsc::channel::<()>());
+        self.at.jobs.fetch_add(1, Relaxed);
+        self.reader.send(Do::Job(Box::new(move |_| { let _ = held.send(()); let _ = wait.recv(); }))).map_err(|_| "The history is closing")?;
+        is_held.recv_timeout(Duration::from_secs(30)).map_err(|_| "The history is busy. Try again in a moment.")?;
+        self.db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(300)); exit(AGAIN) });
+        std::mem::forget(let_go);
+        Ok(())
     }
     /// Moves everything to another folder while nothing is written, then starts again there.
     fn relocate(&self, to: &Path) -> Done<Value> {
@@ -307,7 +320,7 @@ fn start(home: &Path) -> Done<()> {
         wire::connect(home, "", hear(Msg::Keeper)).await.map_err(|_| db::Fault::from("The keeper is not there"))
     })?;
     drop(tell);
-    fs::write(home.join("history.json"), json!({ "pid": std::process::id() }).to_string())?;
+    fs::write(home.join("history.json"), json!({ "pid": std::process::id(), "version": env!("CARGO_PKG_VERSION") }).to_string())?;
     keeper.send(&json!({ "t": "helper" }));
 
     let at = Arc::new(Shared { home: home.into(), dir: dir.clone(), windows: Mutex::default(), open: Mutex::default(), waiting: Mutex::default(), progress: Mutex::default(), jobs: AtomicUsize::new(0), over: AtomicBool::new(false) });

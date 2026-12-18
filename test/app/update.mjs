@@ -33,7 +33,8 @@ test('an update leaves sessions running, and its own keeper takes over when they
     app = await launch(home, exe); p = await app.page()
     await until('the same session', async () => /ping[\s\S]*Running/.test(await p.text()))
     assert.equal(keeperOf(home), first)
-    assert.equal(fs.readdirSync(path.join(home, 'keeper')).length, 1)
+    // the old keeper's copy, and the new one, which the history starts again from
+    assert.equal(fs.readdirSync(path.join(home, 'keeper')).length, 2)
     await p.eval(`const s=document.querySelector('[data-session]').dataset.session; await bay.ask('forget',{id:s})`)
     await until('the new keeper', () => { const k = keeperOf(home); return k && k !== first && !alive(first) }, 25_000)
     await until('it to be connected', async () => !/Connecting/.test(await p.text()))

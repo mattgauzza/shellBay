@@ -484,13 +484,12 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .stage > .term.behind { visibility: hidden }
 .stage > .reading-view { position: absolute; inset: 0; z-index: 5 }
 .composer { position: relative; flex: none; width: 100%; max-width: 800px; margin: 0 auto; padding: 0 16px 10px }
-.composer > div:not(.suggest) { display: flex; flex-direction: column; padding: 4px 8px 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--page); cursor: text }
+.composer > div:not(.suggest) { display: grid; grid-template-columns: auto 1fr auto; align-items: end; gap: 2px 6px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--page); cursor: text }
 .composer > div:not(.suggest):focus-within { border-color: var(--edge) }
-.composer textarea { width: 100%; max-height: 38vh; padding: 9px 8px 5px; border: 0; background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.5; resize: none; field-sizing: content; user-select: text; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
+.composer textarea { width: 100%; max-height: 38vh; padding: 5px 2px; border: 0; background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.5; resize: none; field-sizing: content; user-select: text; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
 .composer textarea:focus-visible { outline: none }
 .composer textarea::placeholder { color: var(--soft) }
-.composer > div > span { display: flex; justify-content: space-between }
-.composer > div > em { align-self: flex-start; margin: 6px 6px 0; padding: 2px 10px; border-radius: 10px; background: var(--on); font-size: 13px; font-style: normal }
+.composer > div > em { grid-column: 1 / -1; justify-self: start; margin: 0 0 4px; padding: 2px 10px; border-radius: 10px; background: var(--on); font-size: 13px; font-style: normal }
 .composer .icon { border-radius: 50%; color: var(--soft) }
 .composer .go { background: var(--text); color: var(--term) }
 .composer .go:hover:enabled { background: #fff }
@@ -498,8 +497,11 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .composer .go rect { fill: currentColor }
 .composer.dropping { outline: 2px dashed var(--blue); outline-offset: 2px }
 .composer > p { padding: 0 8px 8px; color: var(--amber); font-size: 13px }
-.composer > footer { display: flex; gap: 14px; padding: 8px 10px 0; color: var(--soft); font-size: 13px; white-space: nowrap }
-.composer > footer span { overflow: hidden; text-overflow: ellipsis }
+.composer > footer { display: flex; align-items: center; gap: 2px; padding: 6px 2px 0; color: var(--soft); font-size: 13px; white-space: nowrap }
+.composer > footer button { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 26px; padding: 0 8px; border: 0; border-radius: 6px; color: var(--soft); overflow: hidden; text-overflow: ellipsis }
+.composer > footer button:hover:enabled { background: var(--on); color: var(--text) }
+.composer > footer button:disabled { opacity: 1; cursor: default }
+.composer > footer svg { flex: none; width: 14px }
 .composer > footer i { flex: 1 }
 .suggest { position: absolute; left: 16px; right: 16px; bottom: calc(100% - 4px); z-index: 6; max-height: min(420px, 60vh); padding: 6px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 14px; background: var(--side); box-shadow: 0 12px 32px rgb(8 14 18 / .5); font-size: 14px; user-select: none; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
 .suggest [role=option] { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 10px; border-radius: 8px; white-space: nowrap; cursor: default }

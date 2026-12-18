@@ -12,7 +12,7 @@ import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
 import { takeFocus } from './Terminal.tsx'
 import { useUsed } from './Usage.tsx'
-import { useSuggest, type Other } from './useSuggest.tsx'
+import { MODES, useSuggest, type Other } from './useSuggest.tsx'
 
 /** "waiting" goes out when the agent is ready. A command is never in the chat itself, so it only says that it was sent. */
 type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command'; /** What a command answered. */ printed?: string; /** In line behind what the agent does now. */ queued?: boolean; files?: Attached[] }
@@ -55,10 +55,10 @@ function Asks({ s, q, onTerminal }: { s: Session; q: Question; onTerminal(): voi
   )
 }
 
-type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void; /** Opens a copy of the chat beside it. */ onSide?(): void; /** Starts a session with a copy of the chat up to a message. */ onFork?(at: number): void; /** Other sessions it can be told about, the latest first. */ others(): Other[] }
+type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void; /** Opens a copy of the chat beside it. */ onSide?(): void; /** Starts a session with a copy of the chat up to a message. */ onFork?(at: number): void; /** Shows what changed in the project. */ onReview?(): void; /** Other sessions it can be told about, the latest first. */ others(): Other[] }
 
 /** A chat as messages with a box to type in. The agent still runs in its terminal, which is behind this page. */
-export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, others }: Props) {
+export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, onReview, others }: Props) {
   const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [sent, setSent] = useState<Sent[]>(was?.sent ?? []), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [odd, setOdd] = useState(false), [at, setAt] = useState(draft.length)
   const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), alive = useRef(true)
   const [files, setFiles] = useState<Attached[]>(was?.files ?? []), filesNow = useRef(files); filesNow.current = files
@@ -182,14 +182,19 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
         {wrong && <p role="alert">{wrong} <button className="link" onClick={onTerminal}>Open the terminal</button></p>}
         <div onClick={(e) => { if (e.target === e.currentTarget) field.current?.focus() }}>
           {pictures > 0 && <em>{pictures === 1 ? '1 picture' : `${pictures} pictures`} added</em>}
+          <button className="icon" aria-label="Add" title="Add files, commands and more" aria-expanded={!!hints.menu} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu ? null : 'add'); field.current?.focus() }}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v10M3 8h10" /></svg></button>
           <textarea ref={field} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
-          <span>
-            <button className="icon" aria-label="Add" title="Add files, commands and more" aria-expanded={!!hints.menu} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu ? null : 'add'); field.current?.focus() }}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v10M3 8h10" /></svg></button>
-            {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={() => halt(s)}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
-              : <button className="icon go" aria-label="Send" title="Send (Enter)" disabled={!can} onClick={send}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.500M4 7.500l4-4 4 4" /></svg></button>}
-          </span>
+          {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={() => halt(s)}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
+            : <button className="icon go" aria-label="Send" title="Send (Enter)" disabled={!can} onClick={send}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.500M4 7.500l4-4 4 4" /></svg></button>}
         </div>
-        <footer><span title={s.cwd}>{last(s.cwd)}</span>{branch && <span title="Branch">{branch}</span>}<i />{used?.model && <span>{modelName(used.model)}</span>}{full !== null && <span title="How full the chat's context is">{full}% full</span>}</footer>
+        <footer>
+          <button title={`Open ${s.cwd} in File Explorer`} onClick={() => bay.openFolder(s.cwd)}><svg viewBox="0 0 16 16" aria-hidden><path d="M2 4.500a1 1 0 0 1 1-1h3l1.500 1.500H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></svg>{last(s.cwd)}</button>
+          {branch && <button title={onReview ? 'See what changed in this project' : 'Branch'} disabled={!onReview} onClick={onReview}><svg viewBox="0 0 16 16" aria-hidden><circle cx="4.500" cy="3.500" r="1.500" /><circle cx="4.500" cy="12.500" r="1.500" /><circle cx="11.500" cy="5" r="1.500" /><path d="M4.500 5v6M11.500 6.500c0 3-7 2-7 4.500" /></svg>{branch}</button>}
+          <i />
+          {used?.model && <button title="Change the model" disabled={!free} onClick={() => post('/model')}>{modelName(used.model)}</button>}
+          {s.agent === 'claude' && now.mode && MODES[now.mode] && <button title="Change the permission mode" disabled={!free} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu === 'modes' ? null : 'modes'); field.current?.focus() }}>{MODES[now.mode][0]}</button>}
+          {full !== null && <button title="See what fills the chat's context" disabled={!free} onClick={() => post('/context')}>{full}% full</button>}
+        </footer>
       </div>} />
   )
 }

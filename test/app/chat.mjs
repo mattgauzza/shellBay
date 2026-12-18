@@ -95,6 +95,10 @@ test('A chat is written in like a message, and a question is answered with a cli
     await until('it to stop', () => got().includes('[stopped]'))
     await put('/compact'); await until('the send button', () => p.eval(`return !!document.querySelector('.composer [aria-label=Send]:enabled')`)); await p.key('Enter')
     await until('the command', async () => got().includes('"/compact"') && /Sent \/compact\./.test(await page()))
+    // what is under the box can be clicked
+    assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.composer footer button')].map(b=>b.innerText.trim()).slice(0,1)`), ['shop'])
+    await click('Opus 5.5', '.composer footer')
+    await until('the model command', async () => got().includes('"/model"') && /Sent \/model\./.test(await page()))
     await p.eval(`bay.write(${q(id)},'half a thou')`); await until('it in the box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return /half a thou/.test(b.getLine(b.baseY+3).translateToString())`))
     await put('hello'); await p.key('Enter')
     await until('why it was not sent', async () => /text in the terminal that was not sent/.test(await page()))

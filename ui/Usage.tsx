@@ -76,12 +76,12 @@ export function Usage({ session: s, busy }: { session: Session; busy: Busy | nul
         {!u.limits.length && <p>{s.agent === 'claude' ? 'Claude does not write this down. Type /usage in the chat to see it.' : 'Codex has not said yet.'}</p>}
       </section>}
       <section>
-        <h3>On this PC</h3>
+        <h3>This session on this PC</h3>
         {s.endedAt !== null ? <p>It is not running.</p> : !busy ? <Skeleton label="Looking at what it uses" rows={3} two={false} title={false} /> : <>
           <div className="row"><span>Processor</span><b>{busy.percent === null ? 'Looking' : `${busy.percent.toFixed(1)}%`}</b></div>
           <div className="row"><span>Memory</span><b>{busy.memory}</b></div>
           <div className="row"><span>Programs</span><b>{busy.processes}</b></div>
-          <p>The session and everything it started.</p>
+          <p>Only this session: its agent and the programs it started. Other sessions are not counted.</p>
         </>}
         <div className="row"><span>Started</span><b>{ago(s.createdAt)}</b></div>
         {s.endedAt !== null && <div className="row"><span>Ended</span><b>{ago(s.endedAt)}</b></div>}

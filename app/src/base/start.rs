@@ -13,7 +13,7 @@ pub fn copy_place(home: &Path) -> Option<PathBuf> {
     let made = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
     Some(home.join("keeper").join(format!("{}-{:x}-{made:x}", env!("CARGO_PKG_VERSION"), m.len())).join("shellbay-keeper.exe"))
 }
-fn own_copy(home: &Path) -> Option<PathBuf> {
+pub fn own_copy(home: &Path) -> Option<PathBuf> {
     let (file, me) = (copy_place(home)?, env::current_exe().ok()?);
     let dir = file.parent()?;
     for old in fs::read_dir(dir.parent()?).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != dir) {
@@ -76,4 +76,47 @@ pub fn stop_keeper() -> bool {
         Some((m["pid"].as_u64()? as u32, m["began"].as_str()?.parse().ok()?))
     };
     read().is_some_and(|(pid, began)| win::end(pid, began))
+}
+
+/// Major, minor and patch of a version such as "0.2.22".
+fn parts(v: &str) -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap_or(0)).collect() }
+/// True when version a came before version b.
+pub fn older(a: &str, b: &str) -> bool { parts(a) < parts(b) }
+/// The newest copy of shellBay in this home, when it is newer than this one. The history runs from it, so an update reaches the history without ending the sessions.
+pub fn newest_copy(home: &Path) -> Option<PathBuf> {
+    let (mut best, mut best_key) = (None, (parts(env!("CARGO_PKG_VERSION")), 0u64));
+    for d in fs::read_dir(home.join("keeper")).into_iter().flatten().flatten().map(|e| e.path()) {
+        let Some(name) = d.file_name().and_then(|n| n.to_str()).map(str::to_owned) else { continue };
+        let file = d.join("shellbay-keeper.exe");
+        if name.ends_with(".part") || !file.exists() { continue }
+        let mut bits = name.split('-');
+        let key = (parts(bits.next().unwrap_or("")), bits.nth(1).and_then(|m| u64::from_str_radix(m, 16).ok()).unwrap_or(0));
+        if key > best_key { best_key = key; best = Some(file) }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn versions_are_compared_by_number() {
+        assert!(older("0.2.6", "0.2.22"));
+        assert!(!older("0.2.22", "0.2.22"));
+        assert!(!older("0.3.0", "0.2.99"));
+    }
+    #[test]
+    fn the_history_runs_from_the_newest_copy() {
+        let home = std::env::temp_dir().join(format!("sb-newest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let put = |d: &str| { fs::create_dir_all(home.join("keeper").join(d)).unwrap(); fs::write(home.join("keeper").join(d).join("shellbay-keeper.exe"), "").unwrap() };
+        assert_eq!(newest_copy(&home), None);
+        put("0.0.1-10-5");
+        assert_eq!(newest_copy(&home), None, "not one older than this shellBay");
+        put("99.0.1-10-5"); put("99.0.1-10-9"); put("99.0.10-10-1.part");
+        assert_eq!(newest_copy(&home), Some(home.join("keeper").join("99.0.1-10-9").join("shellbay-keeper.exe")));
+        put("99.0.10-10-1");
+        assert_eq!(newest_copy(&home), Some(home.join("keeper").join("99.0.10-10-1").join("shellbay-keeper.exe")));
+        let _ = fs::remove_dir_all(&home);
+    }
 }

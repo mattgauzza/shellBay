@@ -26,7 +26,7 @@ mod with;
 mod with_windows;
 pub mod explorer;
 
-use crate::base::{logs::log_of, text::is_chat_id, project::project_of, home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
+use crate::base::{logs::log_of, text::is_chat_id, project::project_of, home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, older, own_copy, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
 use link::Link;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
@@ -144,10 +144,19 @@ impl Shell {
         }
     }
     async fn keep_history(self: Arc<Self>) {
+        // a copy of this version, which the keeper starts the history from
+        let made = { let h = self.home.clone(); tokio::task::spawn_blocking(move || own_copy(&h).is_some()).await.unwrap_or(false) };
+        let mut renewed = !made;
         loop {
             let s = self.clone();
             // it starts a moment after the keeper does
             let there = wire::connect(&self.home, "history", move |h| if let Some(m) = s.history.heard(h) { s.windows.all(&m) }).await.is_ok();
+            if there && !renewed {
+                renewed = true;
+                let was = fs::read_to_string(self.home.join("history.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["version"].as_str().map(str::to_owned)).unwrap_or_default();
+                // one from before this shellBay was installed starts again from it. An old keeper starts the old one again, and that is all.
+                if older(&was, env!("CARGO_PKG_VERSION")) { let _ = self.history.ask("renew", json!({}), WAIT).await; }
+            }
             if there { self.windows.all(&json!({ "t": "changed" })); self.history.closed().await } else { sleep(Duration::from_millis(200)).await }
         }
     }
