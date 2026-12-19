@@ -4,25 +4,31 @@ import { ColorPicker } from './ColorPicker.tsx'
 import { AGENT_COLORS, agentColor, by, setAgentColor, useColors } from './colors.ts'
 import { agentName } from './store.ts'
 import { allAsChat } from './useAsChat.ts'
+import { nameOf, newer } from './agentUpdates.ts'
+import { useStore } from './store.ts'
 
 const RESTORE = 'restore'
 /** Whether chats and shells that were open come back when shellBay starts. */
 export const restores = () => localStorage.getItem(RESTORE) !== '0'
 
 const LOOKING = 'Looking for a newer version.'
-type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number): void; update: { version: string } | null; onStorage(): void; onSupport(): void; onRenew(): void }
+type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number): void; update: { version: string } | null; onStorage(): void; onSupport(): void; onRenew(): void; onError(text: string): void }
 
 const Line = ({ name, why, children }: { name: string; why?: string; children: ReactNode }) => <label className="option"><span><b>{name}</b>{why && <span>{why}</span>}</span>{children}</label>
 const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null} onChange={(e) => set(e.target.checked)} />
 /** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
 const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.'], ['codex', 'Codex', 'shellBay asks it to continue.'], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.']] as const
 
-export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport, onRenew }: Props) {
+export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport, onRenew, onError }: Props) {
   // null in a copy that is not installed
   const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [chat, setChat] = useState(() => allAsChat()), [looked, setLooked] = useState('')
   // null until it is known. An older part of shellBay that still runs does not know it at all
   const [goesOn, setGoesOn] = useState<Record<string, boolean> | 'old' | null>(null), [age, setAge] = useState<{ version: string; old: boolean } | null>(null)
   useColors()
+  const { agents } = useStore(), [auto, setAuto] = useState<boolean | null>(null), [updating, setUpdating] = useState(''), [looking, setLooking] = useState(false)
+  useEffect(() => { if (hidden) return; void bay.agentAuto().then(setAuto, () => {}); void bay.agentUpdates().then((list) => { if (!list.length) lookAgents() }, () => {}) }, [hidden])
+  const lookAgents = () => { setLooking(true); void bay.agentUpdates(true).finally(() => setLooking(false)) }
+  const updateAgent = (agent: string) => { setUpdating(agent); void bay.updateAgent(agent).catch((e) => onError(e?.message ?? `${nameOf(agent)} was not updated`)).finally(() => setUpdating('')) }
   const resumes = (o: object = {}) => void bay.ask('resumes', o).then(setGoesOn, () => setGoesOn('old'))
   useEffect(() => { if (hidden) return; void bay.withWindows().then(setStart, () => {}); void bay.inExplorer().then(setMenu, () => {}); resumes(); void bay.keeperAge().then(setAge, () => {}) }, [hidden])
   return (
@@ -57,6 +63,22 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
         <h2>Continue when a usage limit resets</h2>
         {goesOn === 'old' && <p className="note">This needs the restart at the top of this page.</p>}
         <div className="options">{GOES_ON.map(([agent, name, why]) => <Line key={agent} name={name} why={why}><Switch on={goesOn && goesOn !== 'old' ? goesOn[agent] ?? true : null} set={(on) => resumes({ agent, on })} /></Line>)}</div>
+      </section>
+      <section id="agent-updates">
+        <h2>Agent updates</h2>
+        <div className="options">
+          <Line name="Update agents by themselves" why="When an agent has a newer version and none of its sessions is running, shellBay installs it. Otherwise you get a notification."><Switch on={auto} set={(on) => void bay.agentAuto(on).then(setAuto, () => {})} /></Line>
+          {agents.map((a) => {
+            const out = !!a.latest && newer(a.version, a.latest), name = nameOf(a.agent)
+            return (
+              <div key={a.agent} className="option">
+                <span><b>{name} {a.version}</b><span>{!out ? (a.latest ? 'This is the newest version.' : 'The newest version is not known yet.') : a.busy ? `${a.latest} is out. Close the ${name} sessions to update it.` : `${a.latest} is out.`}</span></span>
+                {out && <button disabled={a.busy || !!updating} title={a.busy ? `Close the ${name} sessions first` : undefined} onClick={() => updateAgent(a.agent)}>{updating === a.agent ? 'Updating…' : `Update ${name}`}</button>}
+              </div>
+            )
+          })}
+          <div className="option"><span><b>Installed with npm</b><span>Agents installed another way update themselves.</span></span><button disabled={looking} onClick={lookAgents}>{looking ? 'Looking…' : 'Look for agent updates'}</button></div>
+        </div>
       </section>
       <section>
         <h2>Terminal and keyboard</h2>

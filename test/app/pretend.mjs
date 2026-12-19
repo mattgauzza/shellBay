@@ -3,6 +3,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 const [log, told, ...args] = process.argv.slice(2), out = (t) => process.stdout.write(t), rule = '─'.repeat(60)
+if (args[0] === 'mcp' && args[1] === 'list') { // the tools it is connected to
+  out('Checking MCP server health…\n\nnotes: node C:\\tools\\notes.mjs - ✔ Connected\nclaude.ai Slack: https://mcp.slack.com/mcp - ! Needs authentication\n'); process.exit(0)
+}
 if (args.includes('-p')) { // it is only asked what it has
   process.stdin.once('data', () => { out(JSON.stringify({ type: 'control_response', response: { response: { commands: [{ name: 'compact', description: 'x' }, { name: 'tidy-up', description: 'Sorts the imports of a file', argumentHint: '<file>' }] } } }) + '\n'); process.exit(0) })
   await new Promise(() => {})

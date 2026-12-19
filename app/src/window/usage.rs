@@ -1,5 +1,5 @@
 //! What a chat has used, from the numbers its agent writes down. Nothing here is estimated.
-use crate::base::{logs::time, now, types::Agent};
+use crate::{base::{logs::time, now, types::Agent}, re};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -13,6 +13,8 @@ pub struct Used {
     /// All of the chat. "Again" was read from the agent's cache.
     pub sent: u64, pub again: u64, pub written: u64,
     pub limits: Vec<Limit>, pub model: Option<String>, pub at: i64,
+    /// How hard it thinks, as the agent last asked for it: low, medium, high and the like.
+    pub effort: Option<String>,
     /// The beginning of a very long chat was not counted.
     pub part: bool,
     /// The last answer. Claude writes it down several times as it grows.
@@ -22,6 +24,13 @@ pub struct Used {
 impl Used {
     pub fn line(&mut self, agent: Agent, line: &str) {
         let parse = |mark: &str| line.contains(mark).then(|| serde_json::from_str::<Value>(line).ok()).flatten();
+        // the lines that say it are long, so they are not parsed
+        let effort = match agent {
+            Agent::Claude if line.starts_with("{\"type\":\"api-request\"") && line.contains("\"querySource\":\"repl_main_thread\"") => re!(r#""output_config":\{[^{}]*"effort":"(\w+)""#).captures(line).ok().flatten(),
+            Agent::Codex if line.contains("\"type\":\"turn_context\"") => re!(r#""effort":"(\w+)""#).captures(line).ok().flatten(),
+            _ => None,
+        };
+        if let Some(e) = effort { self.effort = Some(e[1].to_owned()) }
         match agent {
             Agent::Claude => if let Some(m) = parse("\"usage\"").filter(|m| m["type"] == "assistant") { self.claude(&m) },
             Agent::Codex => if let Some(m) = parse("\"token_count\"").filter(|m| m["payload"]["type"] == "token_count") { self.codex(&m) },
@@ -67,5 +76,9 @@ fn each_agents_numbers_are_understood() {
     let at = now() / 1000 + 60;
     x.line(Agent::Codex, &format!(r#"{{"timestamp":"2026-12-16T12:00:00Z","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1000,"cached_input_tokens":900,"output_tokens":30}},"last_token_usage":{{"input_tokens":400}},"model_context_window":4000}},"rate_limits":{{"primary":{{"used_percent":11.0,"window_minutes":10080,"resets_at":{at}}},"secondary":{{"used_percent":5.0,"window_minutes":300,"resets_at":1}}}}}}}}"#));
     assert_eq!((x.context, x.fits, x.sent, x.again, x.written), (Some(400), Some(4000), 100, 900, 30));
+    x.line(Agent::Codex, r#"{"timestamp":"2026-12-16T12:00:00Z","type":"turn_context","payload":{"model":"gpt-5","effort":"high"}}"#);
+    c.line(Agent::Claude, r#"{"type":"api-request","querySource":"repl_main_thread","params":{"output_config":{"effort":"xhigh"}}}"#);
+    c.line(Agent::Claude, r#"{"type":"api-request","querySource":"agent_tool","params":{"output_config":{"effort":"low"}}}"#);
+    assert_eq!((x.effort.as_deref(), c.effort.as_deref()), (Some("high"), Some("xhigh")), "a helper's effort is its own");
     assert_eq!(x.fresh().limits, [Limit { minutes: 10080, used: 11.0, resets: Some(at * 1000) }]);
 }

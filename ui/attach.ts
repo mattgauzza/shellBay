@@ -1,5 +1,5 @@
 // Files in a message stand as short tags such as [image 1] or [pdf 2] while it is written. When it is sent, a picture goes to the agent on its own, which takes it as a picture, and any other file is named where its tag was.
-export type Attached = { tag: string; path: string; picture: boolean }
+export type Attached = { tag: string; path: string; picture: boolean; /** The words of an earlier answer, for a quote. */ quote?: string }
 export type Part = { text: string } | { picture: string }
 
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp)$/i
@@ -11,6 +11,19 @@ export function attach(path: string, had: Attached[]): Attached {
   const n = 1 + Math.max(0, ...had.map((a) => /^\[(\S+) (\d+)\]$/.exec(a.tag)).filter((m) => m?.[1] === kind).map((m) => Number(m![2])))
   return { tag: `[${kind} ${n}]`, path, picture }
 }
+/** A quote of an earlier answer, as the next [quote N]. */
+export function attachQuote(text: string, had: Attached[]): Attached {
+  const n = 1 + Math.max(0, ...had.filter((a) => a.quote !== undefined).map((a) => Number(/(\d+)\]$/.exec(a.tag)?.[1] ?? 0)))
+  return { tag: `[quote ${n}]`, path: '', picture: false, quote: text.trim() }
+}
+const HEAD = ' is from your earlier reply:\n"""\n'
+/** A message as read back from the chat, with the quotes it carried apart from what was said. */
+export function quotesIn(text: string): { said: string; quotes: { tag: string; text: string }[] } {
+  const quotes: { tag: string; text: string }[] = []
+  const said = text.replace(/\n\n(\[quote \d{1,3}\]) is from your earlier reply:\n"""\n([\s\S]*?)\n"""(?=\n\n\[quote \d|$)/g, (_, tag: string, q: string) => { quotes.push({ tag, text: q }); return '' })
+  return { said: said.trim(), quotes }
+}
+
 /** The files whose tag is still in the message. */
 export const stillIn = (text: string, all: Attached[]) => all.filter((a) => text.includes(a.tag))
 
@@ -18,14 +31,18 @@ export const stillIn = (text: string, all: Attached[]) => all.filter((a) => text
 export function partsOf(text: string, all: Attached[], name: (path: string) => string, pictures: boolean): Part[] {
   const out: Part[] = [], words = (t: string) => { const last = out.at(-1); if (last && 'text' in last) last.text += t; else if (t) out.push({ text: t }) }
   let from = 0
+  const quoted: Attached[] = []
   for (const m of text.matchAll(TAG)) {
     const a = all.find((x) => x.tag === m[0])
     if (!a) continue
     words(text.slice(from, m.index))
-    if (a.picture && pictures) out.push({ picture: a.path }); else words(name(a.path))
+    // the tag stays where it is, and the whole quote goes under the message
+    if (a.quote !== undefined) { words(a.tag); if (!quoted.includes(a)) quoted.push(a) }
+    else if (a.picture && pictures) out.push({ picture: a.path }); else words(name(a.path))
     from = m.index! + m[0].length
   }
   words(text.slice(from))
+  for (const q of quoted) words(`\n\n${q.tag}${HEAD}${q.quote}\n"""`)
   // what is only space between two pictures is not worth a paste of its own
   return out.filter((p) => !('text' in p) || p.text.trim())
 }

@@ -24,16 +24,22 @@ export function NewSession({ folder, known, kind: first, server: there, installe
   const [emails, setEmails] = useState<Record<string, string>>({})
   useEffect(() => { void bay.accounts().then(setAccounts, () => {}); void bay.signedIn().then(setEmails, () => {}) }, [])
   const adding = account === ADD
+  /** Claude can run the session on its cloud. Then this is the task, or a session to watch. */
+  const [cloud, setCloud] = useState(false), [task, setTask] = useState('')
+  const inCloud = cloud && kind === 'Claude' && !remote
   const program = KINDS[kind], other = program === null
   const start = async () => {
     if (other && !command.trim() && !remote) return setError('Type the command to run')
+    if (inCloud && !task.trim()) return setError('Say what the cloud session should do, or paste a link to one')
     setBusy(true)
     try {
       if (remote) await onStart(kind === 'PowerShell' ? '' : command, far.trim(), where === OTHER ? typed : where)
       else {
         const own = name.trim().toLowerCase().replace(/\s+/g, '-')
         if (kind === 'Claude' && adding) { setAccounts(await bay.addAccount(own)); setAccount(own) }
-        await onStart(kind === 'PowerShell' ? '' : command, cwd.trim().replace(/^"(.*)"$/, '$1'), undefined, kind === 'Claude' ? (adding ? own : account) || undefined : undefined)
+        // PowerShell runs it, and takes what is in single quotes as it is
+        const said = task.trim().replace(/\s+/g, ' ').replace(/['\u2018\u2019\u201A\u201B]/g, "''")
+        await onStart(inCloud ? `${command.trim()} --cloud '${said}'` : kind === 'PowerShell' ? '' : command, cwd.trim().replace(/^"(.*)"$/, '$1'), undefined, kind === 'Claude' ? (adding ? own : account) || undefined : undefined)
       }
     } catch (e: any) {
       setError(e.message)
@@ -67,6 +73,10 @@ export function NewSession({ folder, known, kind: first, server: there, installe
         {kind === 'Claude' && !remote && adding && <>
           <label className="field">Name for the account<input value={name} autoFocus spellCheck={false} placeholder="personal" onChange={(e) => { setName(e.target.value); setError('') }} /></label>
           <p className="note">Claude asks you to sign in when it opens. This account keeps its own sign-in, settings and chats.</p>
+        </>}
+        {kind === 'Claude' && !remote && <>
+          <label className="check"><input type="checkbox" checked={cloud} onChange={(e) => { setCloud(e.target.checked); setError('') }} />Run it in Claude's cloud instead of on this PC</label>
+          {cloud && <label className="field">What it should do<textarea rows={3} value={task} autoFocus spellCheck placeholder="Fix the failing tests and open a pull request" onChange={(e) => { setTask(e.target.value); setError('') }} /><small>Claude starts a cloud session for the project's repository, and this tab shows it. To watch one that already runs, paste its claude.ai/code link or ID instead.</small></label>}
         </>}
         {kind !== 'PowerShell' && (
           <label className="field">Command

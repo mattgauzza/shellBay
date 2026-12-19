@@ -146,7 +146,7 @@ fn pointed(facts: &[Fact], cwd: &Path) -> Vec<(PathBuf, bool)> {
         for m in re!(r"\]\((?:<([^>\n]+)>|([^)\s]+))\)").captures_iter(text).flatten() { if let Some(g) = m.get(1).or_else(|| m.get(2)) { add(g.as_str(), g.start(), true, true) } }
         for m in re!(r"`([^`\n]{3,300})`").captures_iter(text).flatten() { add(&m[1], m.get(0).map_or(0, |g| g.start()), false, true) }
         for m in re!(r#"[A-Za-z]:[\\/][^<>:"|?*\n\r`]{1,300}?\.[A-Za-z0-9]{2,10}(?![\w.\\/])"#).find_iter(text).flatten() { add(m.as_str(), m.start(), false, false) }
-        for m in re!(r"(?<![\w\\/:])(?:~[\\/]|\.{1,2}[\\/])?(?:[\w@.+-]{1,120}[\\/]){0,40}[\w@+-][\w@.+-]{0,120}\.[A-Za-z]\w{0,9}(?![\w\\/])").find_iter(text).flatten() { add(m.as_str(), m.start(), false, false) }
+        for m in re!(r"(?<![\w\\/:.])(?:~[\\/]|\.{1,2}[\\/])?(?:[\w@.+-]{1,120}[\\/]){0,40}\.?[\w@+-][\w@.+-]{0,120}\.[A-Za-z]\w{0,9}(?![\w\\/])").find_iter(text).flatten() { add(m.as_str(), m.start(), false, false) }
     }
     out.sort_by_key(|x| x.0);
     out.into_iter().map(|(_, f, s)| (f, s)).collect()
@@ -386,6 +386,10 @@ mod tests {
         fs::write(&log, fs::read_to_string(&log).unwrap() + &say("Install `App.apk`. Reports arrive in the `inbox` folder. See run.mjs")).unwrap();
         let v = watch.look_in(&q, &at);
         assert_eq!((names(&v.shown)[..3].to_vec(), v.shown[0].place, v.shown[2].place), (vec!["/inbox".into(), "/App.apk".into(), "/draft.csv".into()], true, false));
+        // a settings file it tells you to fill in, written bare or set apart as code
+        fs::write(work.join(".env.local"), "KEY=").unwrap();
+        fs::write(&log, fs::read_to_string(&log).unwrap() + &say("Put your key in .env.local, then run it")).unwrap();
+        assert_eq!(names(&watch.look_in(&q, &at).shown)[0], "/.env.local");
         // without git, what changed since the chat began is listed
         let plain = dir.join("plain");
         for d in ["src", "node_modules"] { fs::create_dir_all(plain.join(d)).unwrap(); fs::write(plain.join(d).join("made.js"), "x").unwrap() }

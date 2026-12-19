@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { Bay, Event, Tunnel } from '../shared/bridge.ts'
+import type { AgentUpdate, Bay, Event, Tunnel } from '../shared/bridge.ts'
 import type { Session, Status } from '../shared/types.ts'
 
 declare global {
@@ -16,6 +16,8 @@ export type State = {
   saving: boolean
   /** A newer version that is ready. */
   update: { version: string; failed?: string } | null
+  /** Agents installed with npm, and the newest version of each. */
+  agents: AgentUpdate[]
   tunnels: Tunnel[]
   /** False when past sessions cannot be read or saved. */
   history: boolean
@@ -25,7 +27,7 @@ export type State = {
   /** A folder that was opened from Explorer, and the project it is in. */
   asked: { folder: string; root: string } | null
 }
-let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, tunnels: [], history: true, historyText: '', epoch: 0, asked: null }
+let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, agents: [], tunnels: [], history: true, historyText: '', epoch: 0, asked: null }
 const changed = new Set<() => void>(), output = new Map<string, (e: Event) => void>()
 let onShow: (id: string) => void = () => {}
 export type Dragged = Extract<Event, { t: 'drag' | 'drop' }>
@@ -53,6 +55,7 @@ bay.onEvent((e) => {
     case 'link': set({ link: e.state, linkText: e.text ?? '' }); break
     case 'tunnels': set({ tunnels: e.tunnels }); break
     case 'saving': set({ saving: e.ok }); break
+    case 'agents': set({ agents: e.list }); break
     case 'update': set({ update: { version: e.version, failed: e.failed } }); break
     case 'history': set({ history: e.ok, historyText: e.text ? `${e.text}.` : '' }); break
     case 'reading':

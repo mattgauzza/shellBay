@@ -942,3 +942,55 @@ dialog.renew td small { color: var(--soft); font-size: 12px }
 dialog.renew .buttons { display: flex; justify-content: flex-end; gap: 8px }
 .reading-view article.you pre.ran-here { margin: 8px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--term); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere }
 .reading-view article.you button.tag { font: inherit; padding: 0 }
+.reading-view { position: relative }
+.reading-view .quote-it { position: absolute; z-index: 5; transform: translate(-50%, -100%); padding: 4px 12px; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .25) }
+.reading-view article.you .tag.quote { font-weight: 600 }
+.reading-view blockquote.quoted { margin: 6px 0 0; padding: 8px 12px; border-left: 3px solid var(--edge); background: var(--page); color: var(--soft); border-radius: 0 6px 6px 0; font-size: .92em; max-height: 9.5em; overflow-y: auto; white-space: pre-wrap }
+.reading-view blockquote.quoted b { display: block; font-weight: 600; margin-bottom: 2px }
+
+/* what an agent changed in a file, in the chat */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.reading-view section.change { margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px }
+.reading-view section.change > header { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; color: var(--soft) }
+.reading-view section.change > header i { flex: 1 }
+.reading-view section.change > header .link { color: var(--text); font-weight: 600 }
+.reading-view section.change > header > button:not(.link) { padding: 3px 12px; font-size: 13px }
+.reading-view section.change .was { font-size: 13px }
+.reading-view section.change.undone pre.diff { opacity: .55 }
+.reading-view pre.diff { margin: 0; padding: 4px 0; max-height: 420px; overflow: auto; border-top: 1px solid var(--line); border-radius: 0; background: var(--term); font: 13px/1.45 'Cascadia Mono', Consolas, monospace; white-space: pre; tab-size: 4; scrollbar-width: thin; scrollbar-color: var(--edge) transparent }
+.reading-view pre.diff span { display: block; min-width: fit-content; padding: 0 14px }
+.reading-view pre.diff .add { background: #9fd8b41c; color: var(--green) }
+.reading-view pre.diff .del { background: #ffb3a11c; color: var(--red) }
+.reading-view pre.diff .gap { color: var(--edge); user-select: none }
+.reading-view section.change .more { display: block; padding: 6px 14px; font-size: 13px; border-top: 1px solid var(--line) }
+.reading-view .summarized { margin: 22px 0; color: var(--soft); font-size: 13px }
+.reading-view .summarized summary { display: flex; align-items: center; gap: 12px; list-style: none; cursor: pointer; text-align: center }
+.reading-view .summarized summary::-webkit-details-marker { display: none }
+.reading-view .summarized summary::before, .reading-view .summarized summary::after { content: ''; flex: 1; border-top: 1px solid var(--line) }
+.reading-view .summarized .summary-text { margin-top: 10px; padding: 4px 16px; max-height: 50vh; overflow: auto; border-radius: 10px; background: var(--side); color: var(--text); font-size: 14px }
+.reading-view article.plan { margin: 14px 0; padding: 2px 18px 8px; border: 1px solid var(--edge); border-radius: 12px; background: var(--side) }
+.reading-view article.plan > h3 { margin: 12px 0 0; font-size: 13px; font-weight: 600; color: var(--soft) }
+.reading-view .todo { margin: 12px 0; padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px }
+.reading-view .todo h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600 }
+.reading-view .todo h3 span { margin-left: 8px; font-weight: 400; color: var(--soft) }
+.reading-view .todo ul { margin: 0; padding: 0; list-style: none; line-height: 1.8 }
+.reading-view .todo li { display: flex; align-items: baseline; gap: 10px }
+.reading-view .todo li i { flex: none; width: 11px; height: 11px; border: 1.5px solid var(--edge); border-radius: 3px; transform: translateY(1px) }
+.reading-view .todo li.in_progress i { border-color: var(--blue) }
+.reading-view .todo li.completed { color: var(--soft); text-decoration: line-through }
+.reading-view .todo li.completed i { border-color: var(--green); background: var(--green) }
+.reading-view footer.held { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline }
+/* the tools an agent is connected to */
+.files .connected-tools ul { margin: 0 0 12px; padding: 0; list-style: none }
+.files .connected-tools li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px }
+.files .connected-tools li small { grid-column: 1 / -1; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.files .connected-tools .state { color: var(--soft) }
+.files .connected-tools .on .state { color: var(--green) }
+.files .connected-tools .sign-in .state { color: var(--amber) }
+.files .connected-tools .failed .state { color: var(--red) }
+dialog.rewind thead, dialog.rewind tbody { table-layout: fixed }
+dialog.rewind :is(td, th):first-child { width: 45% }
+dialog.rewind :is(td, th):last-child { white-space: normal; text-align: left }
+dialog.rewind td small { overflow-wrap: anywhere }
+.reading-view article.you > footer.held { flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; height: auto; min-height: 26px; margin-left: 0 }
+.reading-view article > footer.held button { display: inline; width: auto; flex: none; white-space: nowrap; color: var(--blue) }

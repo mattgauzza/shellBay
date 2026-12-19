@@ -1,0 +1,160 @@
+//! What a chat page shows besides messages and commands: what changed in each file, where the chat was summarized, a plan and a to-do list. Only for reading: the history keeps none of it.
+use crate::{base::{logs::time, types::Agent}, re};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+
+/// Longer texts are left out, so a page stays small. The file is still named.
+const MOST: usize = 100_000;
+
+/// A line that may hold one of them. Most lines are not parsed for it.
+pub fn may_show(agent: Agent, line: &str) -> bool {
+    match agent {
+        Agent::Claude => line.contains("File created successfully") || line.contains("\"compact_boundary\"") || line.contains("\"isCompactSummary\":true") || (line.contains("\"tool_use\"") && ["\"Edit\"", "\"Write\"", "\"MultiEdit\"", "\"ExitPlanMode\"", "\"TodoWrite\""].iter().any(|n| line.contains(n))),
+        Agent::Codex => line.contains("\"type\":\"compacted\"") || line.contains("*** Begin Patch") || line.contains("update_plan"),
+        Agent::Copilot => line.contains("\"tool.execution_start\""),
+        _ => false,
+    }
+}
+
+fn s(v: &Value) -> &str { v.as_str().unwrap_or("") }
+fn short(t: &str) -> bool { t.len() <= MOST }
+
+/// Adds what the line shows. "From" is where what the line said begins in "out", and "files" are the files it named there, in order.
+/// "Writes" are files Claude wrote whose answer has not come yet.
+pub fn add(agent: Agent, line: &str, out: &mut Vec<Value>, from: usize, files: &[usize], writes: &mut HashMap<String, usize>) {
+    // Codex writes everything it kept into the line, which can be very long
+    if agent == Agent::Codex && let Ok(Some(c)) = re!(r#"^\{"timestamp":"([^"]+)","type":"compacted""#).captures(line) { return out.push(json!({ "who": "mark", "text": "", "at": time(&c[1]) })) }
+    let Ok(m) = serde_json::from_str::<Value>(line) else { return };
+    let at = time(s(&m["timestamp"]));
+    match agent {
+        Agent::Claude => {
+            if m["type"] == "system" && m["subtype"] == "compact_boundary" { return out.push(json!({ "who": "mark", "text": "", "at": at })) }
+            if m["isCompactSummary"] == true {
+                // it is not something the person said
+                out.truncate(from);
+                let c = &m["message"]["content"];
+                let text = if c.is_string() { s(c).to_owned() } else { c.as_array().into_iter().flatten().map(|b| s(&b["text"])).collect::<Vec<_>>().join("\n") };
+                let text: String = text.chars().take(MOST).collect();
+                match out.last_mut().filter(|l| l["who"] == "mark") { Some(l) => l["text"] = text.into(), None => out.push(json!({ "who": "mark", "text": text, "at": at })) }
+                return;
+            }
+            let blocks = m["message"]["content"].as_array().map_or(&[][..], |a| a);
+            // the same blocks that named a file, in the same order
+            let named = blocks.iter().filter(|b| b["type"] == "tool_use" && b["name"] != "Bash" && b["name"] != "PowerShell" && [s(&b["input"]["file_path"]), s(&b["input"]["notebook_path"])].iter().any(|p| !p.trim().is_empty()));
+            for (b, &i) in named.zip(files) {
+                let input = &b["input"];
+                let change = match s(&b["name"]) {
+                    "Edit" => edits(&[input]),
+                    "MultiEdit" => edits(&input["edits"].as_array().map_or(vec![], |l| l.iter().collect())),
+                    "Write" if short(s(&input["content"])) => { if let Some(id) = b["id"].as_str() { writes.insert(id.into(), i); } Some(json!({ "whole": input["content"] })) }
+                    _ => None,
+                };
+                if let Some(c) = change { out[i]["change"] = c }
+            }
+            for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
+                let input = &b["input"];
+                match s(&b["name"]) {
+                    "ExitPlanMode" if !s(&input["plan"]).trim().is_empty() => out.push(json!({ "who": "plan", "text": s(&input["plan"]).chars().take(MOST).collect::<String>(), "at": at })),
+                    "TodoWrite" => out.push(json!({ "who": "todo", "text": "", "at": at, "items": input["todos"].as_array().into_iter().flatten().map(|t| json!({ "text": t["content"], "state": t["status"] })).collect::<Vec<_>>() })),
+                    _ => {}
+                }
+            }
+            // a file that was written for the first time can be taken away again
+            for b in blocks.iter().filter(|b| b["type"] == "tool_result") {
+                let Some(&i) = b["tool_use_id"].as_str().and_then(|id| writes.get(id)) else { continue };
+                let said = if b["content"].is_string() { s(&b["content"]).to_owned() } else { b["content"].as_array().into_iter().flatten().map(|x| s(&x["text"])).collect() };
+                if said.starts_with("File created successfully") { out[i]["change"]["created"] = true.into() }
+            }
+        }
+        Agent::Codex => {
+            let p = &m["payload"];
+            let text = [s(&p["input"]), s(&p["arguments"])].into_iter().find(|t| !t.is_empty()).unwrap_or("");
+            if p["name"] == "update_plan" && let Ok(a) = serde_json::from_str::<Value>(text) {
+                return out.push(json!({ "who": "todo", "text": "", "at": at, "items": a["plan"].as_array().into_iter().flatten().map(|t| json!({ "text": t["step"], "state": t["status"] })).collect::<Vec<_>>() }));
+            }
+            let Some(patch) = patch_in(text) else { return };
+            for (path, kind, body) in sections(&patch) {
+                if let Some(&i) = files.iter().find(|&&i| out[i]["text"] == path.as_str()) && short(&body) { out[i]["change"] = json!({ "patch": body, "kind": kind }) }
+            }
+        }
+        Agent::Copilot => {
+            let (d, i) = (&m["data"], files.first().copied());
+            let a = &d["arguments"];
+            let change = match s(&d["toolName"]) {
+                "edit" | "str_replace" => edits(&[&json!({ "old_string": a["old_str"], "new_string": a["new_str"] })]),
+                "create" if short(s(&a["file_text"])) => Some(json!({ "whole": a["file_text"], "created": true })),
+                _ => None,
+            };
+            if let (Some(i), Some(c)) = (i, change) { out[i]["change"] = c }
+        }
+        _ => {}
+    }
+}
+
+/// Claude's edits, each with the text it took out and the text it put in.
+fn edits(l: &[&Value]) -> Option<Value> {
+    let all: Vec<Value> = l.iter().map(|e| json!({ "old": e["old_string"], "new": e["new_string"], "all": e["replace_all"] == true })).collect();
+    (!all.is_empty() && all.iter().all(|e| e["old"].is_string() && e["new"].is_string() && short(s(&e["old"])) && short(s(&e["new"])))).then(|| json!({ "edits": all }))
+}
+
+/// A patch, written plainly or inside the text of a call.
+fn patch_in(text: &str) -> Option<String> {
+    if text.contains("*** Begin Patch\n") || text.contains("*** Begin Patch\r\n") { return Some(text.to_owned()) }
+    fn find(v: &Value) -> Option<String> {
+        match v { Value::String(t) if t.contains("*** Begin Patch") => Some(t.clone()), Value::Array(l) => l.iter().find_map(find), Value::Object(o) => o.values().find_map(find), _ => None }
+    }
+    find(&serde_json::from_str(text).ok()?)
+}
+
+/// Each file of a patch: its name, "update", "add" or "delete", and its lines.
+pub fn sections(patch: &str) -> Vec<(String, &'static str, String)> {
+    let mut out: Vec<(String, &'static str, String)> = vec![];
+    for line in patch.lines() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let head = [("*** Update File: ", "update"), ("*** Add File: ", "add"), ("*** Delete File: ", "delete")].into_iter().find_map(|(p, k)| line.strip_prefix(p).map(|n| (n.trim().to_owned(), k)));
+        if let Some((name, kind)) = head { out.push((name, kind, String::new())); continue }
+        if line.starts_with("*** End Patch") || line.starts_with("*** Begin Patch") { continue }
+        if let Some(last) = out.last_mut() { last.2.push_str(line); last.2.push('\n') }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn read(agent: Agent, lines: &[&str]) -> Vec<Value> { super::super::reading::said_in(agent, &lines.join("\n")) }
+
+    #[test]
+    fn what_changed_in_a_file_is_shown_with_it() {
+        let l = read(Agent::Claude, &[
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r","name":"Read","input":{"file_path":"C:\\a\\x.ts"}},{"type":"tool_use","id":"e","name":"Edit","input":{"file_path":"C:\\a\\b.ts","old_string":"let a = 1","new_string":"let a = 2"}},{"type":"tool_use","id":"w","name":"Write","input":{"file_path":"C:\\a\\new.md","content":"# New\n"}}]}}"##,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"w","content":"File created successfully at: C:\\a\\new.md"}]}}"#,
+        ]);
+        assert_eq!(l.len(), 3);
+        assert!(l[0]["change"].is_null(), "reading a file changes nothing");
+        assert_eq!(l[1]["change"], json!({ "edits": [{ "old": "let a = 1", "new": "let a = 2", "all": false }] }));
+        assert_eq!(l[2]["change"], json!({ "whole": "# New\n", "created": true }));
+        let codex = read(Agent::Codex, &[r#"{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** Add File: b.md\n+hi\n*** End Patch"}}"#]);
+        assert_eq!(codex[0]["change"], json!({ "patch": "@@\n-old\n+new\n", "kind": "update" }));
+        assert_eq!(codex[1]["change"], json!({ "patch": "+hi\n", "kind": "add" }));
+    }
+    #[test]
+    fn a_summarized_chat_shows_where_and_a_plan_and_list_show_as_such() {
+        let l = read(Agent::Claude, &[
+            r#"{"type":"user","message":{"content":"first"}}"#,
+            r#"{"type":"system","subtype":"compact_boundary","content":"Conversation compacted","timestamp":"2026-12-19T10:00:00Z"}"#,
+            r#"{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued. Summary: built X"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"p","name":"ExitPlanMode","input":{"plan":"1. Do A\n2. Do B"}},{"type":"tool_use","id":"t","name":"TodoWrite","input":{"todos":[{"content":"Do A","status":"completed","activeForm":"Doing A"},{"content":"Do B","status":"in_progress"}]}}]}}"#,
+        ]);
+        let who: Vec<_> = l.iter().map(|x| x["who"].as_str().unwrap()).collect();
+        assert_eq!(who, ["you", "mark", "plan", "todo"], "the summary is not something you said");
+        assert_eq!(l[1]["text"], "This session is being continued. Summary: built X");
+        assert_eq!(l[2]["text"], "1. Do A\n2. Do B");
+        assert_eq!(l[3]["items"], json!([{ "text": "Do A", "state": "completed" }, { "text": "Do B", "state": "in_progress" }]));
+        let codex = read(Agent::Codex, &[
+            r#"{"timestamp":"2026-12-19T10:00:00Z","type":"compacted","payload":{"message":"","replacement_history":[]}}"#,
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":"{\"plan\":[{\"step\":\"Look\",\"status\":\"completed\"}]}"}}"#,
+        ]);
+        assert_eq!((&codex[0]["who"], &codex[1]["who"], &codex[1]["items"][0]["text"]), (&json!("mark"), &json!("todo"), &json!("Look")));
+    }
+}

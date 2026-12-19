@@ -4,18 +4,18 @@ import { lastTold, workingSince } from './turn.ts'
 import type { Session } from '../shared/types.ts'
 import { AgentPage } from './AgentPage.tsx'
 import type { Question } from './agentScreen.ts'
-import { Picture, Reading } from './Reading.tsx'
+import { Picture, Reading, type Rewind } from './Reading.tsx'
 import { answer, halt, onlyPictures, printedBy, say, turnMode, useScreen } from './say.ts'
-import { attach, stillIn, tagged, wordsOf, type Attached } from './attach.ts'
+import { attach, attachQuote, stillIn, tagged, wordsOf, type Attached } from './attach.ts'
 import { agentName } from './store.ts'
 import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
 import { takeFocus } from './Terminal.tsx'
 import { useUsed } from './Usage.tsx'
-import { MODES, useSuggest, type Other } from './useSuggest.tsx'
+import { EFFORTS, MODES, useSuggest, type Other } from './useSuggest.tsx'
 
 /** "waiting" goes out when the agent is ready. A command is never in the chat itself, so it only says that it was sent. */
-type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command'; /** What a command answered. */ printed?: string; /** In line behind what the agent does now. */ queued?: boolean; files?: Attached[] }
+type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command'; /** What a command answered. */ printed?: string; /** In line behind what the agent does now. */ queued?: boolean; files?: Attached[]; /** Goes out while the agent works, instead of waiting until it is done. */ now?: boolean }
 /** What was typed and not sent, and what the chat does not show yet. Kept while another session is on screen. */
 const kept = new Map<string, { draft: string; sent: Sent[]; files?: Attached[] }>()
 /** A copy of a pasted or dropped file, where the agent can read it. */
@@ -27,6 +27,8 @@ async function keepOne(f: File) {
   return bay.keepFile(f.name || 'picture.png', btoa(t))
 }
 const ADD = 'shellbay-add'
+/** Puts text into the message of a chat that is not on screen yet, such as one that is starting. */
+export const startWith = (id: string, text: string) => kept.set(id, { draft: text, sent: [] })
 /** Puts text into the message of a chat on screen. */
 export const addToMessage = (id: string, text: string) => window.dispatchEvent(new CustomEvent(ADD, { detail: { id, text } }))
 
@@ -59,10 +61,10 @@ function Asks({ s, q, onTerminal }: { s: Session; q: Question; onTerminal(): voi
   )
 }
 
-type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void; /** Opens a copy of the chat beside it. */ onSide?(): void; /** Starts a session with a copy of the chat up to a message. */ onFork?(at: number): void; /** Shows what changed in the project. */ onReview?(): void; /** Agents it started that are at work. */ helping?: Helping; /** Other sessions it can be told about, the latest first. */ others(): Other[] }
+type Props = { session: Session; branch: string | null; /** It was asked to continue, and has not started yet. */ starting: boolean; lost: boolean; /** Goes on with a chat that stopped. Null when it cannot. */ onWake: (() => void) | null; onTerminal(): void; /** Opens a copy of the chat beside it. */ onSide?(): void; /** Starts a session with a copy of the chat up to a message. */ onFork?(at: number): void; /** Shows what changed in the project. */ onReview?(): void; /** Agents it started that are at work. */ helping?: Helping; /** Other sessions it can be told about, the latest first. */ others(): Other[]; /** Goes back to before one of your messages. */ onRewind?(r: Rewind): void; onError(text: string): void }
 
 /** A chat as messages with a box to type in. The agent still runs in its terminal, which is behind this page. */
-export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, onReview, helping, others }: Props) {
+export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, onReview, helping, others, onRewind, onError }: Props) {
   const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [sent, setSent] = useState<Sent[]>(was?.sent ?? []), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [odd, setOdd] = useState(false), [at, setAt] = useState(draft.length)
   const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), alive = useRef(true)
   const [files, setFiles] = useState<Attached[]>(was?.files ?? []), filesNow = useRef(files); filesNow.current = files
@@ -109,10 +111,13 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     setSent((l) => l.flatMap((x) => (x !== m ? x : no ? [] : { ...x, at: Date.now(), queued, state: x.text.startsWith('/') ? 'command' as const : 'sent' as const })))
     if (no) giveBack(m, no === 'asks' ? `${name} is asking something. Answer that first.` : no === 'typed' ? 'There is text in the terminal that was not sent. Send or delete it there first.' : 'It could not be sent. Look at the terminal, because part of it may be there.')
   }
-  const next = sent.find((m) => m.state === 'waiting')
-  useEffect(() => { if (next && listens && !busy && !ended && !lost) void go(next) }, [next, listens, busy, ended, lost])
+  // a message waits while the agent works, so it can still be changed, unless it was sent now
+  const next = sent.find((m) => m.state === 'waiting'), ready = sent.find((m) => m.state === 'waiting' && (m.now || !working)), holds = working && listens
+  useEffect(() => { if (ready && listens && !busy && !ended && !lost) void go(ready) }, [ready, listens, busy, ended, lost])
+  const drop = (m: Sent) => setSent((l) => l.filter((x) => x !== m))
+  const edit = (m: Sent) => { drop(m); setDraft((d) => (d.trim() ? `${m.text}\n${d}` : m.text)); setFiles((l) => [...l, ...(m.files ?? []).filter((a) => !l.some((x) => x.tag === a.tag))]); field.current?.focus() }
 
-  const can = (!!draft.trim() || pictures > 0) && !next && !busy && !lost && !now.question && !odd && (!ended || !!onWake)
+  const can = (!!draft.trim() || pictures > 0) && (!next || holds) && !busy && !lost && !now.question && !odd && (!ended || !!onWake)
   const post = (text: string, files: Attached[] = []) => { setWrong(''); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting', files }]); if (ended && !starting) onWake!() }
   const send = () => { if (can) { post(draft.trim(), stillIn(draft, files)); setDraft(''); setFiles([]); setAt(0) } }
   const goes = useRef<number | null>(null)
@@ -132,12 +137,14 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     const tags = paths.map((p) => { const a = attach(p, all); all = [...all, a]; return a.tag })
     filesNow.current = all; setFiles(all); put(`${tags.join(' ')} `)
   }
+  /** Words picked in an earlier answer stand in the message as [quote N]. */
+  const quote = (text: string) => { const q = attachQuote(text, filesNow.current); filesNow.current = [...filesNow.current, q]; setFiles(filesNow.current); put(`${q.tag} `) }
   // in the order they were given, however long each one takes to keep
   const line = useRef(Promise.resolve()), inLine = (paths: () => Promise<string[]>) => { line.current = line.current.then(paths).then((l) => attachAll(l), (e: Error) => setWrong(e.message)) }
   const keepAll = (l: File[]) => inLine(() => Promise.all(l.map(keepOne)))
   const addFiles = () => inLine(() => bay.pickFiles(s.cwd)), free = listens && !next && !busy && !lost
   const hints = useSuggest({
-    s, draft, at: Math.min(at, draft.length), ready: free, mode: now.mode, model: used?.model ? modelName(used.model) : '', others, put: swap,
+    s, draft, at: Math.min(at, draft.length), ready: free, mode: now.mode, model: used?.model ? modelName(used.model) : '', effort: used?.effort ?? undefined, others, put: swap,
     send: (c) => { if (free) post(c) },
     onMode: (m) => void turnMode(s, m).then((ok) => { if (!ok) setWrong(`${name} does not offer that mode in this session.`); field.current?.focus() }),
     onFiles: addFiles, onFolder: () => void bay.pickFolder(s.cwd).then((f) => { if (f) add([`${f}/`]) })
@@ -178,9 +185,9 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
   return (
-    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onFile={(f) => bay.openFile(s.id, f)}
+    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onQuote={ended && !onWake ? undefined : quote} onUndo={(file, change) => bay.undoChange(s.id, file, change).then(() => null, (e: Error) => { onError(e.message); return e.message })} onRewind={onRewind} onFile={(f) => bay.openFile(s.id, f)}
       tail={<>
-        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</p>{m.files?.some((f) => f.picture) && <div className="sent-pictures">{m.files.filter((f) => f.picture).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>}</article>)}
+        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><p className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text : p.file.quote !== undefined ? <b key={i} className="tag quote" title={p.file.quote}>{p.file.tag}</b> : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</p>{m.files?.filter((f) => f.quote !== undefined).map((f) => <blockquote key={f.tag} className="quoted"><b>{f.tag}</b><span>{f.quote}</span></blockquote>)}{m.files?.some((f) => f.picture) && <div className="sent-pictures">{m.files.filter((f) => f.picture).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && (holds && !m.now ? <footer className="stays held">Waits until {name} is done.<button className="link" title={`Send it now. ${name} reads it when its current step is done`} onClick={() => setSent((l) => l.map((x) => (x === m ? { ...x, now: true } : x)))}>Send now</button><button className="link" title="Put it back in the message box to change it" onClick={() => edit(m)}>Edit</button><button className="link" title="Do not send it" onClick={() => drop(m)}>Remove</button></footer> : <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>)}</article>)}
         {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working ? <Working from={workingSince(told, s.movedAt, began.current)} helping={helping} /> : helping && helping.working > 0 && <p className="at-work" role="status">Its own turn is done. <Helpers h={helping} /></p>}
       </>}
       foot={<div className={`composer ${dropping ? 'dropping' : ''}`}>
@@ -199,6 +206,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
           <i />
           {used?.model && <button title="Change the model" disabled={!free} onClick={() => post('/model')}>{modelName(used.model)}</button>}
           {s.agent === 'claude' && now.mode && MODES[now.mode] && <button title="Change the permission mode" disabled={!free} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu === 'modes' ? null : 'modes'); field.current?.focus() }}>{MODES[now.mode][0]}</button>}
+          {used?.effort && (s.agent === 'claude' || s.agent === 'codex') && <button title={s.agent === 'claude' ? 'Change how hard Claude thinks' : 'Change the model and how hard it thinks'} disabled={!free} onMouseDown={(e) => e.preventDefault()} onClick={() => { if (s.agent === 'claude') { hints.open(hints.menu === 'effort' ? null : 'effort'); field.current?.focus() } else post('/model') }}>{EFFORTS[used.effort]?.[0] ?? `${used.effort} effort`}</button>}
           {full !== null && <button title="See what fills the chat's context" disabled={!free} onClick={() => post('/context')}>{full}% full</button>}
         </footer>
       </div>} />

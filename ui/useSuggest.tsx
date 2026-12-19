@@ -43,9 +43,19 @@ type Props = {
   /** Sends a command and leaves the message as it is. */
   send(command: string): void
   onMode(mode: string): void; onFiles(): void; onFolder(): void
+  /** How hard it thinks now, when the agent said so. */
+  effort?: string
 }
-export function useSuggest({ s, draft, at, ready, mode, model, others, put, send, onMode, onFiles, onFolder }: Props) {
-  const [menu, setMenu] = useState<'add' | 'modes' | null>(null), [gone, setGone] = useState<string | null>(null), [mark, setMark] = useState(0)
+/** Claude's effort levels, from the least to the most. */
+export const EFFORTS: Record<string, [name: string, about: string]> = {
+  low: ['Low effort', 'Answers fastest and thinks the least'],
+  medium: ['Medium effort', 'Thinks enough for most work'],
+  high: ['High effort', 'Thinks more before it acts'],
+  xhigh: ['Extra high effort', 'Thinks a lot. Slower, and uses more of your limits'],
+  max: ['Max effort', 'Thinks the most. Slowest, and uses the most of your limits']
+}
+export function useSuggest({ s, draft, at, ready, mode, model, effort, others, put, send, onMode, onFiles, onFolder }: Props) {
+  const [menu, setMenu] = useState<'add' | 'modes' | 'effort' | null>(null), [gone, setGone] = useState<string | null>(null), [mark, setMark] = useState(0)
   const ask = asking(s.agent, draft, at), token = ask && `${ask.what}${ask.from}`
   // one that was closed stays closed until something else is asked for
   useEffect(() => { if (gone !== null && gone !== token) setGone(null) }, [token])
@@ -70,8 +80,11 @@ export function useSuggest({ s, draft, at, ready, mode, model, others, put, send
   const list = ((): Pick[] | null => {
     const quick = (group?: string): Pick[] => !ready ? [] : [
       { key: 'model', kind: 'model', label: 'Model', side: model, group, run: () => send('/model') },
-      { key: 'modes', kind: 'mode', label: 'Permission mode', side: mode ? MODES[mode]?.[0] : undefined, group, run: () => { if (s.agent === 'claude' && mode) { setMark(0); setMenu('modes') } else send('/permissions') } }
+      { key: 'modes', kind: 'mode', label: 'Permission mode', side: mode ? MODES[mode]?.[0] : undefined, group, run: () => { if (s.agent === 'claude' && mode) { setMark(0); setMenu('modes') } else send('/permissions') } },
+      // Codex picks how hard it thinks along with its model
+      ...(s.agent === 'claude' || s.agent === 'codex' ? [{ key: 'effort', kind: 'model' as const, label: 'Effort', side: effort ? EFFORTS[effort]?.[0].replace(/ effort$/, '') ?? effort : undefined, group, run: () => { if (s.agent === 'claude') { setMark(0); setMenu('effort') } else send('/model') } }] : [])
     ]
+    if (menu === 'effort') return Object.entries(EFFORTS).map(([e, [label, about]]) => ({ key: e, kind: 'model' as const, label, about, on: e === effort, group: 'How hard Claude thinks', run: () => send(`/effort ${e}`) }))
     if (menu === 'modes') return Object.entries(MODES).filter(([m]) => m !== 'bypass permissions' || m === mode || /bypass|--dangerously/.test(s.command)).map(([m, [label, about]]) => ({ key: m, kind: 'mode' as const, label, about, on: m === mode, group: 'Permission mode', run: () => onMode(m) }))
     if (menu === 'add') return [
       { key: 'files', kind: 'add', label: 'Add files or photos', side: 'Ctrl+U', run: onFiles },

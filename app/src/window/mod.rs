@@ -18,6 +18,9 @@ mod servers;
 mod talks;
 mod tray;
 mod update;
+mod tools;
+mod undo;
+mod upgrade;
 mod usage;
 mod web;
 mod worked;
@@ -95,6 +98,7 @@ pub fn run() {
         work::spawn(s.clone().keep_history());
         work::spawn(s.clone().renew_keeper());
         work::spawn(update::watch(s.clone()));
+        work::spawn(upgrade::watch(s.clone(), &AGENTS));
         std::thread::spawn({ let s = s.clone(); move || match folder { Some(f) => s.open_folder(&f), None => { s.windows.open(None, None); } } });
         std::thread::spawn({ let s = s.clone(); move || loop { if !s.quitting.load(Relaxed) { s.left.look(s.keeper_pid()) } std::thread::sleep(LOOK) } });
         std::thread::spawn(move || drag::watch(s));
@@ -368,6 +372,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             let there: std::collections::HashSet<&str> = found.lines().filter_map(|l| std::path::Path::new(l.trim()).file_stem()?.to_str()).collect();
             json!(AGENTS.iter().map(|a| (*a, there.contains(a))).collect::<HashMap<_, _>>())
         }).await,
+        "agentUpdates" => slow(move || if args[0] == true { let l = upgrade::look(&AGENTS); s.windows.all(&json!({ "t": "agents", "list": l })); l } else { upgrade::known() }).await,
+        "updateAgent" => said(slow(move || { let r = upgrade::update(&id); s.windows.all(&json!({ "t": "agents", "list": upgrade::known() })); r }).await),
+        "agentAuto" => slow(move || { if let Some(on) = args[0].as_bool() { upgrade::set_auto(&s.home, on); } upgrade::auto(&s.home) }).await,
         "elsewhere" => slow(recent::elsewhere).await,
         "outside" => slow(move || outside::list(s.keeper_pid())).await,
         "background" => slow(move || background::list(&args[0].as_array().into_iter().flatten().filter_map(Value::as_str).take(200).map(str::to_owned).collect::<Vec<_>>(), s.keeper_pid())).await,
@@ -472,6 +479,8 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "programs" => slow(move || s.target(args.first(), args.get(1)).map_or_else(Vec::new, |f| with::programs(&f))).await,
         "openWith" => slow(move || s.target(args.first(), args.get(1)).map_or_else(|| Err("That file cannot be opened from here".into()), |f| with::open_with(&f, args.get(2).and_then(Value::as_str))).err()).await,
         "transcript" => slow(move || { let (agent, chat) = (serde_json::from_value(args[0].clone()).ok()?, args[1].as_str().filter(|c| is_chat_id(c))?); log_of(agent, chat, &home::homes()) }).await,
+        "tools" => said(slow(move || { let q = s.here(&id).ok_or("That session is gone")?; let homes = home::homes(); let of = match q.account.as_deref() { Some(a) => Some(homes.of_account(a).ok_or("That Claude account is not there anymore")?.clone()), None => None }; tools::tools(q.agent, Path::new(&q.cwd), of.as_deref()) }).await),
+        "undoChange" => said(slow(move || { let f = s.target(args.first(), args.get(1)).ok_or("That file cannot be changed from here")?; undo::undo(&f, &args[2]) }).await),
         "reveal" => slow(move || match s.target(args.first(), args.get(1)).filter(|f| f.exists()) { Some(f) => { open::reveal(&f); None } None => Some("That file is not there anymore") }).await,
         "review" => work::spawn_blocking(move || files::review(&s.folder_at(&id).ok_or("That folder is gone")?.display().to_string())).await.map_err(|_| "The comparison could not be made".to_owned()).flatten().map(|r| json!(r)).map_err(|e| json!({ "message": e })),
         // the version that holds the sessions, when it is older than this one

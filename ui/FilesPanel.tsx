@@ -1,3 +1,4 @@
+import { Tools } from './Tools.tsx'
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { FileRow, Helper, Program, ShownFile } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
@@ -95,8 +96,8 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
         <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view ? view.branch && <span>Branch: {view.branch}</span> : <span>&nbsp;</span>}{account && <span className="whole" title={session.account ? `Your "${session.account}" Claude account` : 'Your default Claude account'}>Claude account: {account}</span>}</div>
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
-      <div className="views" role="group" aria-label="Show">{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
-      {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
+      <div className="views" role="group" aria-label="Show">{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(session.agent === 'claude' || session.agent === 'codex' ? [['tools', 'Tools']] : []), ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
+      {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'tools' && (session.agent === 'claude' || session.agent === 'codex') ? <Tools session={session} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
         {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}
         <div className="scroll">
           {agent && (

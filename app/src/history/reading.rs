@@ -1,5 +1,5 @@
 //! A chat as something to read, from the agent's file or from shellBay's copy.
-use super::{copies::Copies, db::Done};
+use super::{copies::Copies, db::Done, shown};
 use crate::base::{home::homes, logs::{Fact, Who, lines_of, log_of}, types::Agent};
 use crate::re;
 use rusqlite::{Connection, OptionalExtension};
@@ -43,18 +43,19 @@ pub fn helper(chat: &str, id: &str, upto: Option<u64>) -> Done<Value> {
 
 const MOST_PRINTED: usize = 4000;
 /// What was said, with what each command is for and what it printed. Only for reading: the history keeps neither.
-fn said_in(agent: Agent, text: &str) -> Vec<Value> {
-    let (mut out, mut ran) = (Vec::<Value>::new(), HashMap::<String, usize>::new());
+pub(super) fn said_in(agent: Agent, text: &str) -> Vec<Value> {
+    let (mut out, mut ran, mut writes) = (Vec::<Value>::new(), HashMap::<String, usize>::new(), HashMap::new());
     for line in text.lines() {
-        let mut here = vec![];
+        let (mut here, mut files, from) = (vec![], vec![], out.len());
         for f in lines_of(agent, line) {
             match f {
-                Fact::Said { who, text, at } => { if who == Who::Ran { here.push(out.len()) } out.push(json!({ "who": who.name(), "text": text, "at": at })) }
+                Fact::Said { who, text, at } => { if who == Who::Ran { here.push(out.len()) } if who == Who::File { files.push(out.len()) } out.push(json!({ "who": who.name(), "text": text, "at": at })) }
                 Fact::Heard { from, text, at } => out.push(json!({ "who": "other", "from": from, "text": text, "at": at })),
                 Fact::Picture { path, at } => out.push(json!({ "who": "you", "text": "", "picture": path, "at": at })),
                 _ => {}
             }
         }
+        if shown::may_show(agent, line) { shown::add(agent, line, &mut out, from, &files, &mut writes) }
         // what a command run in Claude's shell mode printed comes in a line of its own after it
         if agent == Agent::Claude && line.contains("<bash-std") {
             let printed = serde_json::from_str::<Value>(line).ok().and_then(|m| m["message"]["content"].as_str().map(|t| re!(r"(?s)<bash-std(?:out|err)>(.*?)</bash-std(?:out|err)>").captures_iter(t).filter_map(|c| c.ok()).map(|c| c[1].trim().to_owned()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")));

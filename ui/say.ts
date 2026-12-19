@@ -7,7 +7,7 @@ import { shown } from './Terminal.tsx'
 import { partsOf, type Attached } from './attach.ts'
 import { named } from './suggest.ts'
 
-const LOOK_MS = 200, SETTLE_MS = 1500
+const LOOK_MS = 200, SETTLE_MS = 3000
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 async function until(ok: () => boolean, ms: number) { for (const end = Date.now() + ms; Date.now() < end; await sleep(30)) if (ok()) return true; return ok() }
 

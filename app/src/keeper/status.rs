@@ -34,7 +34,9 @@ pub fn question(text: &str) -> String {
     let text = re!(r"```[\s\S]*?(```|$)").replace_all(text, "");
     let mut blocks: Vec<&str> = re!(r"\n\s*\n").split(text.trim()).flatten().collect();
     while blocks.len() > 1 && blocks.last().unwrap().split('\n').all(|l| re!(r"^\s*([-*•]|\d+[.)])\s").is_match(l).unwrap_or(false)) { blocks.pop(); }
-    let last = re!(r"\s+").replace_all(blocks.last().unwrap_or(&""), " ").into_owned();
+    // bold and code marks are not part of what is asked
+    let last = re!(r"\*\*|__|`").replace_all(blocks.last().unwrap_or(&""), "");
+    let last = re!(r"\s+").replace_all(&last, " ").into_owned();
     let asked = re!(r#"[^.!?]*(?:[.!](?!\s)[^.!?]*)*\?(?=[\s"')\]*_]|$)"#).find_iter(&last).flatten().last().map_or("", |m| m.as_str());
     asked.trim_start_matches(|c: char| c.is_whitespace() || "*_\"')]".contains(c)).trim().to_owned()
 }
@@ -86,6 +88,7 @@ mod tests {
         assert_eq!(question("Done with v1.2. Should I push it?"), "Should I push it?");
         assert_eq!(question("Which one?\n\n1. Red\n2. Blue"), "Which one?");
         assert_eq!(question("I asked \"why?\" and fixed it."), "I asked \"why?");
+        assert_eq!(question("**Done** with `cart.ts`, should I __push__ it?"), "Done with cart.ts, should I push it?");
         assert_eq!(question("All done."), "");
         assert_eq!(question("Ready?\n\nI went ahead."), "");
     }

@@ -1,0 +1,44 @@
+import { useState, type ReactNode } from 'react'
+import type { Said } from '../shared/bridge.ts'
+import { changeVerb, counted, rowsOf } from './diff.ts'
+
+const SHORT = 24
+/** What an agent changed in a file, with a way to put it back. */
+export function ChangeCard({ said, undone, onUndo, onFile }: { said: Said; undone: boolean; onUndo?(): Promise<void>; onFile?(f: string): void }) {
+  const c = said.change!, rows = rowsOf(c), { added, removed } = counted(rows), [all, setAll] = useState(false), [busy, setBusy] = useState(false)
+  const name = said.text.split(/[\\/]/).pop() || said.text, shown = all ? rows : rows.slice(0, SHORT)
+  const canUndo = !undone && !!onUndo && c.kind !== 'delete' && (c.whole === undefined || c.created)
+  return (
+    <section className={`change ${undone ? 'undone' : ''}`} data-file={said.text} aria-label={`${changeVerb(c)} ${name}`}>
+      <header>
+        <span>{changeVerb(c)} {onFile ? <button className="link" title={`Open ${said.text}`} onClick={() => onFile(said.text)}>{name}</button> : <b>{name}</b>}</span>
+        <span className="lines">{added > 0 && <ins>+{added}</ins>} {removed > 0 && <del>-{removed}</del>}</span>
+        <i />
+        {undone ? <span className="was">Undone</span> : canUndo && <button disabled={busy} title="Put this file back as it was before this change" onClick={() => { setBusy(true); void onUndo!().finally(() => setBusy(false)) }}>{busy ? 'Undoing' : 'Undo'}</button>}
+      </header>
+      {rows.length > 0 && <pre className="diff">{shown.map((r, i) => <span key={i} className={r.k === '+' ? 'add' : r.k === '-' ? 'del' : r.k === '~' ? 'gap' : ''}>{r.k === '~' ? (r.t || '⋯') : r.t || ' '}{'\n'}</span>)}</pre>}
+      {rows.length > SHORT && <button className="link more" onClick={() => setAll(!all)}>{all ? 'Show less' : `Show all ${rows.length} lines`}</button>}
+    </section>
+  )
+}
+
+/** Where the chat was summarized to make room. What came before is only in the summary now. */
+export function Summarized({ said, written }: { said: Said; written(t: string): ReactNode }) {
+  return (
+    <details className="summarized">
+      <summary><span>The chat was summarized here to make room. {said.text ? 'The agent now works from the summary' : 'The agent now works from a summary'}</span></summary>
+      {said.text ? <div className="summary-text">{written(said.text)}</div> : <p>The agent did not keep the summary in its chat file.</p>}
+    </details>
+  )
+}
+
+/** A to-do list the agent keeps while it works. */
+export function Todo({ said }: { said: Said }) {
+  const items = said.items ?? [], done = items.filter((t) => t.state === 'completed').length
+  return (
+    <section className="todo" aria-label="To-do list">
+      <h3>To-do list <span>{done} of {items.length} done</span></h3>
+      <ul>{items.map((t, i) => <li key={i} className={t.state}><i aria-hidden />{t.text}<span className="vh">{t.state === 'completed' ? ', done' : t.state === 'in_progress' ? ', working on it' : ''}</span></li>)}</ul>
+    </section>
+  )
+}

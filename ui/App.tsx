@@ -9,7 +9,7 @@ import { Heart, Support } from './Support.tsx'
 import { Home } from './Home.tsx'
 import { useHelpers } from './Agents.tsx'
 import { Asked } from './Asked.tsx'
-import { addToMessage, Chat } from './Chat.tsx'
+import { addToMessage, Chat, startWith } from './Chat.tsx'
 import { Cut, cutOff, type Was } from './Cut.tsx'
 import { FilesPanel } from './FilesPanel.tsx'
 import { NewSession } from './NewSession.tsx'
@@ -23,10 +23,11 @@ import { Search, type Command } from './Search.tsx'
 import { Prompts, type Open } from './Prompts.tsx'
 import { Project, type Opened } from './Project.tsx'
 import { Review } from './Review.tsx'
-import { Reading } from './Reading.tsx'
+import { markUndone, Reading, type Rewind } from './Reading.tsx'
+import { RewindDialog } from './RewindDialog.tsx'
 import { useAsChat } from './useAsChat.ts'
 import { hostOf, Sidebar } from './Sidebar.tsx'
-import { answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { agentName, answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
 import { Menu } from './Menu.tsx'
 import { noteOf, toldOf, toldOfPast, type Told } from './note.ts'
 import { restores, Settings } from './Settings.tsx'
@@ -56,7 +57,7 @@ const pickedKey = (i: Info) => (i.project ? `picked ${i.project}` : 'picked')
 export function App({ info }: { info: Info }) {
   const [changes, setChanges] = useState<{ of: string; name: string; from: Page | null } | null>(null), asChat = useAsChat()
   const filesKey = info.popped ? 'files alone' : 'files'
-  const { sessions: everything, popped, projects, link, linkText, saving, tunnels, update, history, historyText, epoch, asked } = useStore(), alone = info.popped, project = info.project
+  const { sessions: everything, popped, projects, link, linkText, saving, tunnels, update, agents, history, historyText, epoch, asked } = useStore(), alone = info.popped, project = info.project
   // a project with its own window is listed there and not here
   const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
   /** A chat that is open in a terminal outside shellBay, and shown here as it grows. */
@@ -255,11 +256,35 @@ export function App({ info }: { info: Info }) {
   }
   /** The model it was started with. A copy would have the usual one. */
   const model = (s: Session) => /\s(?:--model|-m)[ =][\w.:[\]-]+/.exec(s.command)?.[0] ?? ''
+  /** The program a session runs, as it was typed, so a copy runs the same one. */
+  const programOf = (s: Session) => /^\s*(?:&\s*)?(?:"[^"]+"|'[^']+'|\S+)/.exec(s.command)?.[0].trim() || s.agent
   const fork = (s: Session) => !s.remote && s.started && s.chatId && (s.agent === 'claude' || s.agent === 'codex') ? (at: number) => void bay.forkChat(s.id, at)
-    .then((chatId) => bay.ask('create', { command: s.agent + model(s), chatId, cwd: s.cwd, title: `Fork: ${s.title}`, ...(s.account && { account: s.account }) }))
+    .then((chatId) => bay.ask('create', { command: programOf(s) + model(s), chatId, cwd: s.cwd, title: `Fork: ${s.title}`, ...(s.account && { account: s.account }) }))
     // Codex gives a copy the name of the first chat
     .then((n: Session) => bay.ask('rename', { id: n.id, title: `Fork: ${s.title}` }).then(() => n, () => n))
     .then((n: Session) => { asChat.set(n, s.agent === 'claude'); setPicked(n.id) }, (e: Error) => setToast({ text: e.message })) : undefined
+  /** Going back to before a message, once it was asked for. */
+  const [rewinding, setRewinding] = useState<{ s: Session; r: Rewind } | null>(null)
+  const rewind = (s: Session) => !s.remote && s.started && s.chatId && (s.agent === 'claude' || s.agent === 'codex') ? (r: Rewind) => setRewinding({ s, r }) : undefined
+  const goBack = async (s: Session, r: Rewind) => {
+    const failed: string[] = [], done: string[] = []
+    // the latest first, since a later change can sit on top of an earlier one
+    for (const c of [...r.changes].reverse()) {
+      try { await bay.undoChange(s.id, c.file, c.change); done.push(c.key) } catch (e) { failed.push(`${c.file.split(/[\\/]/).pop()}: ${(e as Error).message}`) }
+    }
+    markUndone(s.chatId!, done)
+    try {
+      const title = `Rewind: ${s.title}`, account = s.account ? { account: s.account } : {}
+      const n: Session = r.before === null ? await bay.ask('create', { command: programOf(s) + model(s), cwd: s.cwd, title, ...account })
+        : await bay.forkChat(s.id, r.before).then((chatId) => bay.ask('create', { command: programOf(s) + model(s), chatId, cwd: s.cwd, title, ...account }))
+      if (r.before !== null) await bay.ask('rename', { id: n.id, title }).catch(() => null)
+      startWith(n.id, r.text)
+      asChat.set(n, s.agent === 'claude' || r.before === null); setPicked(n.id)
+    } catch (e) { failed.push((e as Error).message) }
+    const undid = done.length ? `Undid ${done.length === 1 ? '1 change' : `${done.length} changes`}.` : ''
+    if (failed.length) setToast({ text: `${undid} ${failed.length === 1 ? 'One thing did not work' : `${failed.length} things did not work`}: ${failed.join(' ')}`.trim() })
+    else if (undid) setToast({ text: undid })
+  }
   /** What the agent on screen can be told about, the latest first. */
   const others = (): Other[] => {
     const seen = new Set([now?.chatId]), past = [...outside, ...(recent ?? [])].map((c) => ({ told: { agent: c.agent, account: c.account, chatId: c.chatId, title: c.title || 'Untitled', cwd: c.cwd } as Told, project: c.project, at: c.at }))
@@ -321,7 +346,7 @@ export function App({ info }: { info: Info }) {
     void restore(back, back.length === 1 ? `${back[0].title} goes on, on the new version` : `${back.length} sessions go on, on the new version`)
   }, [list, link])
   const toUpdate = () => { setToast({ text: 'Updating to the newest version. shellBay opens again by itself.' }); bay.installUpdate() }
-  const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null, info.version, update?.version)
+  const [support, setSupport] = useState(false), news = useNews(sessions, outside, page ? null : now?.id ?? null, info.version, update?.version, agents)
   useEffect(() => { if (update?.failed) setToast({ text: 'The update could not be installed. Try again.' }) }, [update])
   /** Who the chat on screen is signed in as. */
   const [emails, setEmails] = useState<Record<string, string>>({}), own = now?.agent === 'claude' && !now.remote
@@ -367,7 +392,7 @@ export function App({ info }: { info: Info }) {
             <div className="title-tools">
               {age?.old && <button className="finish" title={`Your sessions still run on version ${age.version}. Restart them on the new version.`} onClick={() => setRenewing(true)}>Finish the update</button>}
               {update && <button className="tool update" aria-label={`Update to ${update.version}`} title={`${update.failed ? 'It could not be installed. Try again. ' : ''}Update to ${update.version}. Your sessions keep running.`} onClick={toUpdate}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10" /></svg></button>}
-              <Bell news={news} onUpdate={toUpdate} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
+              <Bell news={news} onUpdate={toUpdate} onAgents={() => { showPage('settings'); requestAnimationFrame(() => document.getElementById('agent-updates')?.scrollIntoView({ block: 'start' })) }} onPick={(n) => { const c = n.outside && outside.find((x) => x.chatId === n.id); if (c) watch(c); else if (list.some((s) => s.id === n.id)) choose(n.id); else setToast({ text: 'That session was closed' }) }} />
               <button className="tool" aria-label="Support shellBay" title="Support shellBay" onClick={() => setSupport(true)}><Heart /></button>
               <button className="tool gear" aria-label="Settings" title="Settings" aria-pressed={page === 'settings'} onClick={() => showPage('settings')}>{PAGES.settings.icon}</button>
             </div>
@@ -406,7 +431,7 @@ export function App({ info }: { info: Info }) {
         {pages.includes('project') && shownProject && <Project key={`${shownProject.root} ${shownProject.folder}`.toLowerCase()} onReview={(f) => showChanges(f, shownProject.name, 'project')} hidden={page !== 'project'} of={shownProject} place={places.find((x) => x.key === shownProject.root.toLowerCase()) ?? null} programs={programs.get(shownProject.root.toLowerCase()) ?? []} onPrograms={lookAgain} onProgram={showProgram} installed={installed} opening={busyWith} onStart={(command, folder, account) => create(command, folder, undefined, account)} onNew={newIn} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} cut={cutIn(shownProject.root)} onCut={() => setOpen({ t: 'cut', root: shownProject.root })} onReopenAll={() => { const l = cutIn(shownProject.root); void settleCut(l, l) }} onGather={() => setOpen({ t: 'gather', root: shownProject.root })} onError={(text) => setToast({ text })} />}
         {pages.includes('program') && shownProgram && <ProgramPage key={shownProgram.began + shownProgram.pid} of={shownProgram} running={(programs.get(shownProgram.root.toLowerCase()) ?? []).find((x) => x.pid === shownProgram.pid && x.began === shownProgram.began) ?? null} hidden={page !== 'program'} onChange={lookAgain} onError={(text) => setToast({ text })} />}
         {pages.includes('search') && <Search hidden={page !== 'search'} sites={QUICK_ASK ? SITES : []} onAsk={(site, text) => askSite(site as Site, text)} places={places} commands={commands} onPick={choose} onWatch={watch} onShow={(t) => showWindow(t.pid)} onOpen={openPast} onMore={showMore} onProject={showProject} onClose={() => setPage(null)} />}
-        {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onRenew={() => setRenewing(true)} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
+        {pages.includes('settings') && <Settings hidden={page !== 'settings'} info={info} fontSize={fontSize} onFont={(by) => setFontSize((n) => font0(n + by))} update={update} onRenew={() => setRenewing(true)} onError={(text) => setToast({ text })} onStorage={() => showPage('storage')} onSupport={() => setSupport(true)} />}
         {pages.includes('ask') && <Ask hidden={page !== 'ask'} asked={question} onError={(text) => setToast({ text })} />}
         {pages.includes('storage') && <Storage hidden={page !== 'storage'} onDone={(text) => setToast({ text })} />}
         {pages.includes('live') && <Live programs={[...programs.values()].flat()} onPrograms={lookAgain} onProgram={showProgram} hidden={page !== 'live'} sessions={sessions} chats={[...outside, ...(recent ?? [])]} opening={busyWith} onPick={choose} onResume={(c) => void resume(c)} onWhich={(title, folder) => setOpen({ t: 'which', title, folder })} onNew={(folder) => setOpen({ t: 'new', folder })} onError={(text) => setToast({ text })} />}
@@ -416,12 +441,13 @@ export function App({ info }: { info: Info }) {
         {page === 'changes' && changes && <Review key={changes.of} of={changes.of} back="Close" onClose={() => { closePage('changes'); if (changes.from) showPage(changes.from) }} />}
         {page ? null
           : away ? <div className="empty"><p>This session is in a separate window.</p><span><button onClick={() => bay.popOut(now.id)}>Show it</button> <button onClick={() => bay.putBack(`session=${now.id}`)}>Put it back here</button></span></div>
-          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : <div className="stage"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} behind={chatting} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />{chatting && <Chat key={`chat ${now.id}`} session={now} branch={work.view?.branch ?? null} starting={busyWith === now.id} lost={link === 'lost'} onWake={goesOn(now) ? () => { if (busyWith !== now.id) void reopen(now) } : null} onTerminal={() => asChat.set(now, false)} onSide={sideChat(now)} onFork={fork(now)} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} helping={{ working: (helpers?.[now.id] ?? []).filter((h) => h.state === 'working').length, onOpen: () => openHelper(now, null) }} others={others} />}</div>}{files && !now.remote && <FilesPanel account={who} session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : <div className="stage"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} behind={chatting} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />{chatting && <Chat key={`chat ${now.id}`} session={now} branch={work.view?.branch ?? null} starting={busyWith === now.id} lost={link === 'lost'} onWake={goesOn(now) ? () => { if (busyWith !== now.id) void reopen(now) } : null} onTerminal={() => asChat.set(now, false)} onSide={sideChat(now)} onFork={fork(now)} onRewind={rewind(now)} onError={(text) => setToast({ text })} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} helping={{ working: (helpers?.[now.id] ?? []).filter((h) => h.state === 'working').length, onOpen: () => openHelper(now, null) }} others={others} />}</div>}{files && !now.remote && <FilesPanel account={who} session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch && !alone ? null
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
       </main>
       {menu && <Menu name={menu.name} x={menu.x} y={menu.y} onClose={() => setMenu(null)}>{menu.items.map(([name, go]) => <button key={name} role="menuitem" onClick={() => { setMenu(null); go() }}>{name}</button>)}</Menu>}
+      {rewinding && <RewindDialog r={rewinding.r} name={agentName(rewinding.s)} onClose={() => setRewinding(null)} onGo={() => { const { s, r } = rewinding; setRewinding(null); void goBack(s, r) }} />}
       {renewing && age && <Renew version={age.version} sessions={list} onClose={() => setRenewing(false)} onRestart={() => { setRenewing(false); setAge(null); renewed.current = { ids: list.filter((s) => s.endedAt === null && !s.remote && (s.agent === 'shell' || (isAgent(s) && !!s.chatId))).map((s) => s.id), gone: false }; bay.renewKeeper() }} />}
         {support && <Support onClose={() => setSupport(false)} />}
       {open?.t === 'gather' && <Gather chats={open.root ? outside.filter((c) => c.projectRoot.toLowerCase() === open.root!.toLowerCase()) : outside} onMove={(l, tidy) => { setOpen(null); void gather(l, tidy) }} onClose={() => setOpen(null)} />}

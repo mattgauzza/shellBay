@@ -10,6 +10,7 @@ mod moments;
 mod reading;
 mod search;
 mod settings;
+mod shown;
 #[cfg(test)]
 mod tests;
 

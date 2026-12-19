@@ -59,12 +59,19 @@ export type Used = {
   sent: number; /** Read from the agent's cache. */ again: number; written: number
   limits: { minutes: number; used: number; resets: number | null }[]
   model: string | null; at: number
+  /** How hard it thinks, as it last asked: low, medium, high and the like. */
+  effort: string | null
   /** The beginning of a very long chat was not counted. */
   part: boolean
 }
 /** What a session and everything it started use. Processor time is in milliseconds since each began. */
 export type Load = { cpu: number; memory: number; processes: number; cores: number }
-export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other'; /** The agent that sent it, for "other". */ from?: string; text: string; at: number; /** For a command: the tool that ran it, what it is for, and what it printed. */ tool?: string; about?: string; printed?: string; /** A picture you sent, where the agent says it is. */ picture?: string; /** The pictures of a message. */ pictures?: string[] }
+/** What an agent changed in a file: Claude's edits, a whole file it wrote, or the part of a Codex patch for that file. */
+export type Change = { edits?: { old: string; new: string; all: boolean }[]; whole?: string; /** The file was not there before. */ created?: boolean; patch?: string; kind?: 'update' | 'add' | 'delete' }
+/** A connected tool (MCP server). "set" is set up, when the agent does not check that it connects. */
+export type Tool = { name: string; to: string; state: 'on' | 'sign-in' | 'failed' | 'off' | 'set'; note: string }
+/** "mark" is where the chat was summarized, with the summary as its text. */
+export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other' | 'mark' | 'plan' | 'todo'; change?: Change; /** A to-do list. */ items?: { text: string; state: string }[]; /** The agent that sent it, for "other". */ from?: string; text: string; at: number; /** For a command: the tool that ran it, what it is for, and what it printed. */ tool?: string; about?: string; printed?: string; /** A picture you sent, where the agent says it is. */ picture?: string; /** The pictures of a message. */ pictures?: string[] }
 /** A port on this PC that leads to one on a server. */
 export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
 /** An agent that a chat started. */
@@ -131,6 +138,7 @@ export type Event =
   | { t: 'saving'; ok: boolean }
   /** A newer version is ready to be put in place. */
   | { t: 'update'; version: string; failed?: string }
+  | { t: 'agents'; list: AgentUpdate[] }
   /** The history process cannot run. Sessions are not affected. */
   | { t: 'history'; ok: boolean; text?: string }
   /** How far it is with reading the agents' chats. Zero of zero when it is done. */
@@ -216,6 +224,10 @@ export type Bay = {
   findFiles(id: string, typed: string): Promise<{ path: string; folder: boolean }[]>
   /** Makes a copy of a session's chat that ends with the message said at that time, and gives its ID. */
   forkChat(id: string, at: number): Promise<string>
+  /** Puts back what an agent changed in a file, if the file still holds that change. */
+  undoChange(id: string, file: string, change: Change): Promise<null>
+  /** The tools the agent of a session is connected to. */
+  tools(id: string): Promise<Tool[]>
   filesExist(id: string, names: string[]): Promise<boolean[]>
   openFile(id: string, name: string): void
   /** Opens a picture or document with what Windows uses for it, or asks which program to use. */
@@ -255,6 +267,12 @@ export type Bay = {
   keeperAge(): Promise<{ version: string; old: boolean }>
   /** Ends the sessions and the older keeper, after asking when something is at work. */
   renewKeeper(): void
+  /** The agents installed with npm, their version and the newest one. With fresh, looks again now. */
+  agentUpdates(fresh?: boolean): Promise<AgentUpdate[]>
+  /** Installs the newest version of an agent that is not running. Gives the version it has now. */
+  updateAgent(agent: string): Promise<string>
+  /** Whether agents are updated by themselves when none of their sessions runs. Gives the choice. */
+  agentAuto(on?: boolean): Promise<boolean>
   /** Puts the newer version in place and opens it. Sessions go on. */
   installUpdate(): void
   copy(text: string): void
@@ -268,3 +286,6 @@ export type Bay = {
   putBack(own: string): void
   window(what: 'smallest' | 'largest' | 'close'): void
 }
+
+/** An agent installed with npm. */
+export type AgentUpdate = { agent: string; package: string; version: string; latest: string | null; busy: boolean }

@@ -48,7 +48,9 @@ const RUNS: &str = " py pyw pyz js jse mjs cjs ts ps1 psm1 sh bash rb pl php jar
 /// What an agent builds for a person. It is shown in its folder and never opened, because some of these run.
 const BUILT: &str = " apk aab ipa exe msi msix appx zip 7z rar tar gz tgz whl nupkg vsix iso dmg deb rpm crx xpi ttf otf woff2 stl step 3mf blend glb gltf ";
 pub fn kind(file: &Path) -> String { format!(" {} ", file.extension().unwrap_or_default().to_string_lossy().to_lowercase()) }
-pub fn shown(file: &Path) -> bool { SHOWN.contains(&kind(file)) }
+pub fn shown(file: &Path) -> bool { SHOWN.contains(&kind(file)) || settings(file) }
+/// .env and .env.local and the like, where an agent tells you to put your keys. shellBay never reads them.
+fn settings(file: &Path) -> bool { file.file_name().is_some_and(|n| { let n = n.to_string_lossy().to_lowercase(); n == ".env" || n.starts_with(".env.") }) }
 /// True for pictures, documents, sound and video on this PC. Never for anything that runs when opened.
 pub fn viewable(file: &Path) -> bool { on_this_pc(file) && (shown(file) || MAYBE.contains(&kind(file))) }
 
@@ -107,6 +109,8 @@ fn only_plain_files_on_this_pc_are_targets() {
     assert_eq!(t("/M:/Projects/out/figure-squat.html").as_deref(), Some(r"M:\Projects\out\figure-squat.html"));
     assert_eq!(t("file:///M:/Projects/out/a%20b.png").as_deref(), Some(r"M:\Projects\out\a b.png"));
     for bad in [r"\\server\x.txt", "//server/x.txt", "a.txt:stream", "", "x\0y"] { assert_eq!(t(bad), None, "{bad}") }
+    // settings files an agent tells you to fill in
+    assert!(viewable(Path::new(r"C:\w\.env.local")) && viewable(Path::new(r"C:\w\.ENV")) && !viewable(Path::new(r"C:\w\my.env.local")) && !viewable(Path::new(r"C:\w\.envrc")));
     assert!(viewable(Path::new(r"C:\a.PNG")) && !viewable(Path::new(r"C:\a.exe")) && !viewable(Path::new(r"C:\a.png:x.exe")));
     assert_eq!((web_address("https://a.b/c"), web_address("file:///c:/x"), web_address("javascript:1")), (Some("https://a.b/c".into()), None, None));
 }
