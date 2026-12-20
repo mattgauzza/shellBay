@@ -229,7 +229,7 @@ fn visible_bounds(saved: Option<Box2>, usual: (i32, i32), least: (i32, i32), scr
 
 /// Turns off what makes a page behave like a browser: its menu and shortcuts, and asking for the camera and the like.
 fn harden(win: &WebviewWindow) {
-    use webview2_com::{Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler, ProcessFailedEventHandler};
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ExecuteScriptCompletedHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler};
     use windows_core::Interface;
     let _ = win.with_webview(|w| unsafe {
         let Ok(core) = w.controller().CoreWebView2() else { return };
@@ -242,8 +242,38 @@ fn harden(win: &WebviewWindow) {
         let mut token = 0;
         let _ = core.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(|_, a| a.map_or(Ok(()), |a| a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)))), &mut token);
         // a page that stops working comes back by itself; the sessions are not affected
+        // a page is not told where a dropped file is. It hands the files over, and is told where they are
+        let _ = core.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(|w, a| {
+            let (Some(w), Some(a)) = (w, a) else { return Ok(()) };
+            let mut said = windows_core::PWSTR::null();
+            if a.TryGetWebMessageAsString(&mut said).is_err() { return Ok(()) }
+            let said = webview2_com::take_pwstr(said);
+            let Some(id) = said.strip_prefix(WHERE) else { return Ok(()) };
+            let paths = dropped_paths(&a);
+            let js = format!("dispatchEvent(new CustomEvent('shellbay-where',{{detail:{}}}))", serde_json::json!({ "id": id, "paths": paths }));
+            let _ = w.ExecuteScript(&windows_core::HSTRING::from(js), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))));
+            Ok(())
+        })), &mut token);
         let _ = core.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(|w, _| w.map_or(Ok(()), |w| { let _ = w.Reload(); Ok(()) }))), &mut token);
     });
+}
+
+/// What the page says before it hands over files whose places it wants.
+const WHERE: &str = "shellbay-where:";
+
+/// Where each file handed over with a message is.
+unsafe fn dropped_paths(a: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2WebMessageReceivedEventArgs) -> Vec<String> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use windows_core::Interface;
+    let Some(all) = a.cast::<ICoreWebView2WebMessageReceivedEventArgs2>().ok().and_then(|a| unsafe { a.AdditionalObjects() }.ok()) else { return vec![] };
+    let mut n = 0;
+    if unsafe { all.Count(&mut n) }.is_err() { return vec![] }
+    (0..n).filter_map(|i| {
+        let f = unsafe { all.GetValueAtIndex(i) }.ok()?.cast::<ICoreWebView2File>().ok()?;
+        let mut p = windows_core::PWSTR::null();
+        unsafe { f.Path(&mut p) }.ok()?;
+        Some(webview2_com::take_pwstr(p)).filter(|p| !p.is_empty())
+    }).collect()
 }
 
 #[test]

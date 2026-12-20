@@ -51,6 +51,8 @@ test('A chat is written in like a message, and a question is answered with a cli
     await p.type('rounded')
     await until('a match', async () => /^1 of \d+$/.test(await p.eval(`return document.querySelector('.find .found')?.innerText??''`)))
     assert.equal(await p.eval(`return CSS.highlights.get('find-now')?.size`), 1)
+    // each match has a mark beside the scroll bar, and the one shown stands out
+    await until('the marks', () => p.eval(`const r=document.querySelector('.find-rail'),s=document.querySelector('.reading-view .scroll')?.getBoundingClientRect();return !!r&&r.querySelectorAll('i').length>=1&&!!r.querySelector('b')&&Math.abs(r.getBoundingClientRect().right-s.right)<2`))
     await p.shot(path.join(shots, 'chat-find.png'))
     await p.key('Escape')
     await until('it to close', () => p.eval(`return !document.querySelector('.find')&&document.activeElement===document.querySelector('.composer textarea')`))

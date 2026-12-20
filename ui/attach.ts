@@ -62,3 +62,13 @@ export function tagged(text: string, all: Attached[]): ({ text: string } | { fil
   if (from < text.length || !out.length) out.push({ text: text.slice(from) })
   return out
 }
+
+/** Backspace (back) or Delete at "at" next to or inside a tag takes the whole tag, and what it stands for. Null when the key is an ordinary one there. */
+export function cutTag(text: string, at: number, all: Attached[], back: boolean): { text: string; at: number; files: Attached[] } | null {
+  for (const m of text.matchAll(TAG)) {
+    const from = m.index, to = from + m[0].length, file = all.find((a) => a.tag === m[0])
+    if (!file || (back ? at <= from || at > to : at < from || at >= to)) continue
+    return { text: text.slice(0, from) + text.slice(to), at: from, files: all.filter((a) => a !== file) }
+  }
+  return null
+}

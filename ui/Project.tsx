@@ -1,3 +1,4 @@
+import { withYolo, yoloOn } from './yolo.ts'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { by, colorsOf, useColors } from './colors.ts'
 import { ProjectSettings } from './ProjectSettings.tsx'
@@ -78,7 +79,7 @@ export function Project({ cut, onCut, onReopenAll, hidden, of, place, programs, 
       {gone ? <p className="error" role="alert">This folder is gone, so nothing can start in it. What was done here is below.</p> : (
         <section className="starts" aria-label="Start new">
           <h2>Start new</h2>
-          <Launchers busy={starting} onStart={(t) => t.key === 'other' ? onNew(far ? of.root : folder) : void start(t.key === 'shell' ? '' : t.key.split(' ')[0], t.key.split(' ')[1] || undefined)} tiles={[
+          <Launchers busy={starting} onStart={(t) => t.key === 'other' ? onNew(far ? of.root : folder) : void start(t.key === 'shell' ? '' : withYolo(t.key.split(' ')[0], t.key.split(' ')[0], yoloOn(t.key.split(' ')[0])), t.key.split(' ')[1] || undefined)} tiles={[
             ...(far ? [] : AGENTS.filter(([c]) => installed[c]).flatMap(([c, name]) => [undefined, ...(c === 'claude' ? accounts : [])].map((a): Tile => ({ key: `${c} ${a ?? ''}`, name: a ? `${name} ${a}` : name, sub: a ? `${c} · ${a} account` : c, agent: c })))),
             ...(far ? [] : OTHER_AGENTS.filter(([c]) => installed[c]).map(([c, name]): Tile => ({ key: c, name, sub: c, agent: c }))),
             ...(far ? [] : [{ key: 'shell', name: 'PowerShell', sub: 'A terminal here', plain: true, mark: '>_' }]),

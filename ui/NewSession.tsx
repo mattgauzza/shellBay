@@ -4,19 +4,21 @@ import { Dialog } from './Dialog.tsx'
 import { LaunchChoice, type Tile } from './Launch.tsx'
 import { ProjectPicker } from './ProjectPicker.tsx'
 import { OTHER_AGENTS } from './store.ts'
+import { withYolo, YOLO, yoloOn } from './yolo.ts'
 
 const kindsOf = (installed: Record<string, boolean>): Record<string, string | null> => ({
   Claude: 'claude', Codex: 'codex', Copilot: 'copilot', ...Object.fromEntries(OTHER_AGENTS.filter(([c]) => installed[c]).map(([c, name]) => [name, c])), PowerShell: '', 'Other command': null,
 })
 
 const ADD = '+'
+
 const HERE = 'This PC', OTHER = 'Another server'
 type Props = { folder: string; /** Projects that are open now. */ known: Project[]; kind?: string; /** Empty to type one. */ server?: string; installed: Record<string, boolean>; onStart(command: string, cwd: string, server?: string, account?: string): Promise<void>; onClose(): void }
 
 export function NewSession({ folder, known, kind: first, server: there, installed, onStart, onClose }: Props) {
   const KINDS = kindsOf(installed)
   const [kind, setKind] = useState(() => first ?? Object.keys(KINDS).find((k) => installed[KINDS[k] ?? '']) ?? 'PowerShell')
-  const [command, setCommand] = useState(KINDS[kind] ?? ''), [cwd, setCwd] = useState(folder), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const [command, setCommand] = useState(() => withYolo(KINDS[kind] ?? '', KINDS[kind] ?? '', yoloOn(KINDS[kind] ?? ''))), [cwd, setCwd] = useState(folder), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [hosts, setHosts] = useState<string[]>(there ? [there] : []), [where, setWhere] = useState(there === undefined ? HERE : there || OTHER), [typed, setTyped] = useState('')
   const [far, setFar] = useState(''), remote = where !== HERE
   useEffect(() => { void bay.servers().then((l) => setHosts([...new Set([...(there ? [there] : []), ...l])]), () => {}) }, [])
@@ -39,7 +41,7 @@ export function NewSession({ folder, known, kind: first, server: there, installe
         if (kind === 'Claude' && adding) { setAccounts(await bay.addAccount(own)); setAccount(own) }
         // PowerShell runs it, and takes what is in single quotes as it is
         const said = task.trim().replace(/\s+/g, ' ').replace(/['\u2018\u2019\u201A\u201B]/g, "''")
-        await onStart(inCloud ? `${command.trim()} --cloud '${said}'` : kind === 'PowerShell' ? '' : command, cwd.trim().replace(/^"(.*)"$/, '$1'), undefined, kind === 'Claude' ? (adding ? own : account) || undefined : undefined)
+        await onStart(inCloud ? `${withYolo(command, 'claude', false).trim()} --cloud '${said}'` : kind === 'PowerShell' ? '' : command, cwd.trim().replace(/^"(.*)"$/, '$1'), undefined, kind === 'Claude' ? (adding ? own : account) || undefined : undefined)
       }
     } catch (e: any) {
       setError(e.message)
@@ -56,7 +58,7 @@ export function NewSession({ folder, known, kind: first, server: there, installe
           </label>
         )}
         {where === OTHER && <label className="field">Server<input value={typed} autoFocus spellCheck={false} placeholder="name@address" onChange={(e) => { setTyped(e.target.value); setError('') }} /></label>}
-        <LaunchChoice label="What to run" chosen={kind} onChoose={(t) => { setKind(t.key); setCommand(KINDS[t.key] ?? ''); setError('') }} tiles={Object.entries(KINDS).map(([name, c]): Tile => (
+        <LaunchChoice label="What to run" chosen={kind} onChoose={(t) => { setKind(t.key); setCommand(withYolo(KINDS[t.key] ?? '', KINDS[t.key] ?? '', yoloOn(KINDS[t.key] ?? ''))); setError('') }} tiles={Object.entries(KINDS).map(([name, c]): Tile => (
           c === '' ? { key: name, name: remote ? 'Shell' : name, sub: 'A terminal', plain: true, mark: '>_' } : c === null ? { key: name, name, sub: 'Any command you type', plain: true } : { key: name, name, sub: c, agent: c }
         ))} />
         {program && !remote && installed[program] === false && (
@@ -78,6 +80,9 @@ export function NewSession({ folder, known, kind: first, server: there, installe
           <label className="check"><input type="checkbox" checked={cloud} onChange={(e) => { setCloud(e.target.checked); setError('') }} />Run it in Claude's cloud instead of on this PC</label>
           {cloud && <label className="field">What it should do<textarea rows={3} value={task} autoFocus spellCheck placeholder="Fix the failing tests and open a pull request" onChange={(e) => { setTask(e.target.value); setError('') }} /><small>Claude starts a cloud session for the project's repository, and this tab shows it. To watch one that already runs, paste its claude.ai/code link or ID instead.</small></label>}
         </>}
+        {program && YOLO[program] && !inCloud && (
+          <label className="check"><input type="checkbox" checked={command.includes(YOLO[program])} onChange={(e) => { localStorage.setItem(`yolo ${program}`, e.target.checked ? '1' : '0'); setCommand((c) => withYolo(c, program, e.target.checked)) }} />Let {kind} act without asking first (skips every permission question)</label>
+        )}
         {kind !== 'PowerShell' && (
           <label className="field">Command
             <input value={command} spellCheck={false} placeholder={other ? 'npm run dev' : ''} onChange={(e) => { setCommand(e.target.value); setError('') }} />

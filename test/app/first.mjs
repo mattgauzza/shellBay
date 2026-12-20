@@ -28,7 +28,7 @@ test('the window says what it is doing, lists recent chats, and keeps a scroll b
   try {
     const p = await app.page(), click = (text) => p.eval(`const b=[...document.querySelectorAll('button')].find(b=>b.innerText.includes(${JSON.stringify(text)}));if(!b)throw new Error('no button');b.click()`)
     await until('the recent chats', async () => /shop[\s\S]*Cart total/.test(await p.text()))
-    assert.match(await p.text(), /Open elsewhere[\s\S]*another terminal[\s\S]*Idle/)
+    await until('the chat open elsewhere', async () => /Open elsewhere[\s\S]*another terminal[\s\S]*Idle/.test(await p.text()))
     await p.shot(path.join(shots, 'recent.png'))
 
     const slow = await p.eval(`return (await bay.ask('create',{command:${JSON.stringify(`node -e "setTimeout(()=>{for(let i=0;i<200;i++)console.log('line '+i)},2500);setInterval(()=>{},1000)"`)},cwd:${JSON.stringify(at.shop)}})).id`)

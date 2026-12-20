@@ -24,6 +24,11 @@ test('Pictures and files that are pasted or dropped stand as tags, and go to the
     await until('its box', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;return !!b&&/fix the tests/.test(b.getLine(b.baseY+3)?.translateToString()??'')`))
     await p.eval(`[...document.querySelectorAll('.address button')].find(b=>b.innerText.trim()==='Chat').click()`)
     await until('the box here', () => p.eval(`return !!document.querySelector('.composer textarea:not(:disabled)')`))
+    // while a file is held over the window, the message box says where it goes
+    await p.eval(`const d=new DataTransfer();d.items.add(new File(['x'],'a.png',{type:'image/png'}));window.dispatchEvent(new DragEvent('dragover',{dataTransfer:d,cancelable:true}))`)
+    await until('the drop hint', () => p.eval(`return document.querySelector('.composer textarea').placeholder==='Drop to add it to your message' && getComputedStyle(document.querySelector('.composer > div')).borderTopStyle==='dashed'`))
+    await p.shot(path.join(shots, 'attach-drop.png'))
+    await p.eval(`window.dispatchEvent(new DragEvent('dragleave',{}))`)
     await give('paste', [['image.png', 'image/png', 'first picture']])
     await until('its tag', async () => (await field()) === '[image 1] ')
     await p.type('this one')
@@ -31,6 +36,14 @@ test('Pictures and files that are pasted or dropped stand as tags, and go to the
     await give('drop', [['sales.csv', 'text/csv', 'a,b'], ['shot.jpg', 'image/jpeg', 'third']])
     await until('every tag', async () => (await field()) === '[image 1] this one [image 2] [csv 1] [image 3] ', 9000).catch(async (e) => { throw new Error(e.message + ': ' + q(await field()) + ' ' + await p.eval(`return document.querySelector('.composer')?.innerText`)) })
     await p.type('compare them')
+    // tags show as blocks, lined up with the words
+    const marks = await p.eval(`const t=document.querySelector('.composer textarea'),m=document.querySelectorAll('.composer .marks mark');return [m.length, m[0].getBoundingClientRect().top - t.getBoundingClientRect().top]`)
+    assert.equal(marks[0], 4); assert.ok(marks[1] >= 0 && marks[1] < 12, `the first block sits on the first line: ${marks[1]}`)
+    // Backspace right after a tag takes all of it, and its file
+    await p.eval(`const t=document.querySelector('.composer textarea');const i=t.value.indexOf('[csv 1]')+7;t.focus();t.setSelectionRange(i,i)`)
+    await p.key('Backspace')
+    await until('the tag gone', async () => (await field()) === '[image 1] this one [image 2]  [image 3] compare them')
+    await p.eval(`const t=document.querySelector('.composer textarea');t.setSelectionRange(t.value.length,t.value.length)`)
     await p.shot(path.join(shots, 'attach.png'))
     await p.key('Enter')
     await until('it to go', () => /compare them/.test(fs.readFileSync(told, 'utf8')), 15000)
@@ -38,8 +51,8 @@ test('Pictures and files that are pasted or dropped stand as tags, and go to the
     const pictures = said.filter((l) => l.startsWith('[picture ')).map((l) => fs.readFileSync(l.slice(9, -1), 'utf8'))
     assert.deepEqual(pictures, ['first picture', 'second picture', 'third'])
     const text = JSON.parse(said.at(-1)), csv = /(\S+sales\.csv)/.exec(text)?.[1]
-    assert.match(text, /^\[Image #1\] this one \[Image #2\]\s*\S+sales\.csv \[Image #3\] compare them$/)
-    assert.equal(fs.readFileSync(csv.replace(/^@/, ''), 'utf8'), 'a,b'); assert.ok(csv.replace(/^@/, '').replaceAll('/', '\\').startsWith(kept))
+    assert.match(text, /^\[Image #1\] this one \[Image #2\]\s*\[Image #3\] compare them$/)
+    assert.equal(csv, undefined, 'the file whose tag was taken out is not sent')
     assert.equal(await field(), '')
     // the message shows its pictures, each once
     await until('its pictures', async () => (await p.eval(`return document.querySelectorAll('article.you .sent-pictures .picture').length`)) === 3, 15000)

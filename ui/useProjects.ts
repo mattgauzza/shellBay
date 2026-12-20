@@ -25,6 +25,9 @@ const fromSession = (s: Session): Hit => ({ agent: s.agent, chatId: s.chatId ?? 
 
 const AWAY = 'projects put away', SETTLES_MS = 30_000
 /** When the person closed everything of a project, by its key. It stays down the list until something new happens in it. */
+/** When each session and chat last did something else, kept so the list keeps its order when the window opens again. */
+const SEEN = 'last activity', KEPT = 400
+const readSeen = () => { try { return new Map<string, { what: string; at: number }>(JSON.parse(localStorage.getItem(SEEN) ?? '[]')) } catch { return new Map<string, { what: string; at: number }>() } }
 const readAway = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(AWAY) ?? '{}') } catch { return {} } }
 
 const rank = (s: Session) => (s.status === 'needs-you' ? 0 : s.status === 'working' ? 1 : 2)
@@ -66,7 +69,7 @@ function usePast(off: boolean) {
 
 /** Every project, the one something last happened in first. */
 export function useProjects({ sessions, outside, recent, project, apart, shells, off }: { sessions: Session[]; outside: RecentChat[]; recent: RecentChat[] | null; project: string | null; /** Projects that have their own window. */ apart: string[]; /** Other terminals are listed too. */ shells: boolean; off: boolean }) {
-  const past = usePast(off), windows = useWindows(off || !shells), seen = useRef(new Map<string, { what: string; at: number }>())
+  const past = usePast(off), windows = useWindows(off || !shells), seen = useRef(readSeen())
   const [away, setAway] = useState(readAway)
   const putAway = (root: string) => setAway((was) => { const now = Object.fromEntries([...Object.entries(was), [root.toLowerCase(), Date.now()] as const].sort((a, b) => b[1] - a[1]).slice(0, PROJECTS)); localStorage.setItem(AWAY, JSON.stringify(now)); return now })
   const places = useMemo(() => {
@@ -103,5 +106,6 @@ export function useProjects({ sessions, outside, recent, project, apart, shells,
     up.splice(up.findLastIndex((p) => p.sessions.length || p.outside.length || p.windows.length) + 1, 0, ...down)
     return up
   }, [sessions, outside, recent, past, windows, project, apart, away])
+  useEffect(() => { const t = setTimeout(() => localStorage.setItem(SEEN, JSON.stringify([...seen.current].sort((a, b) => b[1].at - a[1].at).slice(0, KEPT))), 1000); return () => clearTimeout(t) }, [places])
   return { places, putAway, reading: !past || !recent }
 }

@@ -57,6 +57,8 @@ export function useScreen(s: Session, off: boolean): Look {
 }
 
 /** Pictures an agent took from the clipboard stand in its box as [Image #1]. They belong to the message. */
+/** How many pictures stand in an agent's box. */
+export const picturesIn = (box: string) => (box.match(/\[image[^\]\n]*\]/gi) ?? []).length
 export const onlyPictures = (box: string) => /^(\[[^\]\n]*\]\s*)*$/.test(box)
 export type Refused = 'asks' | 'typed' | 'stuck'
 /** In line behind what the agent does now. */
@@ -82,7 +84,10 @@ export async function say(s: Session, text: string, files: Attached[] = []): Pro
     // a picture is marked as pasted even when the agent did not ask for that, because only then is it taken as one
     if ('picture' in p) bay.write(s.id, `\x1b[200~${p.picture}\x1b[201~`)
     else term.paste(n === parts.length - 1 && /(^|\s)[@$]\S+$/.test(p.text) ? `${p.text} ` : p.text)
-    if (!(await until(() => { const b = look(s).box; return b === null || b !== was }, SETTLE_MS))) return 'stuck'
+    // a picture is read before it stands as one. What is pasted before that joins its path, and then neither is a picture
+    const had = picturesIn(was ?? '')
+    if ('picture' in p) { if (!(await until(() => picturesIn(look(s).box ?? '') > had, SETTLE_MS * 2))) return 'stuck' }
+    else if (!(await until(() => { const b = look(s).box; return b === null || b !== was }, SETTLE_MS))) return 'stuck'
     await sleep(120) // a long text is drawn in more than one piece
   }
   const words = parts.map((p) => ('text' in p ? p.text : '')).join('')

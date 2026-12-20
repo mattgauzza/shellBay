@@ -316,7 +316,7 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         "write" => if let (Some(id), Some(data)) = (a.and_then(Value::as_str), b.and_then(Value::as_str)) { s.keeper.send(&json!({ "t": "write", "id": id, "data": data })) },
         "resize" => if let (Some(id), Some(c), Some(r)) = (a.and_then(Value::as_str), b.and_then(Value::as_u64), args.get(2).and_then(Value::as_u64)) { s.keeper.send(&json!({ "t": "resize", "id": id, "cols": c, "rows": r })) },
         "copy" => if let Some(t) = a.and_then(Value::as_str) { let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(t)); },
-        "window" => { let _ = match text(a) { "smallest" => window.minimize(), "largest" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() }, "close" => window.close(), _ => Ok(()) }; }
+        "window" => { let _ = match text(a) { "smallest" => window.minimize(), "largest" => if window.is_maximized().unwrap_or(false) { window.unmaximize() } else { window.maximize() }, "close" => window.close(), "front" => { s.windows.front(&label); Ok(()) }, _ => Ok(()) }; }
         "restartKeeper" => if s.state.lock().unwrap().0 == "version" { s.restart.notify_one() },
         // ends the sessions and the older keeper. A new one starts, and the chats go on by themselves.
         // the window has asked first, and named the sessions that stop

@@ -38,10 +38,34 @@ export function Find({ within, again, asked, more, onClose }: Props) {
     if (box && place.height) { const b = box.getBoundingClientRect(); if (place.top < b.top + 40 || place.bottom > b.bottom - 40) box.scrollTop += place.top - b.top - box.clientHeight / 2 }
   }, [found, at])
   useEffect(() => () => { CSS.highlights.delete('find'); CSS.highlights.delete('find-now') }, [])
+  // every match has a mark beside the scroll bar, where it is in the whole chat
+  const [rail, setRail] = useState<{ box: DOMRect; ticks: { y: number; i: number }[] } | null>(null)
+  useLayoutEffect(() => {
+    const box = within.current?.closest<HTMLElement>('.scroll')
+    if (!box || !found.length) { setRail(null); return }
+    const place = () => {
+      const b = box.getBoundingClientRect(), seen = new Set<number>(), ticks: { y: number; i: number }[] = []
+      found.forEach((r, i) => {
+        const at = r.getBoundingClientRect(), on = at.height ? at : r.startContainer.parentElement?.getBoundingClientRect()
+        if (!on) return
+        const y = Math.round(((on.top - b.top + box.scrollTop) / Math.max(1, box.scrollHeight)) * b.height)
+        if (!seen.has(y)) { seen.add(y); ticks.push({ y, i }) }
+      })
+      setRail({ box: b, ticks })
+    }
+    place()
+    const watch = new ResizeObserver(place); watch.observe(box); if (within.current) watch.observe(within.current)
+    return () => watch.disconnect()
+  }, [found])
+  const nowY = rail && found[at] ? rail.ticks.find((t) => t.i === at)?.y ?? (() => { const b = rail.box, r = found[at].getBoundingClientRect(), box = within.current?.closest<HTMLElement>('.scroll'); return box && r.height ? Math.round(((r.top - b.top + box.scrollTop) / box.scrollHeight) * b.height) : null })() : null
   const step = (by: number) => { if (found.length) setAt((n) => (n + by + found.length) % found.length) }
   const count = !words ? '' : found.length ? `${at + 1} of ${found.length}${found.length >= MOST ? '+' : ''}` : 'Not found'
   return (
     <div className="find" role="search">
+      {rail && <div className="find-rail" aria-hidden style={{ top: rail.box.top, left: rail.box.right - 12, height: rail.box.height }}>
+        {rail.ticks.map((t) => <i key={t.i} style={{ top: t.y }} onClick={() => setAt(t.i)} />)}
+        {nowY !== null && <b style={{ top: nowY }} />}
+      </div>}
       <input ref={field} value={words} placeholder="Find in this chat" aria-label="Find in this chat" spellCheck={false}
         onChange={(e) => { setWords(e.target.value); setAt(0) }}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1) } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() } }} />

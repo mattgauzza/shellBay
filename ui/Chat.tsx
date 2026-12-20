@@ -1,3 +1,4 @@
+import { whereAre } from './where.ts'
 import { useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import type { Said } from '../shared/bridge.ts'
 import { lastTold, workingSince } from './turn.ts'
@@ -6,7 +7,7 @@ import { AgentPage } from './AgentPage.tsx'
 import type { Question } from './agentScreen.ts'
 import { Picture, Reading, type Rewind } from './Reading.tsx'
 import { answer, halt, onlyPictures, printedBy, say, turnMode, useScreen } from './say.ts'
-import { attach, attachQuote, stillIn, tagged, wordsOf, type Attached } from './attach.ts'
+import { attach, attachQuote, stillIn, tagged, wordsOf, type Attached, cutTag } from './attach.ts'
 import { agentName } from './store.ts'
 import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
@@ -66,7 +67,7 @@ type Props = { session: Session; branch: string | null; /** It was asked to cont
 /** A chat as messages with a box to type in. The agent still runs in its terminal, which is behind this page. */
 export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, onReview, helping, others, onRewind, onError }: Props) {
   const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [sent, setSent] = useState<Sent[]>(was?.sent ?? []), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [odd, setOdd] = useState(false), [at, setAt] = useState(draft.length)
-  const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), alive = useRef(true)
+  const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), marks = useRef<HTMLDivElement>(null), alive = useRef(true)
   const [files, setFiles] = useState<Attached[]>(was?.files ?? []), filesNow = useRef(files); filesNow.current = files
   kept.set(s.id, { draft, sent, files })
   const working = !ended && (s.status === 'working' || s.status === 'quiet'), listens = now.box !== null, pictures = now.box && onlyPictures(now.box) ? now.box.match(/\[/g)!.length : 0
@@ -141,7 +142,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   const quote = (text: string) => { const q = attachQuote(text, filesNow.current); filesNow.current = [...filesNow.current, q]; setFiles(filesNow.current); put(`${q.tag} `) }
   // in the order they were given, however long each one takes to keep
   const line = useRef(Promise.resolve()), inLine = (paths: () => Promise<string[]>) => { line.current = line.current.then(paths).then((l) => attachAll(l), (e: Error) => setWrong(e.message)) }
-  const keepAll = (l: File[]) => inLine(() => Promise.all(l.map(keepOne)))
+  const keepAll = (l: File[]) => inLine(async () => { const at = await whereAre(l); return at.length === l.length ? at : Promise.all(l.map(keepOne)) })
   const addFiles = () => inLine(() => bay.pickFiles(s.cwd)), free = listens && !next && !busy && !lost
   const hints = useSuggest({
     s, draft, at: Math.min(at, draft.length), ready: free, mode: now.mode, model: used?.model ? modelName(used.model) : '', effort: used?.effort ?? undefined, others, put: swap,
@@ -154,6 +155,11 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyU') { e.preventDefault(); addFiles(); return }
     // what Claude suggests to say next is written out, to be changed or sent
     if ((e.key === 'Tab' || e.key === 'ArrowRight') && !draft && now.suggestion && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setDraft(now.suggestion); setAt(now.suggestion.length); return }
+    // a tag goes as a whole, with what it stands for
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !e.shiftKey && !e.ctrlKey && !e.altKey && field.current!.selectionStart === field.current!.selectionEnd) {
+      const c = cutTag(draft, field.current!.selectionStart, files, e.key === 'Backspace')
+      if (c) { e.preventDefault(); setDraft(c.text); setFiles(c.files); filesNow.current = c.files; setAt(c.at); goes.current = c.at; return }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); send() }
     else if (e.key === 'Escape' && working && listens) { e.preventDefault(); halt(s) }
   }
@@ -176,11 +182,11 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files') && !!field.current?.offsetParent && !field.current.disabled
     const over = (e: DragEvent) => { if (!files(e)) return; e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; setDropping(true) }
     const left = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false) }
-    const drop = (e: DragEvent) => { setDropping(false); if (!files(e)) return; e.preventDefault(); keepNow.current([...e.dataTransfer!.files]); field.current?.focus() }
+    const drop = (e: DragEvent) => { setDropping(false); if (!files(e)) return; e.preventDefault(); keepNow.current([...e.dataTransfer!.files]); bay.window('front'); field.current?.focus() }
     addEventListener('dragover', over); addEventListener('dragleave', left); addEventListener('drop', drop)
     return () => { removeEventListener('dragover', over); removeEventListener('dragleave', left); removeEventListener('drop', drop) }
   }, [])
-  const hint = lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : now.suggestion && listens && !working ? `${now.suggestion}   (Tab to use it)` : `Message ${name}, or type / for commands and @ for files`
+  const hint = dropping ? 'Drop to add it to your message' : lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : now.suggestion && listens && !working ? `${now.suggestion}   (Tab to use it)` : `Message ${name}, or type / for commands and @ for files`
   // a copy has nothing of its own until something is said in it
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
@@ -194,9 +200,12 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
         {hints.list && <Suggestions list={hints.list} mark={Math.min(hints.mark, Math.max(0, hints.list.length - 1))} wait={hints.wait} onMark={hints.setMark} onTake={(p) => { hints.take(p); field.current?.focus() }} onAway={hints.shut} />}
         {wrong && <p role="alert">{wrong} <button className="link" onClick={onTerminal}>Open the terminal</button></p>}
         <div onClick={(e) => { if (e.target === e.currentTarget) field.current?.focus() }}>
-          {pictures > 0 && <em>{pictures === 1 ? '1 picture' : `${pictures} pictures`} added</em>}
+          {pictures > 0 && <em>{pictures === 1 ? '1 picture' : `${pictures} pictures`} added<button className="link" title={`Take ${pictures === 1 ? 'it' : 'them'} out of ${name}'s box`} onClick={() => { bay.write(s.id, '\x15'); field.current?.focus() }}>Remove</button></em>}
           <button className="icon" aria-label="Add" title="Add files, commands and more" aria-expanded={!!hints.menu} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu ? null : 'add'); field.current?.focus() }}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v10M3 8h10" /></svg></button>
-          <textarea ref={field} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
+          <div className="typed">
+          <div className="marks" ref={marks} aria-hidden>{tagged(draft, files).map((x, i) => 'text' in x ? x.text : <mark key={i}>{x.file.tag}</mark>)}{'\u200b'}</div>
+          <textarea ref={field} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
+          </div>
           {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={() => halt(s)}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
             : <button className="icon go" aria-label="Send" title="Send (Enter)" disabled={!can} onClick={send}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.500M4 7.500l4-4 4 4" /></svg></button>}
         </div>

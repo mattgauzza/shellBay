@@ -284,7 +284,8 @@ export type Bay = {
   popProject(root: string, at?: { x: number; y: number }): void
   /** Closes one of shellBay's own windows, so what it shows is listed in the main window again. */
   putBack(own: string): void
-  window(what: 'smallest' | 'largest' | 'close'): void
+  /** "front" takes the keyboard from the window something was dragged from. */
+  window(what: 'smallest' | 'largest' | 'close' | 'front'): void
 }
 
 /** An agent installed with npm. */

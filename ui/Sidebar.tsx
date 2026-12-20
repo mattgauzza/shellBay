@@ -11,6 +11,8 @@ import { portText } from './Programs.tsx'
 import { Skeleton } from './Skeleton.tsx'
 import { barelyMoved, letGoOutside, pressed } from './Tabs.tsx'
 import { titleOf } from './useOutside.ts'
+import { Menu } from './Menu.tsx'
+import { arrange, MODES, useSideOrder, type Mode, type Section } from './sideOrder.ts'
 
 type Props = {
   /** Goes up each time a tab is clicked. */
@@ -78,6 +80,8 @@ export const ago = (at: number) => {
   return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`
 }
 
+/** The parts of the list by state, and which states each one has. */
+const STATES: [string, (s: Session['status']) => boolean][] = [['Needs you', (s) => s === 'needs-you'], ['Working', (s) => s === 'working'], ['Running', (s) => s === 'running' || s === 'quiet'], ['Idle', (s) => s === 'idle' || s === 'done' || s === 'ended']]
 /** An empty shell somewhere is no news. One where something runs is. */
 const working = (g: Place) => g.windows.filter((t) => t.agent || t.runs)
 const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3h4v4M13 3 7.5 8.5" /></svg>
@@ -98,6 +102,45 @@ export function Sidebar(p: Props) {
   const fold = (key: string) => setFolded((l) => { const now = l.includes(key) ? l.filter((k) => k !== key) : [...l, key]; localStorage.setItem(FOLDED, JSON.stringify(now)); return now })
   const needy = flat.filter((s) => s.status === 'needs-you').length, busy = flat.filter((s) => s.status === 'working').length
   const [dragged, setDragged] = useState<string | null>(null)
+  // how the projects are ordered, and a menu to change it or to do something with one project
+  const side = useSideOrder(), o = side.order, byState = o.mode === 'state' && !p.narrow
+  const [popup, setMenu] = useState<{ name: string; x: number; y: number; items: [string, () => void, boolean?][] } | null>(null)
+  const [naming, setNaming] = useState<string | null>(null), [over, setOver] = useState<string | null>(null)
+  const sections: Section<Place>[] = p.narrow ? [{ id: 'all', name: null, places: p.places.filter((g) => g.sessions.length) }] : arrange(shown, o)
+  // pinned ones have their own order on top
+  const seenKeys = sections.filter((x) => x.id !== 'pinned').flatMap((x) => x.places.map((g) => g.key))
+  const groupOf = (key: string) => sections.find((x) => x.places.some((g) => g.key === key))?.id
+  const at = (e: MouseEvent) => { const b = (e.currentTarget as HTMLElement).getBoundingClientRect(), key = !e.clientX && !e.clientY; return { x: key ? b.left + 12 : e.clientX, y: key ? b.bottom : e.clientY } }
+  const orderMenu = (e: MouseEvent) => setMenu({ name: 'Order the list', ...at(e), items: [
+    ...(Object.entries(MODES) as [Mode, [string, string]][]).map(([m, [name]]): [string, () => void, boolean] => [name, () => side.setMode(m), o.mode === m]),
+    ...(o.mode === 'groups' ? [['New group', () => setNaming(side.addGroup('New group'))] as [string, () => void]] : [])
+  ] })
+  const projectMenu = (e: MouseEvent, g: Place) => {
+    e.preventDefault()
+    const pinned = o.pinned.includes(g.key), i = seenKeys.indexOf(g.key), mine = o.mode === 'yours'
+    setMenu({ name: g.name, ...at(e), items: [
+      [pinned ? 'Unpin' : 'Pin to the top', () => side.pin(g.key, !pinned)],
+      ...(mine && i > 0 ? [['Move up', () => side.place(seenKeys, g.key, seenKeys[i - 1])] as [string, () => void]] : []),
+      ...(mine && i < seenKeys.length - 1 ? [['Move down', () => side.place(seenKeys, g.key, seenKeys[i + 2] ?? null)] as [string, () => void]] : []),
+      ...(o.mode === 'groups' ? [
+        ...o.groups.filter((x) => x.id !== o.member[g.key]).map((x): [string, () => void] => [`Move to ${x.name}`, () => side.join(g.key, x.id)]),
+        ...(o.member[g.key] && o.groups.some((x) => x.id === o.member[g.key]) ? [['Take out of the group', () => side.join(g.key, '')] as [string, () => void]] : []),
+        ['New group with this project', () => setNaming(side.addGroup('New group', g.key))] as [string, () => void]
+      ] : [])
+    ] })
+  }
+  /** A project let go over another one goes before it. In an order that is not the person's own, dragging starts their own. */
+  const dropOn = (e: DragEvent, before: string | null, group?: string) => {
+    const root = e.dataTransfer.getData('application/x-shellbay-project')
+    setOver(null)
+    if (!root) return
+    e.preventDefault()
+    const key = root.toLowerCase()
+    if (key === before) return
+    side.place(seenKeys, key, before, o.mode === 'groups' ? (group === 'other' || group === 'pinned' ? '' : group) : undefined)
+    if (o.mode !== 'yours' && o.mode !== 'groups') side.setMode('yours')
+  }
+  const dragOver = (e: DragEvent, id: string) => { if (e.dataTransfer.types.includes('application/x-shellbay-project')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== id) setOver(id) } }
 
   // the list follows what is on screen. After a click on a tab its project is shown from the top
   const nav = useRef<HTMLElement>(null), sought = useRef(p.seek)
@@ -145,7 +188,7 @@ export function Sidebar(p: Props) {
         <i className={`dot ${s.status}`} />
         {!p.narrow && <>
           <b>{s.title}</b>
-          <span className="under"><span><span className={s.remote ? undefined : by(s.agent)}>{whatRuns(s)}</span>{p.popped.includes(s.id) && ', in a separate window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
+          <span className="under"><span><span className={s.remote ? undefined : by(s.agent)}>{whatRuns(s)}</span>{byState && `, ${s.project}`}{p.popped.includes(s.id) && ', in a separate window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
           {s.asked && s.status === 'working' && <span className="doing">{s.asked}</span>}
           {s.note && (s.status === 'needs-you' || s.status === 'quiet') && <span className="ask">{s.note}</span>}
           <Talking chat={s.chatId} pairs={p.pairs} nameOf={nameOf} />
@@ -198,17 +241,30 @@ export function Sidebar(p: Props) {
         ))}
         {!p.narrow && <button className="icon wide turn-menu" aria-expanded={!bare} aria-label={bare ? 'Show the menu' : 'Make the menu small'} title={bare ? 'Show the menu' : 'Make the menu small'} onClick={() => fold(MENU)}>{icon(<path d={bare ? 'm4 6 4 4 4-4' : 'm4 10 4-4 4 4'} />)}</button>}
       </div>
-      {!p.narrow && flat.length > 0 && <p className="summary" role="status">{needy ? `${needy} ${needy === 1 ? 'needs' : 'need'} you` : busy ? `${busy} working` : 'Nothing needs you'}</p>}
+      {!p.narrow && <div className="summary">
+        {needy ? <button className="link needy" title="See what needs you" onClick={(e) => setMenu({ name: 'Needs you', ...at(e), items: flat.filter((s) => s.status === 'needs-you').map((s) => [`${s.title} (${s.project})`, () => p.onPick(s.id)]) })}>{`${needy} ${needy === 1 ? 'needs' : 'need'} you`}</button>
+          : <span role="status">{!flat.length ? '' : busy ? `${busy} working` : 'Nothing needs you'}</span>}
+        <button className="icon" aria-label="Order the list" title={`Order the list: ${MODES[o.mode][0]}`} onClick={orderMenu}><svg viewBox="0 0 16 16" aria-hidden><path d="M3 4h10M3 8h7M3 12h4" /></svg></button>
+      </div>}
       <nav ref={nav}>
         {!p.narrow && p.pairs.length > 0 && <Links pairs={p.pairs} list={nav} />}
-        {(p.narrow ? p.places.filter((g) => g.sessions.length) : shown).map((g) => {
-          const shut = !p.narrow && folded.includes(g.key), on = p.shown === g.key || g.sessions.some((s) => s.id === p.now)
+        {byState ? STATES.map(([name, has]) => { const l = flat.filter((s) => has(s.status)), out = has('working') ? p.places.flatMap((g) => g.outside.filter((c) => c.elsewhere === 'working')) : has('idle') ? p.places.flatMap((g) => g.outside.filter((c) => c.elsewhere !== 'working')) : []
+          return l.length + out.length ? <section key={name} className="place by-state"><header className="side-group"><h2>{name}</h2><span>{l.length + out.length}</span></header>{l.map(item)}{out.map(other)}</section> : null })
+        : sections.map((sec) => <div key={sec.id} className="side-section">{sec.name !== null && (
+          <header className={`side-group ${over === `group ${sec.id}` ? 'drop-in' : ''}`} onDragOver={(e) => dragOver(e, `group ${sec.id}`)} onDragLeave={() => setOver(null)} onDrop={(e) => dropOn(e, sec.places[0]?.key ?? null, sec.id)}
+            onContextMenu={(e) => { const g = o.groups.find((x) => x.id === sec.id); if (!g) return; e.preventDefault(); setMenu({ name: g.name, ...at(e), items: [['Rename the group', () => setNaming(g.id)], ['Delete the group', () => side.dropGroup(g.id)]] }) }}>
+            {naming === sec.id ? <input className="rename" aria-label="Group name" autoFocus defaultValue={sec.name} onFocus={(e) => e.target.select()} onBlur={(e) => { if (e.target.value.trim()) side.renameGroup(sec.id, e.target.value.trim()); setNaming(null) }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setNaming(null) }} />
+              : <h2 onDoubleClick={() => { if (o.groups.some((x) => x.id === sec.id)) setNaming(sec.id) }}>{sec.name}</h2>}
+            {!sec.places.length && <span>Drag projects here</span>}
+          </header>)}
+        {sec.places.map((g) => {
+          const shut = !p.narrow && folded.includes(g.key) && !g.sessions.some((s) => s.status === 'needs-you'), on = p.shown === g.key || g.sessions.some((s) => s.id === p.now)
           return (
             <section key={g.key} className={opened(g) ? 'place' : 'place quiet'} data-project={g.name} data-key={g.key} style={{ '--group': colors.get(g.key) } as CSSProperties}>
               {p.narrow ? <hr /> : (
-                <header className={on ? 'on' : ''} title={g.root} draggable={!!p.apart && g.sessions.length > 0} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root); pressed(e) }} onDragEnd={(e) => { const at = letGoOutside(e); if (at) bay.popProject(g.root, at); else if (g.root && barelyMoved(e)) p.onPickProject(g.root) }}>
+                <header className={`${on ? 'on' : ''} ${over === g.key ? 'drop-before' : ''}`} title={g.root} draggable={!!g.root} onContextMenu={(e) => projectMenu(e, g)} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-shellbay-project', g.root); pressed(e) }} onDragOver={(e) => dragOver(e, g.key)} onDragLeave={() => setOver(null)} onDrop={(e) => dropOn(e, g.key, groupOf(g.key))} onDragEnd={(e) => { const at = letGoOutside(e); if (at && p.apart && g.sessions.length) bay.popProject(g.root, at); else if (g.root && barelyMoved(e)) p.onPickProject(g.root) }}>
                   <button className="icon fold" aria-expanded={!shut} aria-label={`${shut ? 'Show' : 'Hide'} what is in ${g.name}`} onClick={() => fold(g.key)}><svg viewBox="0 0 16 16" aria-hidden><path d="m6 4.5 4 3.5-4 3.5" /></svg></button>
-                  <h2><button className={`project ${on ? 'on' : ''}`} aria-current={p.shown === g.key ? 'page' : undefined} title={`Show everything in ${g.name}`} onClick={() => (g.root ? p.onPickProject(g.root) : fold(g.key))}>{g.name}</button></h2>
+                  {o.pinned.includes(g.key) && !p.narrow && <svg className="pinned" viewBox="0 0 16 16" role="img" aria-label="Pinned"><title>Pinned to the top</title><path d="M5.500 2.500h5M6.500 2.500v4L4 9.500h8l-2.500-3v-4M8 9.500v4.500" /></svg>}<h2><button className={`project ${on ? 'on' : ''}`} aria-current={p.shown === g.key ? 'page' : undefined} title={`Show everything in ${g.name}`} onClick={() => (g.root ? p.onPickProject(g.root) : fold(g.key))}>{g.name}</button></h2>
                   {shut && <span className="dots">{g.sessions.map((s) => <i key={s.id} className={`dot ${s.status}`} />)}{g.outside.map((c) => <i key={c.chatId} className={`dot ${c.elsewhere === 'working' ? 'working' : 'idle'}`} />)}</span>}
                   {p.apart && g.sessions.length > 0 && <button className="icon out" onClick={() => bay.popProject(g.root)} aria-label={`Move ${g.name} to its own window`} title={`Move ${g.name} to its own window`}>{OUT}</button>}
                   {g.root && <button className="icon" onClick={() => p.onNew(g.root)} aria-label={`New session in ${g.name}`} title={`New session in ${g.name}`}>+</button>}
@@ -233,7 +289,8 @@ export function Sidebar(p: Props) {
               </>}
             </section>
           )
-        })}
+        })}</div>)}
+        {popup && <Menu name={popup.name} x={popup.x} y={popup.y} onClose={() => setMenu(null)}>{popup.items.map(([name, go, on]) => <button key={name} role={on === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={on} onClick={() => { setMenu(null); go() }}>{name}</button>)}</Menu>}
         {!p.narrow && p.reading && !shown.length && <Skeleton label="Looking for your projects" rows={5} />}
         {!p.narrow && p.places.length > 0 && <button className="all" onClick={() => p.onPage('search')}>View more</button>}
         {!p.narrow && !!p.apart?.length && (

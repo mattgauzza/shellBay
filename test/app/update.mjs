@@ -10,7 +10,7 @@ function install(dir, when) {
   fs.mkdirSync(path.join(dir, 'conpty'), { recursive: true })
   const exe = path.join(dir, 'shellbay-app.exe')
   // Windows lets go of a program a moment after it has ended
-  for (let i = 0; ; i++) { try { fs.copyFileSync(EXE, exe); break } catch (e) { if (i > 40) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50) } }
+  for (let i = 0; ; i++) { try { fs.copyFileSync(EXE, exe); break } catch (e) { if (i > 300) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50) } }
   fs.utimesSync(exe, when, when); fs.writeFileSync(path.join(dir, 'uninstall.exe'), '')
   for (const f of ['conpty.dll', 'OpenConsole.exe']) fs.copyFileSync(path.join(path.dirname(EXE), 'conpty', f), path.join(dir, 'conpty', f))
   return exe

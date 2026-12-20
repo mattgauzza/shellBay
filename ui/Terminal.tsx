@@ -1,3 +1,4 @@
+import { typedPaths, whereAre } from './where.ts'
 import { Waves } from './Waves.tsx'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
@@ -174,7 +175,17 @@ export function Terminal({ session, epoch, fontSize, build, loading, off, behind
   }, [fontSize])
 
   return (
-    <div aria-hidden={behind || undefined} className={`term ${off ? 'off' : ''} ${behind ? 'behind' : ''}`} onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
+    <div aria-hidden={behind || undefined} className={`term ${off ? 'off' : ''} ${behind ? 'behind' : ''}`}
+      onDragOver={(e) => { if (!behind && e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}
+      onDrop={(e) => {
+        // like other terminals, a file dropped on it is typed where it is
+        if (behind || !e.dataTransfer.types.includes('Files')) return
+        e.preventDefault()
+        const files = [...e.dataTransfer.files], t = made.current?.term
+        bay.window('front')
+        void whereAre(files).then((l) => { if (l.length && t) { t.paste(typedPaths(l)); t.focus() } })
+      }}
+      onContextMenu={(e) => { e.preventDefault(); if (shown?.term.hasSelection()) copyText(); else pasteText() }}>
       <div className="screen" ref={box} />
       {((blank && running) || loading) && <div className="starting" role="status"><Waves /><p>{session.agent === 'command' ? 'Starting' : isAgent(session) && session.started ? 'Loading the chat' : `Starting ${agentName(session)}`}<i className="cursor" /></p></div>}
       {away && (

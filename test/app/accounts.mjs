@@ -58,6 +58,11 @@ test('a second Claude account is seen, continued in its own folder, and can be a
     await until('the choice', async () => /Claude account[\s\S]*The Claude sign-in this session uses/.test(await at('dialog')))
     await until('both', async () => /me@work\.example \(default\) long\.name@some-longer-home\.example \(personal\) work Add another account/.test(await p.eval(`return [...document.querySelectorAll('dialog option')].map(o=>o.textContent).join(' ')`)))
     await p.shot(path.join(shots, 'accounts.png'))
+    // acting without asking is added to the command, and remembered
+    const command = () => p.eval(`return [...document.querySelectorAll('dialog label.field')].find(l=>l.innerText.startsWith('Command')).querySelector('input').value`)
+    await p.eval(`[...document.querySelectorAll('dialog label.check')].find(l=>/act without asking/.test(l.innerText)).querySelector('input').click()`)
+    await until('the flag', async () => /^claude --permission-mode bypassPermissions$/.test(await command()))
+    assert.equal(await p.eval(`return localStorage.getItem('yolo claude')`), '1')
     await p.eval(`[...document.querySelectorAll('dialog button')].find(b=>b.innerText==='Cancel').click()`)
     await click('.menu button', 'Home')
     await until('Home with both', async () => /Open now[\s\S]*Commenter agent/.test(await at('.home')))

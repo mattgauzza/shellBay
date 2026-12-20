@@ -44,14 +44,21 @@ function enter() {
   else work = setTimeout(() => end(`**Done** with ${text.split('\n')[0]}`), text === 'slow' ? 60_000 : 700)
 }
 process.stdin.setRawMode(true); process.stdin.setEncoding('utf8')
-let left = '', pictures = []
+let left = '', pictures = [], reading = null
 process.stdin.on('data', (d) => {
   left += d
   while (left) {
     const p = /^\x1b\[200~([\s\S]*?)\x1b\[201~/.exec(left)
     // like Claude, a picture whose path is pasted on its own is taken as a picture
     const picture = p && /^\s*[a-z]:\\[^\n]+\.(png|jpe?g|gif|webp)$/i.exec(p[1])
-    if (picture && !asks) { fs.appendFileSync(told, `[picture ${p[1].trim()}]\n`); pictures.push(p[1].trim()); box += `[Image #${(box.match(/\[Image #/g) ?? []).length + 1}]`; left = left.slice(p[0].length); draw(); continue }
+    // like Claude, it shows the path while it reads the picture. What is pasted meanwhile joins it, and then neither is a picture
+    if (reading) { clearTimeout(reading.t); reading = null }
+    if (picture && !asks && !/[a-z]:\\[^\s\]]*$/i.test(box)) {
+      const f = p[1].trim(), from = box.length
+      box += f; left = left.slice(p[0].length); draw()
+      reading = { t: setTimeout(() => { reading = null; fs.appendFileSync(told, `[picture ${f}]\n`); pictures.push(f); box = box.slice(0, from) + `[Image #${(box.match(/\[Image #/g) ?? []).length + 1}]`; draw() }, 400) }
+      continue
+    }
     if (p) { if (!asks) box += p[1].replace(/\r\n?/g, '\n'); left = left.slice(p[0].length); draw(); continue }
     if (left.startsWith('\x1b[200~')) return // the rest comes
     if (left.startsWith('\x1b[Z')) { mode = (mode + 1) % 3; left = left.slice(3); draw(); continue }

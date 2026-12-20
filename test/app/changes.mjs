@@ -31,7 +31,7 @@ test('What the agent changed shows in the chat and can be undone, and a message 
   const app = await launch(home)
   try {
     const p = await app.page(), q = JSON.stringify, got = () => fs.readFileSync(told, 'utf8')
-    const page = () => p.eval(`return document.querySelector('.reading-view')?.innerText??''`), field = () => p.eval(`return document.querySelector('.composer textarea')?.value??null`)
+    const page = () => p.eval(`const v=document.querySelector('.reading-view'),m=v?.querySelector('.composer .marks');return v?(m?v.innerText.replace(m.innerText,''):v.innerText):''`), field = () => p.eval(`return document.querySelector('.composer textarea')?.value??null`)
     const click = (text, within = 'body') => p.eval(`const b=[...document.querySelectorAll(${q(within + ' button')})].find(b=>b.innerText.trim()===${q(text)}||b.getAttribute('aria-label')===${q(text)});if(!b)throw new Error('no button '+${q(text)});b.click()`)
     const put = (text) => p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${q(text)});t.dispatchEvent(new Event('input',{bubbles:true}));t.focus()`)
     await until('the window', async () => /Start a session/.test(await p.text()))
