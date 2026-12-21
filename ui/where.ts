@@ -17,5 +17,8 @@ export function whereAre(files: File[]): Promise<string[]> {
   })
 }
 
+/** What a file dragged from shellBay's own lists carries: where it is. */
+export const FILE = 'application/x-shellbay-file'
+
 /** Paths as a terminal is given them: those with spaces in quotes, one after another. */
 export const typedPaths = (paths: string[]) => paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(' ')

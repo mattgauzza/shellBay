@@ -49,6 +49,12 @@ pub struct Session {
     pub status: Status,
     /// The question or error behind the status, when known.
     pub note: String,
+    /// The note says why it stopped with an error.
+    pub failed: bool,
+    /// The file and what would change in it, while it asks to edit one.
+    pub asking: Option<serde_json::Value>,
+    /// The plan's limits, as Claude's status line last gave them.
+    pub limits: Option<serde_json::Value>,
     pub chat_id: Option<String>,
     /// Another Claude account than the usual one.
     pub account: Option<String>,

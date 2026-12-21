@@ -31,6 +31,7 @@ impl Used {
             _ => None,
         };
         if let Some(e) = effort { self.effort = Some(e[1].to_owned()) }
+        if agent == Agent::Codex && line.contains("\"type\":\"turn_context\"") && let Ok(Some(m)) = re!(r#""model":"([^"]+)""#).captures(line) { self.model = Some(m[1].to_owned()) }
         match agent {
             Agent::Claude => if let Some(m) = parse("\"usage\"").filter(|m| m["type"] == "assistant") { self.claude(&m) },
             Agent::Codex => if let Some(m) = parse("\"token_count\"").filter(|m| m["payload"]["type"] == "token_count") { self.codex(&m) },
@@ -80,5 +81,6 @@ fn each_agents_numbers_are_understood() {
     c.line(Agent::Claude, r#"{"type":"api-request","querySource":"repl_main_thread","params":{"output_config":{"effort":"xhigh"}}}"#);
     c.line(Agent::Claude, r#"{"type":"api-request","querySource":"agent_tool","params":{"output_config":{"effort":"low"}}}"#);
     assert_eq!((x.effort.as_deref(), c.effort.as_deref()), (Some("high"), Some("xhigh")), "a helper's effort is its own");
+    assert_eq!(x.model.as_deref(), Some("gpt-5"), "Codex says its model where it says its effort");
     assert_eq!(x.fresh().limits, [Limit { minutes: 10080, used: 11.0, resets: Some(at * 1000) }]);
 }

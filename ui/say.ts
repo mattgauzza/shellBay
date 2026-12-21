@@ -2,7 +2,7 @@
 import type { Terminal as Xterm } from '@xterm/xterm'
 import { useEffect, useState } from 'react'
 import type { Session } from '../shared/types.ts'
-import { boxOf, modeOf, pageOf, printedAfter, questionOf, shellMode, suggestionOf, type Question, type Screen } from './agentScreen.ts'
+import { boxOf, modeOf, pageOf, printedAfter, questionOf, shellMode, suggestionOf, type Question, type Screen, doingOf, draftOf, planOf, type Doing } from './agentScreen.ts'
 import { shown } from './Terminal.tsx'
 import { partsOf, type Attached } from './attach.ts'
 import { named } from './suggest.ts'
@@ -25,15 +25,23 @@ function read(term: Xterm): Screen {
   return { rows, x: b.cursorX, y: b.cursorY, cols: term.cols }
 }
 const termOf = (id: string) => (shown?.session.id === id ? shown.term : null)
+/** The screens of sessions this window does not show, as the keeper has them. Kept fresh only while something waits for them. */
+const far = new Map<string, Screen>()
+/** Asks the keeper what a session's screen shows now. */
+export async function lookFar(id: string) { const r = await bay.ask('screen', { id }).catch(() => null) as Screen | null; if (r?.rows) far.set(id, r); else far.delete(id) }
+export const forgetFar = (id: string) => far.delete(id)
+/** What a session's screen shows: its terminal here, or what the keeper said last. */
+const screenOf = (id: string): Screen | null => { const t = termOf(id); return t ? read(t) : far.get(id) ?? null }
+/** Text pasted the way a terminal pastes it: lines end in Enter, and the agent is told it was pasted. */
+const pasteFar = (id: string, text: string) => bay.write(id, `\x1b[200~${text.replace(/\r?\n/g, '\r')}\x1b[201~`)
 
-export type Look = { /** What is in the agent's box. Null when it takes no message now. */ box: string | null; question: Question | null; /** There is something on its screen. */ any: boolean; /** How Claude asks before it acts, as it names it. */ mode: string | null; /** What else it shows, such as its settings. */ page: string | null; /** What Claude suggests to say next. */ suggestion: string | null }
-const NOTHING: Look = { box: null, question: null, any: false, mode: null, page: null, suggestion: null }
-function look(s: Session): Look {
-  const term = termOf(s.id)
-  if (!term) return NOTHING
-  const at = read(term)
+export type Look = { /** What is in the agent's box. Null when it takes no message now. */ box: string | null; question: Question | null; /** There is something on its screen. */ any: boolean; /** How Claude asks before it acts, as it names it. */ mode: string | null; /** What else it shows, such as its settings. */ page: string | null; /** What Claude suggests to say next. */ suggestion: string | null; /** What it is doing right now. */ doing: Doing | null; /** The words it is writing now. */ draft: string | null; /** Copilot's plan, as its screen says it. */ plan: { used: number; count: string } | null }
+const NOTHING: Look = { box: null, question: null, any: false, mode: null, page: null, suggestion: null, doing: null, draft: null, plan: null }
+export function look(s: Session): Look {
+  const at = screenOf(s.id)
+  if (!at) return NOTHING
   const box = boxOf(s.agent, at), question = questionOf(s.agent, at)
-  return { box, question, any: at.rows.some((r) => r.text.trim()), mode: s.agent === 'claude' && box !== null ? modeOf(at) : null, page: box === null && !question ? pageOf(at) : null, suggestion: suggestionOf(s.agent, at) }
+  return { box, question, any: at.rows.some((r) => r.text.trim()), mode: s.agent === 'claude' && box !== null ? modeOf(at) : null, page: box === null && !question ? pageOf(at) : null, suggestion: suggestionOf(s.agent, at), doing: doingOf(s.agent, at), draft: draftOf(s.agent, at), plan: planOf(s.agent, at) }
 }
 
 /** What the agent's screen shows now, looked at a few times a second and only when it drew something. */
@@ -49,7 +57,7 @@ export function useScreen(s: Session, off: boolean): Look {
       if (!drew) return
       drew = false
       const next = look(s)
-      setNow((was) => (was.box === next.box && was.any === next.any && was.mode === next.mode && was.page === next.page && was.suggestion === next.suggestion && was.question?.key === next.question?.key && was.question?.at === next.question?.at ? was : next))
+      setNow((was) => (was.box === next.box && was.any === next.any && was.mode === next.mode && was.page === next.page && was.suggestion === next.suggestion && JSON.stringify(was.doing) === JSON.stringify(next.doing) && was.draft === next.draft && JSON.stringify(was.plan) === JSON.stringify(next.plan) && was.question?.key === next.question?.key && was.question?.at === next.question?.at ? was : next))
     }, LOOK_MS)
     return () => { clearInterval(timer); stop() }
   }, [s.id, off])
@@ -66,14 +74,22 @@ export type Queued = 'queued'
 
 /** Sends a message. Nothing is pressed unless the agent's box is there, and Enter only follows once the text is in it. */
 export async function say(s: Session, text: string, files: Attached[] = []): Promise<Refused | Queued | null> {
-  const term = termOf(s.id), before = look(s).box
-  if (!term || before === null) return 'asks'
+  // a session that is not on screen is read from the keeper while this goes on
+  const shownHere = !!termOf(s.id)
+  let sending = true
+  if (!shownHere) { await lookFar(s.id); void (async () => { while (sending) { await sleep(80); await lookFar(s.id) } })() }
+  try { return await sayTo(s, text, files) } finally { sending = false }
+}
+async function sayTo(s: Session, text: string, files: Attached[]): Promise<Refused | Queued | null> {
+  const before = look(s).box
+  if (before === null) return 'asks'
+  const term = () => termOf(s.id)
   if (!onlyPictures(before)) return 'typed'
   // a message would be run as a command. Backspace in the empty box leaves that mode
-  if (!text.trimStart().startsWith('!') && shellMode(s.agent, read(term))) {
+  if (!text.trimStart().startsWith('!') && shellMode(s.agent, screenOf(s.id)!)) {
     if (before !== '') return 'typed'
     bay.write(s.id, '\x7f')
-    if (!(await until(() => !shellMode(s.agent, read(term)), SETTLE_MS))) return 'stuck'
+    if (!(await until(() => { const at = screenOf(s.id); return !!at && !shellMode(s.agent, at) }, SETTLE_MS))) return 'stuck'
   }
   const clean = text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
   // Claude and Codex take a picture whose path is pasted on its own
@@ -83,7 +99,7 @@ export async function say(s: Session, text: string, files: Attached[] = []): Pro
     // with a space after it, Enter does not choose another file from the agent's own list
     // a picture is marked as pasted even when the agent did not ask for that, because only then is it taken as one
     if ('picture' in p) bay.write(s.id, `\x1b[200~${p.picture}\x1b[201~`)
-    else term.paste(n === parts.length - 1 && /(^|\s)[@$]\S+$/.test(p.text) ? `${p.text} ` : p.text)
+    else { const t = n === parts.length - 1 && /(^|\s)[@$]\S+$/.test(p.text) ? `${p.text} ` : p.text, here = term(); if (here) here.paste(t); else pasteFar(s.id, t) }
     // a picture is read before it stands as one. What is pasted before that joins its path, and then neither is a picture
     const had = picturesIn(was ?? '')
     if ('picture' in p) { if (!(await until(() => picturesIn(look(s).box ?? '') > had, SETTLE_MS * 2))) return 'stuck' }
@@ -110,11 +126,13 @@ export async function say(s: Session, text: string, files: Attached[] = []): Pro
   return 'stuck'
 }
 /** Everything on the agent's screen. */
-const screenText = (s: Session) => { const t = termOf(s.id); return t ? read(t).rows.map((r) => r.text).join('\n') : '' }
+const screenText = (s: Session) => screenOf(s.id)?.rows.map((r) => r.text).join('\n') ?? ''
 
 /** Picks an answer by moving the mark to it, and presses Enter only when it is there and the question is still the same. */
 export async function answer(s: Session, q: Question, to: number): Promise<boolean> {
   for (let n = 0; n <= q.choices.length; n++) {
+    // a question can be read while it is being drawn again. It is the same one once it is drawn
+    await until(() => look(s).question?.key === q.key, 600)
     const now = look(s).question
     if (now?.key !== q.key) return false
     if (now.at === to) { bay.write(s.id, '\r'); await until(() => look(s).question?.key !== q.key, SETTLE_MS); return true }
@@ -122,6 +140,43 @@ export async function answer(s: Session, q: Question, to: number): Promise<boole
     if (!(await until(() => { const l = look(s).question; return l?.key !== q.key || l.at !== now.at }, SETTLE_MS))) return false
   }
   return false
+}
+/** Moves the mark to a choice without picking it. False when the question changed on the way. */
+async function markTo(s: Session, q: Question, to: number): Promise<boolean> {
+  for (let n = 0; n <= q.choices.length + 1; n++) {
+    await until(() => asked(look(s).question) === asked(q), 600)
+    const now = look(s).question
+    if (!now || asked(now) !== asked(q)) return false
+    if (now.at === to) return true
+    bay.write(s.id, now.at < to ? '\x1b[B' : '\x1b[A')
+    if (!(await until(() => { const l = look(s).question; return !l || l.at !== now.at }, SETTLE_MS))) return false
+  }
+  return false
+}
+const asked = (q: Question | null) => q ? q.about.join('\n') : ''
+/** Types an answer into a choice that takes words, such as "Type something else", and gives it. */
+export async function answerText(s: Session, q: Question, to: number, text: string): Promise<boolean> {
+  if (!(await markTo(s, q, to))) return false
+  bay.write(s.id, text.replace(/[\x00-\x1f\x7f]/g, ' '))
+  await until(() => look(s).question?.choices[to]?.label.includes(text.slice(-12)) ?? false, SETTLE_MS)
+  bay.write(s.id, '\r')
+  return until(() => asked(look(s).question) !== asked(q), SETTLE_MS)
+}
+/** A choice that can be ticked, and whether it is. */
+export const ticked = (label: string) => /^\[[x✓√✔]\]/i.test(label)
+/** Ticks the choices wanted and no others, then goes on to the next question, the way → does. */
+export async function answerMany(s: Session, q: Question, wanted: number[]): Promise<boolean> {
+  for (let i = 0; i < q.choices.length; i++) {
+    await until(() => asked(look(s).question) === asked(q), 600)
+    const now = look(s).question
+    if (!now || asked(now) !== asked(q)) return false
+    if (ticked(now.choices[i]?.label ?? '') === wanted.includes(i)) continue
+    if (!(await markTo(s, now, i))) return false
+    bay.write(s.id, ' ')
+    if (!(await until(() => ticked(look(s).question?.choices[i]?.label ?? '') === wanted.includes(i), SETTLE_MS))) return false
+  }
+  bay.write(s.id, '\x1b[C')
+  return until(() => asked(look(s).question) !== asked(q), SETTLE_MS)
 }
 /** Turns to another of Claude's modes, the way Shift+Tab does. False when it is not among them. */
 export async function turnMode(s: Session, to: string): Promise<boolean> {
@@ -146,6 +201,8 @@ export function printedBy(s: Session, command: string): string {
   return printedAfter(lines, command)
 }
 /** Stops what the agent does now. */
-export const halt = (s: Session) => bay.write(s.id, s.agent === 'copilot' ? '\x03' : '\x1b')
+const halted = new Map<string, number>()
+/** Pressed once: another press right after could end Copilot, for which a second Ctrl+C means quit. */
+export const halt = (s: Session) => { if (Date.now() - (halted.get(s.id) ?? 0) < 2000) return; halted.set(s.id, Date.now()); bay.write(s.id, s.agent === 'copilot' ? '\x03' : '\x1b') }
 /** Lets the agent take a picture from the clipboard. */
 export const takePicture = (s: Session) => bay.write(s.id, s.agent === 'claude' ? '\x1bv' : '\x16')

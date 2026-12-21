@@ -64,9 +64,19 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     const send = async (text) => { await put(text); await until('the send button', () => p.eval(`return !!document.querySelector('.composer [aria-label=Send]:enabled')`)); await click('Send', '.composer') }
     await send('slow')
     await until('it to work', () => p.eval(`return !!document.querySelector('.composer [aria-label=Stop]')`))
+    // what it is doing right now is read from its screen, before its file says so
+    const work = () => p.eval(`return document.querySelector('.at-work')?.innerText??'none'`)
+    await until('the step it runs', async () => /Working[\s\S]*2\.3k tokens[\s\S]*Running a command:\s*npm test -- cart/.test(await work())).catch(async (e) => { throw new Error(`${e.message} | it says: ${await work()}`) })
+    await p.shot(path.join(shots, 'chat-doing.png'))
     await send('and the tax')
-    await until('it waiting', async () => /and the tax\s*Waits until Claude is done\.\s*Send now\s*Edit\s*Remove/.test(await page()))
+    await until('it waiting', async () => /and the tax\s*Waits until Claude is done working, then goes by itself\.\s*Send now\s*Edit\s*Remove/.test(await page()))
     await p.shot(path.join(shots, 'chat-waiting.png'))
+    // on the terminal it says so too, and it can be opened in the chat from there
+    await p.eval(`[...document.querySelectorAll('.address button')].find(b=>b.innerText.trim()==='Terminal').click()`)
+    await until('the strip on the terminal', async () => /Waits to go to Claude\s*and the tax\s*Goes when Claude is done working/.test(await p.eval(`return document.querySelector('.waiting-strip')?.innerText??''`)))
+    await p.shot(path.join(shots, 'terminal-waiting.png'))
+    await click('Open in chat', '.waiting-strip')
+    await until('the chat again', async () => /and the tax\s*Waits until Claude/.test(await page()))
     await click('Edit', '.reading-view footer.held')
     await until('it back in the box', async () => (await field()) === 'and the tax' && !/Waits until/.test(await page()))
     await send('and the tax')
@@ -77,12 +87,95 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     await until('one more waiting', async () => /never mind\s*Waits until/.test(await page()))
     await click('Remove', '.reading-view footer.held')
     await until('it gone', async () => !/never mind/.test(await page()))
-    await click('Stop', '.composer')
+    // messages waiting together go out together, as one, a blank line between them
+    await send('the railing bins')
+    await send('and the mattress height')
+    await until('both waiting', async () => (await page()).split('Waits until').length === 3)
+    const escs = () => got().split('[esc]').length - 1, before = escs()
+    await p.eval(`const b=[...document.querySelectorAll('.composer button')].find(b=>b.getAttribute('aria-label')==='Stop');b.click();b.click()`)
     await until('it to stop', () => got().includes('[stopped]'))
+    assert.equal(escs() - before, 1, 'a second click right after does not press it again')
+    await until('it not working anymore', () => p.eval(`return !document.querySelector('.at-work')`), 6000)
+    await until('both sent as one', () => got().includes(JSON.stringify('the railing bins\n\nand the mattress height')))
+    await until('one message in the chat', async () => !/Waits until/.test(await page()) && /the railing bins\s*and the mattress height\s*Dec/.test(await page()) && (await page()).split('and the mattress height').length === 2)
+
+    // text left in its box from the terminal stops a message, and the chat says what it is and can clear it
+    await p.eval(`window.shellbayTerminal.paste('half typed')`)
+    await until('the text in its box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return [...Array(12)].some((_,y)=>/> half typed/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
+    await send('the real one')
+    await until('why it did not go', async () => /box already has text that was not sent: “half typed”/.test(await page()))
+    await click('Clear it', '.composer')
+    await until('the box empty', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return ![...Array(12)].some((_,y)=>/half typed/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
+    await until('the message back in the field', async () => /the real one/.test(await field()))
+    await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+
+    // an edit it asks to make shows whole before it is allowed
+    await send('edit ask')
+    await until('the change it asks for', () => p.eval(`const c=document.querySelector('.asks-you section.change');return !!c&&c.dataset.file.endsWith('cart.ts')`))
+    await p.shot(path.join(shots, 'chat-edit-ask.png'))
+    await p.eval(`document.querySelectorAll('.asks-you > div button')[2].click()`)
+    await until('it answered', () => got().includes('[picked 3]'))
+    await until('the card gone', () => p.eval(`return !document.querySelector('.asks-you')`))
+
+    // what it is writing shows while it writes, and only once when its message is saved
+    await send('write')
+    await until('the words it writes', async () => /The cart rounds each line, then adds them up\.[\s\S]*Working/.test(await page()) && await p.eval(`return !!document.querySelector('article.draft')`))
+    await until('its message saved', async () => !(await p.eval(`return !!document.querySelector('article.draft')`)) && (await page()).split('The cart rounds each line').length === 2, 9000)
+
+    // how much of its plan it has used, from its status line
+    await until('its plan ring', () => p.eval(`return !!document.querySelector('.composer .limits .ring.some')`))
+    await p.eval(`document.querySelector('.composer .limits .ring').click()`)
+    await until('its limits', () => p.eval(`return /Plan usage limits · Claude[\\s\\S]*5-hour limit[\\s\\S]*Resets at[\\s\\S]*18%[\\s\\S]*Weekly · all models[\\s\\S]*79%/.test(document.querySelector('.limits-card')?.innerText??'')`))
+    await p.shot(path.join(shots, 'chat-limits.png'))
+    await p.key('Escape')
+    await until('the card closed', () => p.eval(`return !document.querySelector('.limits-card')`))
+
+    // the words drawn behind the box wrap exactly where the box does, so the cursor and the height match what is seen
+    assert.deepEqual(await p.eval(`const f=document.querySelector('.composer textarea'),m=document.querySelector('.composer .marks'),set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set,words='Beautyrest 12" BR800 Medium Mattress\\nis this a good mattress?\\nwe bought an ikea mattress and it\\'s aweful before it\\'s so hard no one likes it and we need the ability to add some kind of storage off the end of these railings to hold more',off=[]
+      for(let n=20;n<=words.length;n++){set.call(f,words.slice(0,n));f.dispatchEvent(new Event('input',{bubbles:true}));await new Promise((r)=>requestAnimationFrame(r));if(f.scrollHeight!==m.scrollHeight||f.scrollTop!==m.scrollTop)off.push(n)}
+      set.call(f,'');f.dispatchEvent(new Event('input',{bubbles:true}));return [f.clientWidth-m.clientWidth,off]`), [0, []])
+
+    // right-clicking the message box gives what a box you type in has
+    assert.deepEqual(await p.eval(`const el=document.querySelector('.composer textarea'),r=el.getBoundingClientRect();el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left+5,clientY:r.top+5}));await new Promise((r)=>setTimeout(r,50));return [...document.querySelectorAll('.file-menu button')].map((b)=>b.textContent)`), ['Paste', 'Select all'])
+    await p.key('Escape')
+
+    // a long output shows its beginning, and all of it when asked
+    await send('long out')
+    await until('its answer', async () => /All of them ran\./.test(await page()))
+    await p.eval(`[...document.querySelectorAll('details.steps')].at(-1).open=true`)
+    await until('the cut output', () => p.eval(`const o=[...document.querySelectorAll('details.steps')].at(-1).querySelector('.out-text');return !!o&&/line 1\\n/.test(o.innerText)&&!/line 3000/.test(o.innerText)`))
+    await click('Show all of it', 'details.steps')
+    await until('all of it', () => p.eval(`return /line 3000$/.test([...document.querySelectorAll('details.steps')].at(-1).querySelector('.out-text').innerText.trim())`))
+
+    // when it stops because of an error, the chat says why
+
+    await send('fail')
+    await until('the error in the chat', async () => /Claude stopped because of an error\s*rate limit: You reached your limit\. It resets at 4pm/.test(await page()))
+    await p.shot(path.join(shots, 'chat-error.png'))
+    await send('again')
+    await until('the error gone when it goes on', async () => /Done\W+with again/.test(await page()) && !/stopped because of an error/.test(await page()))
     assert.ok(!got().includes('never mind'), 'what was taken back was never sent')
+
+    // a message that waits goes when the agent is done, also when another page is on screen and no terminal of it is open
+    await send('a while')
+    await until('it to work a while', () => got().includes('"a while"'))
+    await send('after you leave')
+    await until('that waiting', async () => /after you leave\s*Waits until/.test(await page()))
+    await click('Home')
+    await until('another page', () => p.eval(`return !document.querySelector('.xterm') && !document.querySelector('.reading-view')`))
+    await until('it sent while away', () => got().includes('"after you leave"'), 20_000)
+    await p.eval(`[...document.querySelectorAll('.tab')].find(t=>/Cart fix/.test(t.innerText))?.click() ?? [...document.querySelectorAll('nav button, nav a')].find(b=>/Cart fix/.test(b.innerText)).click()`)
+    await until('the chat back', async () => /after you leave/.test(await page()) && !/Waits until/.test(await page())).catch(async (e) => { throw new Error(e.message + ' | ' + (await page()).slice(-600) + ' | tab: ' + await p.eval('return document.querySelector(".tab.on")?.innerText')) })
 
     // the tools it is connected to, in the side panel
     await p.eval(`if(!document.querySelector('.files'))document.querySelector('[aria-label="Files"]').click()`)
+    // a file in the panel can be dragged into the message box, where it stands as a tag
+    await until('a changed file', () => p.eval(`return !!document.querySelector('.files .file-row button.file[draggable=true]')`))
+    const carried = await p.eval(`const b=document.querySelector('.files .file-row button.file[draggable=true]'),d=new DataTransfer();b.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:d}));const t=document.querySelector('.composer textarea');t.focus();window.dispatchEvent(new DragEvent('dragover',{dataTransfer:d,cancelable:true}));t.dispatchEvent(new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));return d.getData('application/x-shellbay-file')`)
+    assert.match(carried, /^[A-Z]:\\.+\\(notes\.md|cart\.ts)$/i, 'it carries where the file is')
+    await until('its tag', async () => /^\[(md|ts) 1\] $/.test(await field()))
+    await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+    await until('the box empty again', async () => (await field()) === '')
     await until('the tools tab', () => p.eval(`return [...document.querySelectorAll('.files .views button')].some(b=>b.innerText==='Tools')`))
     await click('Tools', '.files .views')
     await until('its tools', async () => /claude\.ai Slack\s*Needs sign-in[\s\S]*notes\s*Connected/.test(await p.eval(`return document.querySelector('.files .connected-tools')?.innerText??''`)))

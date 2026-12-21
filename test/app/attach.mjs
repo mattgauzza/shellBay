@@ -45,6 +45,7 @@ test('Pictures and files that are pasted or dropped stand as tags, and go to the
     await until('the tag gone', async () => (await field()) === '[image 1] this one [image 2]  [image 3] compare them')
     await p.eval(`const t=document.querySelector('.composer textarea');t.setSelectionRange(t.value.length,t.value.length)`)
     await p.shot(path.join(shots, 'attach.png'))
+    await p.eval(`window.sawWait=false;new MutationObserver(()=>{if(document.querySelector('article.you footer.held'))window.sawWait=true}).observe(document.body,{subtree:true,childList:true})`)
     await p.key('Enter')
     await until('it to go', () => /compare them/.test(fs.readFileSync(told, 'utf8')), 15000)
     const said = fs.readFileSync(told, 'utf8').trim().split('\n'), kept = path.join(home, 'attached')
@@ -55,7 +56,15 @@ test('Pictures and files that are pasted or dropped stand as tags, and go to the
     assert.equal(csv, undefined, 'the file whose tag was taken out is not sent')
     assert.equal(await field(), '')
     // the message shows its pictures, each once
-    await until('its pictures', async () => (await p.eval(`return document.querySelectorAll('article.you .sent-pictures .picture').length`)) === 3, 15000)
+    // each where it was put, inside the message, while it is sent and once it is saved
+    const order = () => p.eval(`const a=[...document.querySelectorAll('article.you')].at(-1);return [a.querySelectorAll('.sent-pictures .picture').length,[...a.querySelector('.asis').childNodes].map((n)=>n.nodeType===3?n.textContent.trim():n.classList?.contains('picture')?'picture':'?').filter(Boolean).join(' | ')]`)
+    await until('its pictures in place', async () => JSON.stringify(await order()) === JSON.stringify([0, 'picture | this one | picture | picture | compare them']), 15000)
+    await until('the saved message', () => p.eval(`return !document.querySelector('article.you footer.held')`), 15000)
+    assert.deepEqual(await order(), [0, 'picture | this one | picture | picture | compare them'])
+    await p.shot(path.join(shots, 'attach-sent.png'))
+    // while it is typed into the agent it says so, not that it waits
+    await until('only the saved message', () => p.eval(`return [...document.querySelectorAll('article.you')].filter((a)=>/compare them/.test(a.innerText)).length===1`), 15000)
+    assert.equal(await p.eval(`return window.sawWait`), false, 'it never said it waits while it was being sent')
     p.close()
   } catch (e) { e.message += '\n' + fs.readFileSync(told, 'utf8'); throw e } finally { app.killTree(); await endKeeper(home) }
 })

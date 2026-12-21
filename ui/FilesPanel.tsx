@@ -1,3 +1,4 @@
+import { FILE } from './where.ts'
 import { Tools } from './Tools.tsx'
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { FileRow, Helper, Program, ShownFile } from '../shared/bridge.ts'
@@ -73,16 +74,18 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
   const reveal = (f: FileRow) => void bay.reveal(id, f.file).then((wrong) => { if (wrong) onError(wrong); else markOpened(f.file) }, (e) => onError(e.message))
   // a folder opens in Explorer anyway
   const more = (f: FileRow) => <>{!f.place && <button className="icon dots3" aria-label={`Open ${f.name} in Explorer`} title="Open in Explorer" onClick={() => reveal(f)}><svg className="line" viewBox="0 0 16 16" aria-hidden><path d="M2 12.500v-9h4l1.500 1.700H14v7.300z" /></svg></button>}<button className="icon dots3" aria-haspopup="menu" aria-label={`What to do with ${f.name}`} title="Open with, copy path" onClick={ask(f)}><svg viewBox="0 0 16 16" aria-hidden><circle cx="3.500" cy="8" r="1.200" /><circle cx="8" cy="8" r="1.200" /><circle cx="12.500" cy="8" r="1.200" /></svg></button></>
+  /** A file can be dragged into the message box or a terminal. */
+  const carry = (file: string) => ({ draggable: true, onDragStart: (e: React.DragEvent) => { e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData(FILE, /^([a-z]:[\\/]|\\\\)/i.test(file) ? file : `${(view?.root ?? session.cwd).replace(/[\\/]$/, '')}\\${file.replaceAll('/', '\\')}`) } })
   const row = (f: FileRow) => (
     <div key={f.file} className="file-row" onContextMenu={ask(f)}>
-      <button className="file" title={`Open ${f.file}`} onClick={() => open(f)}><b>{f.name}</b><Lines added={f.added} removed={f.removed} /><span>{f.folder || 'In this folder'}</span></button><span className="over">{more(f)}</span>
+      <button className="file" title={`Open ${f.file}. Drag it into the message box to refer to it`} onClick={() => open(f)} {...carry(f.file)}><b>{f.name}</b><Lines added={f.added} removed={f.removed} /><span>{f.folder || 'In this folder'}</span></button><span className="over">{more(f)}</span>
     </div>
   )
   const forYou = (f: ShownFile) => {
     const fresh = isNew(f)
     return (
       <div key={f.file} className={`file-row for-you ${fresh ? 'new' : ''}`} onContextMenu={ask(f)}>
-        <button className="file" title={f.place ? `Open ${f.file} in Explorer` : `Open ${f.file}`} onClick={() => open(f)}>
+        <button className="file" title={`${f.place ? `Open ${f.file} in Explorer` : `Open ${f.file}`}. Drag it into the message box to refer to it`} onClick={() => open(f)} {...carry(f.file)}>
           <Kind f={f} /><b>{f.name}</b>{fresh && <i className="dot needs-you" role="img" aria-label="New" />}<span>{[f.said > 0 && (ago(f.said) === 'now' ? 'Just now' : `${ago(f.said)} ago`), f.folder].filter(Boolean).join(', ') || 'In this folder'}</span>
         </button>{more(f)}
       </div>

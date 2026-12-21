@@ -3,6 +3,7 @@ import type { Load, Used } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Skeleton } from './Skeleton.tsx'
 import { agentName, isAgent } from './store.ts'
+import { limitsOf } from './limits.ts'
 
 const EVERY_MS = 3000
 /** Asks again every few seconds while the window is in view. A slow answer never piles up. */
@@ -72,8 +73,8 @@ export function Usage({ session: s, busy }: { session: Session; busy: Busy | nul
       </section>}
       {agent && s.agent !== 'copilot' && u && <section>
         <h3>Your plan</h3>
-        {u.limits.map((l) => <div key={l.minutes}><div className="row"><span>{span(l.minutes)}</span><b>{Math.round(l.used)}% used</b></div><Bar part={l.used} label={`${span(l.minutes)}: ${Math.round(l.used)}% used`} />{l.resets && <p>Starts over {when.format(l.resets)}</p>}</div>)}
-        {!u.limits.length && <p>{s.agent === 'claude' ? 'Claude does not write this down. Type /usage in the chat to see it.' : 'Codex has not said yet.'}</p>}
+        {limitsOf(s.agent, s.limits ?? null, u.limits, null).map((l) => <div key={l.name}><div className="row"><span>{l.name}</span><b>{Math.round(l.used)}% used</b></div><Bar part={l.used} label={`${l.name}: ${Math.round(l.used)}% used`} />{l.resets && <p>Starts over {when.format(l.resets)}</p>}</div>)}
+        {!limitsOf(s.agent, s.limits ?? null, u.limits, null).length && <p>{s.agent === 'claude' ? 'Claude says this after its first answer. Type /usage in the chat to see it now.' : 'Codex has not said yet.'}</p>}
       </section>}
       <section>
         <h3>This session on this PC</h3>

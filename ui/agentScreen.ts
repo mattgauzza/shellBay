@@ -70,7 +70,8 @@ export function questionOf(agent: Session['agent'], s: Screen): Question | null 
   let at = 0
   for (let n = first; n <= last; n++) {
     const o = one(n), was = choices.at(-1)
-    if (o) { if (o[2]) at = choices.length; choices.push({ number: o[4], label: o[5].replace(/\s+[↓↑]\s*$/, '').trim(), more: '' }) }
+    // Codex puts what a choice is about on its line, after a wide gap
+    if (o) { if (o[2]) at = choices.length; const [label, more = ''] = o[5].replace(/\s+[↓↑]\s*$/, '').trim().split(/\s{3,}/, 2); choices.push({ number: o[4], label, more }) }
     // a label that filled its line goes on in the next one. Otherwise the next line explains it.
     else if (was && !was.more && lines[n - 1].length > s.cols * .85) was.label += ` ${lines[n].trim()}`
     else if (was) was.more = `${was.more} ${lines[n].trim()}`.trim()
@@ -111,4 +112,72 @@ export function printedAfter(lines: string[], command: string): string {
   const end = lines.findLastIndex((l) => MARK.test(l) || l.startsWith('╻')), from = lines.slice(0, Math.max(0, end)).findLastIndex((l) => MARK.test(l) && l.slice(1).trim() === command)
   const rest = from < 0 ? [] : lines.slice(from + 1, end).filter((l) => !RULE.test(l)).map((l) => l.replace('⎿', ' '))
   return rest.some((l) => l.trim()) ? tidy(rest) : ''
+}
+
+/** What Claude is doing right now, which its chat file only says once a step is done. */
+export type Doing = { thinking: boolean; tokens: string | null; step: { tool: string; about: string } | null }
+const STATUS = /^\s*[✻✶✳✢✽·*∗⏺◐◓◑◒]\s+([A-Z][a-z]+(?:\s[a-z]+)?)…\s*(?:\((.*)\))?/
+const STEP = /^\s*[●⏺]\s+([A-Z][A-Za-z]+)\((.*?)\)?\s*$/
+const CODEX_STATUS = /^\s*•\s+([A-Z][a-z]+)\s+\(\d[^•)]*•\s*esc to interrupt\)\s*(?:·\s*(.*))?$/
+function codexDoing(rows: string[]): Doing | null {
+  const at = rows.findLastIndex((t) => CODEX_STATUS.test(t))
+  if (at < 0) return null
+  const [, word, more = ''] = CODEX_STATUS.exec(rows[at])!
+  // what it says it does besides, such as background terminals, without the keys to press
+  const also = more.split(/\s+·\s+/).filter((p) => p && !/^\/\w|\bto (view|stop|c…)/.test(p))[0]?.trim() || null
+  // the last step it began. "Ran" is done; "Running" and its lines that go on with │ are not
+  let step: Doing['step'] = null
+  for (let i = at - 1; i >= 0 && i >= at - 40; i--) {
+    if (/^\s*•\s+(Ran|Explored|Edited|Read|Updated|Searched)\b/.test(rows[i])) break
+    const m = /^\s*•\s+Running\s+(.*)$/.exec(rows[i])
+    if (!m) continue
+    let about = m[1].trim()
+    for (let j = i + 1; j < at && /^\s*│/.test(rows[j]); j++) about += rows[j].replace(/^\s*│\s?/, '').trim()
+    step = { tool: 'Bash', about }
+    break
+  }
+  return { thinking: word === 'Thinking', tokens: also, step }
+}
+export function doingOf(agent: Session['agent'], s: Screen): Doing | null {
+  if (agent === 'codex') return codexDoing(s.rows.map((r) => r.text))
+  // Copilot only says what kind of work it does
+  if (agent === 'copilot') { const w = s.rows.map((r) => /^\s*●\s+([A-Z][a-z]+)\s+ctrl\+c interrupt/.exec(r.text)?.[1]).findLast(Boolean); return w && w !== 'Working' ? { thinking: w === 'Thinking', tokens: w === 'Thinking' ? null : w, step: null } : null }
+  if (agent !== 'claude') return null
+  const rows = s.rows.map((r) => r.text)
+  // the status line is above the box, and says "esc to interrupt" or how long, while it works
+  const at = rows.findLastIndex((t) => STATUS.test(t))
+  if (at < 0) return null
+  const [, word, more = ''] = STATUS.exec(rows[at])!
+  const tokens = /[↓↑]\s*([\d.,]+k?\s*tokens)/.exec(more)?.[1] ?? null
+  // the last step it started, unless what it gave back is under it already
+  let step: Doing['step'] = null
+  for (let i = at - 1; i >= 0 && i >= at - 40; i--) {
+    const m = STEP.exec(rows[i])
+    if (!m) continue
+    const under = rows.slice(i + 1, at).filter((t) => /^\s*⎿/.test(t))
+    if (under.every((t) => /(Running|Waiting|Reading|Searching|Fetching)…/.test(t))) step = { tool: m[1], about: m[2].trim() }
+    break
+  }
+  return { thinking: word === 'Thinking' || /\bthinking\b/i.test(more), tokens, step }
+}
+
+/** The words Claude is writing now, as its screen shows them before its message is saved. Null when its last block is a step, or it is not working. */
+export function draftOf(agent: Session['agent'], s: Screen): string | null {
+  if (agent !== 'claude') return null
+  const rows = s.rows.map((r) => r.text), at = rows.findLastIndex((t) => STATUS.test(t))
+  if (at < 0) return null
+  // the last block that begins with ● above the status line
+  const start = rows.slice(0, at).findLastIndex((t) => /^\s*[●⏺]\s/.test(t))
+  if (start < 0 || STEP.test(rows[start]) || /^\s*[●⏺]\s+[A-Z][A-Za-z]+\(/.test(rows[start])) return null
+  const lines = [rows[start].replace(/^\s*[●⏺]\s+/, '')]
+  for (let i = start + 1; i < at && /^\s{2}\S/.test(rows[i]) && !/^\s*⎿/.test(rows[i]); i++) lines.push(rows[i].trim())
+  const text = lines.join(' ').replace(/\s+/g, ' ').trim()
+  return text || null
+}
+
+/** Copilot's plan, as the line under its box says it: "Plan: 10/1,500 (1% used)". */
+export function planOf(agent: Session['agent'], s: Screen): { used: number; count: string } | null {
+  if (agent !== 'copilot') return null
+  for (const r of [...s.rows].reverse()) { const m = /Plan:\s*([\d,]+)\/([\d,]+)\s*\((\d+(?:\.\d+)?)% used\)/.exec(r.text); if (m) return { used: Number(m[3]), count: `${m[1]} of ${m[2]}` } }
+  return null
 }

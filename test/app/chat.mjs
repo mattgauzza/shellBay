@@ -94,9 +94,28 @@ test('A chat is written in like a message, and a question is answered with a cli
     assert.ok(!/picked|not an answer/.test(got()), 'Enter does not answer it')
     await p.shot(path.join(shots, 'chat-question.png'))
     await p.eval(`document.querySelectorAll('.asks-you div button')[2].click()`)
-    await until('the third answer', () => got().includes('[picked 3]'))
+    await until('the third answer', () => got().includes('[picked 3]')).catch(async (e) => { throw new Error(`${e.message} | told: ${got().slice(-200)} | asks: ${await p.eval(`return document.querySelector('.asks-you')?.innerText`)} | rows: ${await p.eval(`const b=window.shellbayTerminal?.buffer.active;return b?[...Array(14)].map((_,y)=>b.getLine(b.baseY+y)?.translateToString(true)).join(' / '):'none'`)}`) })
     await until('the question to leave', async () => !/Do you want to proceed/.test(await page()))
     assert.equal(await field(), 'not an answer', 'what was typed is kept')
+    const kept = await field()
+    await put('')
+
+    // Claude's own questions: an answer can be typed, and more than one can be ticked
+    await put('quiz'); await p.key('Enter')
+    await until('the first question', async () => /Which fruit\?/.test(await page()) && await p.eval(`return !!document.querySelector('.asks-you input[type=text]')`))
+    await p.shot(path.join(shots, 'chat-quiz-type.png'))
+    await p.eval(`const i=document.querySelector('.asks-you input[type=text]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'mango');i.dispatchEvent(new Event('input',{bubbles:true}))`)
+    await click('Send answer', '.asks-you')
+    await until('the second question', async () => /Which colors\?/.test(await page()))
+    assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.asks-you label')].map(l=>l.innerText.trim())`), ['Red\nChoose red', 'Blue\nChoose blue'])
+    await p.eval(`document.querySelectorAll('.asks-you label input')[0].click();document.querySelectorAll('.asks-you label input')[1].click()`)
+    assert.ok(!/Submit/.test(await p.eval(`return document.querySelector('.asks-you pre').innerText`)), 'its row of tabs is left out')
+    await p.shot(path.join(shots, 'chat-quiz-many.png'))
+    await click('Next', '.asks-you')
+    await until('both answers', () => got().includes('[answered mango Red+Blue]'))
+    await until('the questions gone', async () => /Got Red\+Blue/.test(await page()) && !(await p.eval(`return !!document.querySelector('.asks-you')`)))
+    await until('the answers in the chat', async () => /You answered its questions\s*Which fruit\?\s*mango\s*Which colors\?\s*Red, Blue/.test(await page()))
+    await put(kept)
 
     // stop, a command, and text that was left in the terminal
     await put('slow'); await p.key('Enter')
@@ -132,7 +151,7 @@ test('A chat is written in like a message, and a question is answered with a cli
     await until('the model command', async () => got().includes('"/model"') && /Sent \/model\./.test(await page()))
     await p.eval(`bay.write(${q(id)},'half a thou')`); await until('it in the box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return /half a thou/.test(b.getLine(b.baseY+3).translateToString())`))
     await put('hello'); await p.key('Enter')
-    await until('why it was not sent', async () => /text in the terminal that was not sent/.test(await page()))
+    await until('why it was not sent', async () => /box already has text that was not sent: “half a thou”/.test(await page()))
     assert.equal(await field(), 'hello'); assert.ok(!got().includes('hello'))
 
     // the terminal and back, also after it ended
@@ -143,7 +162,7 @@ test('A chat is written in like a message, and a question is answered with a cli
     await p.eval(`bay.write(${q(id)},'\\x03')`)
     await until('that it ended', async () => /Send a message to continue/.test(await p.text()))
     await put('are you back?'); await p.key('Enter')
-    await until('it to go on and get the message', () => got().includes('"are you back?"'), 30_000)
+    await until('it to go on and get the message', () => got().includes('"are you back?"'), 30_000).catch(async (e) => { throw new Error(`${e.message} | field: ${await field()} | page end: ${(await page()).slice(-300)} | buttons: ${await p.eval(`return [...document.querySelectorAll('.composer button')].map(b=>(b.getAttribute('aria-label')||b.innerText)+(b.disabled?'(off)':'')).join(',')`)} | suggest: ${await p.eval(`return !!document.querySelector('[id=suggest]')`)} | ended: ${await p.eval(`return document.querySelector('.composer textarea').placeholder`)} | rows: ${await p.eval(`const b=window.shellbayTerminal?.buffer.active;return b?[...Array(10)].map((_,y)=>b.getLine(b.baseY+y)?.translateToString(true)).join(' / '):'none'`)}`) })
     p.close()
   } catch (e) {
     const p = await app.page().catch(() => null)

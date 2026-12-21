@@ -53,6 +53,11 @@ const canUndo = (c?: Change) => !!c && c.kind !== 'delete' && (c.whole === undef
 /** Notes that changes of a chat were undone. */
 export function markUndone(chatId: string, keys: string[]) { const name = `undone ${chatId}`; let was: string[] = []; try { was = JSON.parse(localStorage.getItem(name) ?? '[]') } catch { /* starts again */ } localStorage.setItem(name, JSON.stringify([...new Set([...was, ...keys])].slice(-500))) }
 /** The changes that were undone in a chat, kept on this PC. */
+/** Questions the agent asked with its own tool, each with what was answered. */
+function Answered({ said }: { said: Said }) {
+  const items = (said.items ?? []) as unknown as { q: string; a: string }[]
+  return <section className="answered" aria-label="Your answers"><h3>{items.length === 1 ? 'You answered' : 'You answered its questions'}</h3><dl>{items.map((x, n) => <div key={n}><dt>{x.q}</dt><dd>{x.a}</dd></div>)}</dl></section>
+}
 function useUndone(chatId: string) {
   const name = `undone ${chatId}`, read = () => { try { return new Set<string>(JSON.parse(localStorage.getItem(name) ?? '[]')) } catch { return new Set<string>() } }
   const [all, setAll] = useState(read)
@@ -63,6 +68,13 @@ function useUndone(chatId: string) {
 const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 const pic = (d: ReactNode) => <svg viewBox="0 0 16 16" aria-hidden>{d}</svg>
+/** Copies a link's address, which is hard to select by hand. */
+function CopyLink({ href }: { href: string }) {
+  const [done, setDone] = useState(false)
+  useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(false), 1500); return () => clearTimeout(t) }, [done])
+  return <button className={`copy-link ${done ? 'done' : ''}`} aria-label={done ? 'Copied' : 'Copy link'} title={done ? 'Copied' : `Copy ${href}`} onClick={() => { bay.copy(href); setDone(true) }}>{done ? TICK : COPY}</button>
+}
+const TICK = pic(<path d="M3.5 8.5l3 3 6-7" />)
 const COPY = pic(<><rect x="5.500" y="5.500" width="8" height="8" rx="1.500" /><path d="M10.500 5.500v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>)
 const PIN = pic(<path d="M5.500 2.500h5M6.500 2.500v4L4 9.500h8l-2.500-3v-4M8 9.500v4.500" />)
 const VOICE = pic(<path d="M2.500 6v4h2.500l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M13 4a6 6 0 0 1 0 8" />)
@@ -170,7 +182,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     onRewind({ text: (all[i] as Said).text, before: before?.at ?? null, changes })
   })
   const link = (href: string | undefined, inside: ReactNode) => {
-    if (href && /^https?:/i.test(href)) return <a href={href} title={href} onClick={(e) => { e.preventDefault(); bay.openLink(href) }} onAuxClick={(e) => e.preventDefault()}>{inside}</a>
+    if (href && /^https?:/i.test(href)) return <span className="weblink"><a href={href} title={href} onClick={(e) => { e.preventDefault(); bay.openLink(href) }} onAuxClick={(e) => e.preventDefault()}>{inside}</a><CopyLink href={href} /></span>
     // a file on this PC, also written as file:///M:/…
     return href && onFile && (/^file:\/\/\//i.test(href) || !/^[a-z][a-z0-9+.-]+:|^#/i.test(href)) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
   }
@@ -192,15 +204,15 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
           {!last && !wrong && !fresh && <p className="opening"><i className="spin" />Opening the chat</p>}
           {first > 0 && <button disabled={busy} onClick={() => void more()}>{busy ? 'Reading' : 'Show earlier'}</button>}
           {(none || (fresh && !last)) && !tail && <p>Nothing was said yet.</p>}
-          {all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} onFile={onFile} /> : x.change ? <ChangeCard key={i} said={x} undone={undone.has(keyOf(x))} onUndo={undo && (() => undo(x))} onFile={onFile} />
-            : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
+          {all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} onFile={onFile} onAll={(id) => bay.history('printed', { agent, chatId, helper, id })} /> : x.change ? <ChangeCard key={i} said={x} undone={undone.has(keyOf(x))} onUndo={undo && (() => undo(x))} onFile={onFile} />
+            : x.who === 'qa' ? <Answered key={i} said={x} /> : x.who === 'error' ? <p key={i} className="failed"><b>Error from {agentName({ agent })}</b>{x.text}</p> : x.who === 'cmd' ? <div key={i} className="went">{x.text}{x.printed && <pre>{x.printed}</pre>}</div> : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
             <details key={i} className="from"><summary>Message from <b>{x.from || 'another agent'}</b></summary>{written(x.text)}</details>
           ) : (
             <article key={i} className={x.who} aria-label={x.who === 'you' ? (helper ? 'Its task' : 'You') : x.who === 'plan' ? 'Plan' : agentName({ agent })}>
               {helper && x.who === 'you' && <h3>Its task</h3>}
               {x.who === 'plan' && <h3>Plan</h3>}
-              {x.pictures && <div className="sent-pictures">{x.pictures.map((f, n) => <Picture key={n} file={f} onFile={onFile} />)}</div>}
-              {x.who === 'you' ? x.text && <Yours text={x.text} /> : written(x.text)}
+              {x.pictures && x.pictures.some((_, n) => !placed(x.text).has(n)) && <div className="sent-pictures">{x.pictures.map((f, n) => !placed(x.text).has(n) && <Picture key={n} file={f} onFile={onFile} />)}</div>}
+              {x.who === 'you' ? x.text && <Yours text={x.text} pictures={x.pictures} onFile={onFile} /> : written(x.text)}
               {x.who === 'you' && x.printed && <pre className="ran-here">{x.printed}</pre>}
               <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
                 {rewind && x.who === 'you' && x.at > 0 && <button aria-label="Rewind" title="Go back to before this message: undo the file changes made after it, and start again from here in a new session. This one stays as it is" onClick={() => rewind(i)}>{REWIND}</button>}
@@ -220,9 +232,13 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
 }
 
 /** What was said, with each quote it carried shown as a quote. */
-function Yours({ text }: { text: string }) {
-  const { said, quotes } = quotesIn(text)
-  return <>{said && <p className="asis">{said}</p>}{quotes.map((q) => <blockquote key={q.tag} className="quoted"><b>{q.tag}</b><span>{q.text}</span></blockquote>)}</>
+/** Where Claude wrote down that a picture was put in a message. */
+const MARK = /\s*\[Image #(\d+)\]\s*/
+/** Which of a message's pictures it shows where they were put, counted from 0. */
+export const placed = (text: string) => new Set([...text.matchAll(new RegExp(MARK, 'g'))].map((m) => Number(m[1]) - 1))
+function Yours({ text, pictures = [], onFile }: { text: string; pictures?: string[]; onFile?(f: string): void }) {
+  const { said, quotes } = quotesIn(text), bits = said.split(MARK)
+  return <>{said && <div className="asis">{bits.map((b, i) => (i % 2 ? pictures[Number(b) - 1] && <Picture key={i} file={pictures[Number(b) - 1]} onFile={onFile} /> : b))}</div>}{quotes.map((q) => <blockquote key={q.tag} className="quoted"><b>{q.tag}</b><span>{q.text}</span></blockquote>)}</>
 }
 
 /** What a command had printed when it ended. */

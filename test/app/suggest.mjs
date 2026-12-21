@@ -48,11 +48,21 @@ test('A message gets commands, files and other sessions from a list, and a chat 
     await until('the page', () => p.eval(`return /\\[Usage\\][\\s\\S]*42% used/.test(document.querySelector('.agent-page pre')?.innerText??'')`))
     await p.shot(path.join(shots, 'suggest-usage.png'))
     await p.key('ArrowRight'); await until('the next tab', () => p.eval(`return /\\[Stats\\]/.test(document.querySelector('.agent-page pre').innerText)`))
+    // what is pasted there goes to the agent, such as a code it asks for
+    await p.eval(`const d=new DataTransfer();d.setData('text/plain','code-123');document.querySelector('.agent-page pre').dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}))`)
     await p.eval(`[...document.querySelectorAll('.agent-page button')].find(b=>b.innerText==='Close').click()`)
     await until('the box again', () => p.eval(`return !document.querySelector('.agent-page')`))
+    await until('the pasted code in its box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return [...Array(20)].some((_,y)=>/> code-123/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
+    await p.eval(`window.shellbayTerminal.input('\\x15')`)
+    await until('its box empty again', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return ![...Array(20)].some((_,y)=>/code-123/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
     await p.eval(`document.querySelector('.composer textarea').focus()`)
     await p.type('/context'); await p.key('Enter')
     await until('what it printed', () => p.eval(`return /^\\/context\\s+Context: 12% used\\n\\s*Skills: 3$/.test(document.querySelector('.went')?.innerText.trim()??'')`), 9000)
+    // a skill is a message, and what a command printed stays in the chat after it
+    await p.type('/review the cart'); await p.key('Enter')
+    await until('the skill answered', () => p.eval(`return /\\/review the cart[\\s\\S]*Reviewed the cart/.test(document.querySelector('.reading-view').innerText)`), 9000)
+    assert.ok(await p.eval(`return !/Sent \\/review/.test(document.querySelector('.reading-view').innerText)`), 'a skill is not a command')
+    await until('the command still there', () => p.eval(`return [...document.querySelectorAll('.went')].some(w=>/^\\/context\\s+Context: 12% used/.test(w.innerText.trim()))`), 9000)
 
     // files, folders and sessions
     await p.type('look at @')
@@ -78,13 +88,13 @@ test('A message gets commands, files and other sessions from a list, and a chat 
     await p.key('Escape')
 
     // a copy up to the first answer
-    assert.equal(await p.eval(`return document.querySelectorAll('[aria-label="Fork"]').length`), 2)
+    assert.equal(await p.eval(`return document.querySelectorAll('[aria-label="Fork"]').length`), 3, 'the two answers and the one to the skill')
     await button('Fork')
     await until('the copy', async () => /Fork: Cart total/.test(await p.text()))
     const copy = fs.readdirSync(folder).find((f) => f !== `${ID}.jsonl`)
     const text = fs.readFileSync(path.join(folder, copy), 'utf8')
     assert.equal(text.trim().split('\n').length, 2); assert.ok(text.includes(path.basename(copy, '.jsonl')) && !text.includes(ID))
-    assert.equal(fs.readFileSync(log, 'utf8'), first, 'the first one stays as it is')
+    assert.ok(fs.readFileSync(log, 'utf8').startsWith(first), 'the first one stays as it is')
     p.close()
   } catch (e) {
     const p = await app.page().catch(() => null)

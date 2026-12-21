@@ -8,7 +8,7 @@ import { usePairs } from './Tree.tsx'
 import { Heart, Support } from './Support.tsx'
 import { Home } from './Home.tsx'
 import { useHelpers } from './Agents.tsx'
-import { Asked } from './Asked.tsx'
+import { Asked, Waiting } from './Asked.tsx'
 import { addToMessage, Chat, startWith } from './Chat.tsx'
 import { Cut, cutOff, type Was } from './Cut.tsx'
 import { FilesPanel } from './FilesPanel.tsx'
@@ -28,6 +28,7 @@ import { RewindDialog } from './RewindDialog.tsx'
 import { useAsChat } from './useAsChat.ts'
 import { hostOf, Sidebar } from './Sidebar.tsx'
 import { agentName, answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { TextMenu } from './TextMenu.tsx'
 import { Menu } from './Menu.tsx'
 import { noteOf, toldOf, toldOfPast, type Told } from './note.ts'
 import { restores, Settings } from './Settings.tsx'
@@ -410,6 +411,7 @@ export function App({ info }: { info: Info }) {
           </div>
         )}
         {!page && now?.asked && isAgent(now) && (!chatting || !!reads) && <Asked key={now.id} text={now.asked} working={['working', 'quiet', 'needs-you'].includes(now.status) && !ended} />}
+        {!page && now && isAgent(now) && !chatting && <Waiting id={now.id} name={agentName(now)} onChat={() => asChat.set(now, true)} />}
         {link === 'lost' && epoch > 0 && <div className="banner" role="alert">Connecting to your sessions again</div>}
         {link === 'version' && <div className="banner" role="alert">Your sessions are held by another version of shellBay. {linkText} <button onClick={() => bay.restartKeeper()}>End them and continue</button></div>}
         {!history && <div className="banner" role="alert">Past sessions cannot be read or saved right now. {historyText} Your open sessions are not affected.</div>}
@@ -441,7 +443,7 @@ export function App({ info }: { info: Info }) {
         {page === 'changes' && changes && <Review key={changes.of} of={changes.of} back="Close" onClose={() => { closePage('changes'); if (changes.from) showPage(changes.from) }} />}
         {page ? null
           : away ? <div className="empty"><p>This session is in a separate window.</p><span><button onClick={() => bay.popOut(now.id)}>Show it</button> <button onClick={() => bay.putBack(`session=${now.id}`)}>Put it back here</button></span></div>
-          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : <div className="stage"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} behind={chatting} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />{chatting && <Chat key={`chat ${now.id}`} session={now} branch={work.view?.branch ?? null} starting={busyWith === now.id} lost={link === 'lost'} onWake={goesOn(now) ? () => { if (busyWith !== now.id) void reopen(now) } : null} onTerminal={() => asChat.set(now, false)} onSide={sideChat(now)} onFork={fork(now)} onRewind={rewind(now)} onError={(text) => setToast({ text })} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} helping={{ working: (helpers?.[now.id] ?? []).filter((h) => h.state === 'working').length, onOpen: () => openHelper(now, null) }} others={others} />}</div>}{files && !now.remote && <FilesPanel account={who} session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} onError={(text) => setToast({ text })} />}</div>
+          : now ? <div className={`work ${telling ? 'telling' : ''}`} onDragOver={tell} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setTelling(false) }} onDrop={told}>{telling && <p className="tell">Drop here to tell this agent about that session</p>}{reads && now.chatId ? <Reading key={reads.id} agent={now.agent} chatId={now.agent === 'codex' ? reads.id : now.chatId} helper={now.agent === 'codex' ? undefined : reads.id} title={reads.title || reads.kind} live={helpers?.[now.id]?.find((h) => h.id === reads.id)?.state === 'working'} onFile={(f) => bay.openFile(now.id, f)}><button onClick={() => setHelper(null)}>Back to the session</button></Reading> : <div className="stage"><Terminal key={now.id} session={now} epoch={epoch} fontSize={fontSize} build={info.build} loading={busyWith === now.id} off={ended || link === 'lost'} behind={chatting} onWake={() => { if (goesOn(now) && busyWith !== now.id) void reopen(now) }} />{chatting && <Chat key={`chat ${now.id}`} session={now} branch={work.view?.branch ?? null} starting={busyWith === now.id} lost={link === 'lost'} onWake={goesOn(now) ? () => { if (busyWith !== now.id) void reopen(now) } : null} onTerminal={() => asChat.set(now, false)} onSide={sideChat(now)} onFork={fork(now)} onRewind={rewind(now)} onError={(text) => setToast({ text })} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} helping={{ working: (helpers?.[now.id] ?? []).filter((h) => h.state === 'working').length, onOpen: () => openHelper(now, null) }} onUsage={() => { setFiles(true); turnTo('usage') }} others={others} />}</div>}{files && !now.remote && <FilesPanel account={who} session={now} files={work} busy={busy} programs={programs.get(projectKey(now)) ?? []} onPrograms={lookAgain} onProgram={showProgram} tab={tab} onTab={turnTo} helpers={helpers && (helpers[now.id] ?? [])} helper={reads?.id ?? null} onHelper={(h) => openHelper(now, h)} onClose={() => setFiles(false)} onReview={() => showChanges(now.id, now.cwd.split(/[\\/]/).pop() ?? '', null)} onError={(text) => setToast({ text })} />}</div>
           : epoch && projects.length && !project ? <div className="empty"><p>Your open projects are in their own windows.</p><button className="main" onClick={() => run('new')}>New session</button></div>
           : epoch && !alone ? null
           : <div className="empty"><i className="spin" /><p>{linkText || 'Getting your sessions'}</p></div>}
@@ -457,6 +459,7 @@ export function App({ info }: { info: Info }) {
       {dragged && <div className={`zone ${dragged.inside ? 'inside' : ''}`} style={{ width: zone }}>{dragged.own ? 'Drop here to put it back' : 'Drop here to continue it in shellBay'}</div>}
       <Prompts open={open} set={setOpen} chats={[...outside, ...(recent ?? [])]} onResume={(c) => void resume(c)} onClose={(s) => close(s, true)} onCloseAll={(name, l) => closeAll(name, l, true)} onReopen={(s) => void reopen(s, { confirm: true })}
         onShell={() => setOpen({ t: 'new', folder: near0(), kind: 'PowerShell' })} />
+      <TextMenu />
       {toast && <div className="toast" role="status">{toast.text}{toast.undo && <button onClick={toast.undo}>Undo</button>}</div>}
     </div>
   )

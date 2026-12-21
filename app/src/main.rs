@@ -9,6 +9,7 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--start-keeper") => base::start::starter(),
         Some("--keeper") => keeper::run(),
+        Some("--line") => keeper::line::run(),
         Some("--history") => history::run(),
         Some("--add-to-explorer") => window::explorer::add(),
         Some("--what-it-prints") => window::says::run(),

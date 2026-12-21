@@ -87,6 +87,8 @@ impl Keeper {
             "asked" => { let asked = request(text(m, "text")); if self.helpers.contains_key(&peer) && !asked.is_empty() { self.change(&id, true, |s| s.asked = asked) } return Ok(Value::Null) }
             "detach" => { if let Some(p) = self.peers.get_mut(&peer) { p.1.remove(&id); } return Ok(Value::Null) }
             "write" => { self.write(&id, text(m, "data")); return Ok(Value::Null) }
+            // what a session's screen shows now, for a window that does not show it, so a message can wait for it there too
+            "screen" => { self.flush(); return Ok(self.live.get_mut(&id).map_or(Value::Null, |l| l.screen.read())) }
             "resize" => { self.resize(&id, m); return Ok(Value::Null) }
             "reopen" | "close" | "undo" | "rename" | "move" | "leave" | "seen" | "forget" | "attach" => {}
             _ => return refuse(&format!("The keeper does not know \"{}\"", clean_line(what, 40))),
@@ -246,6 +248,8 @@ impl Keeper {
         let Some(l) = self.live.get_mut(id) else { return };
         l.pty.write(data);
         l.typed = now();
+        // sending something is doing something in it. A key a terminal sends by itself is not
+        if data.contains('\r') { self.waking.remove(id); }
         let cancels = super::resume::types(data);
         if cancels { l.resumed = 0 }
         if re!(r"(?i)^(\r|\x1b|\d|[yn])$").is_match(data).unwrap_or(false) { l.answered = true }

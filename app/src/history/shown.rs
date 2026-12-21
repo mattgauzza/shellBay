@@ -9,8 +9,8 @@ const MOST: usize = 100_000;
 /// A line that may hold one of them. Most lines are not parsed for it.
 pub fn may_show(agent: Agent, line: &str) -> bool {
     match agent {
-        Agent::Claude => line.contains("File created successfully") || line.contains("\"compact_boundary\"") || line.contains("\"isCompactSummary\":true") || (line.contains("\"tool_use\"") && ["\"Edit\"", "\"Write\"", "\"MultiEdit\"", "\"ExitPlanMode\"", "\"TodoWrite\""].iter().any(|n| line.contains(n))),
-        Agent::Codex => line.contains("\"type\":\"compacted\"") || line.contains("*** Begin Patch") || line.contains("update_plan"),
+        Agent::Claude => line.contains("\"subtype\":\"local_command\"") || (line.contains("\"toolUseResult\"") && line.contains("\"answers\":{")) || line.contains("File created successfully") || line.contains("\"compact_boundary\"") || line.contains("\"isCompactSummary\":true") || (line.contains("\"tool_use\"") && ["\"Edit\"", "\"Write\"", "\"MultiEdit\"", "\"ExitPlanMode\"", "\"TodoWrite\""].iter().any(|n| line.contains(n))),
+        Agent::Codex => line.contains("\"type\":\"error\"") || line.contains("\"type\":\"stream_error\"") || line.contains("\"type\":\"compacted\"") || line.contains("*** Begin Patch") || line.contains("update_plan"),
         Agent::Copilot => line.contains("\"tool.execution_start\""),
         _ => false,
     }
@@ -37,6 +37,25 @@ pub fn add(agent: Agent, line: &str, out: &mut Vec<Value>, from: usize, files: &
                 let text: String = text.chars().take(MOST).collect();
                 match out.last_mut().filter(|l| l["who"] == "mark") { Some(l) => l["text"] = text.into(), None => out.push(json!({ "who": "mark", "text": text, "at": at })) }
                 return;
+            }
+            // a command of Claude's own, and what it printed in a line after it
+            if m["type"] == "system" && m["subtype"] == "local_command" {
+                let c = s(&m["content"]);
+                if let Ok(Some(name)) = re!(r"(?s)<command-name>(/[^<]*)</command-name>").captures(c) {
+                    let args = re!(r"(?s)<command-args>(.*?)</command-args>").captures(c).ok().flatten().map_or(String::new(), |a| a[1].trim().to_owned());
+                    out.push(json!({ "who": "cmd", "text": format!("{} {args}", name[1].trim()).trim(), "at": at }));
+                } else if let Ok(Some(p)) = re!(r"(?s)<local-command-(?:stdout|stderr)>(.*?)</local-command-(?:stdout|stderr)>").captures(c) {
+                    let printed = re!(r"\x1b\[[0-9;?]*[A-Za-z]").replace_all(&p[1], "").trim().chars().take(MOST).collect::<String>();
+                    if let Some(l) = out.iter_mut().rev().find(|x| x["who"] == "cmd") { if l["printed"].is_null() && !printed.is_empty() { l["printed"] = printed.into() } }
+                }
+                return;
+            }
+            // what it asked with its own question tool, and what was answered
+            if let Some(a) = m["toolUseResult"]["answers"].as_object().filter(|a| !a.is_empty()) {
+                let asked = m["toolUseResult"]["questions"].as_array().into_iter().flatten().map(|q| s(&q["question"]).to_owned()).filter(|q| a.contains_key(q));
+                let mut items: Vec<_> = asked.map(|q| json!({ "q": q, "a": s(&a[&q]) })).collect();
+                for (q, v) in a { if !items.iter().any(|i| i["q"] == q.as_str()) { items.push(json!({ "q": q, "a": s(v) })) } }
+                out.push(json!({ "who": "qa", "text": "", "at": at, "items": items }));
             }
             let blocks = m["message"]["content"].as_array().map_or(&[][..], |a| a);
             // the same blocks that named a file, in the same order
@@ -68,6 +87,8 @@ pub fn add(agent: Agent, line: &str, out: &mut Vec<Value>, from: usize, files: &
         }
         Agent::Codex => {
             let p = &m["payload"];
+            // why it stopped, or that it is trying again
+            if m["type"] == "event_msg" && (p["type"] == "error" || p["type"] == "stream_error") && !s(&p["message"]).is_empty() { return out.push(json!({ "who": "error", "text": s(&p["message"]).chars().take(2000).collect::<String>(), "at": at })) }
             let text = [s(&p["input"]), s(&p["arguments"])].into_iter().find(|t| !t.is_empty()).unwrap_or("");
             if p["name"] == "update_plan" && let Ok(a) = serde_json::from_str::<Value>(text) {
                 return out.push(json!({ "who": "todo", "text": "", "at": at, "items": a["plan"].as_array().into_iter().flatten().map(|t| json!({ "text": t["step"], "state": t["status"] })).collect::<Vec<_>>() }));
@@ -92,6 +113,15 @@ pub fn add(agent: Agent, line: &str, out: &mut Vec<Value>, from: usize, files: &
 }
 
 /// Claude's edits, each with the text it took out and the text it put in.
+/// What a tool would change in a file, as the chat shows a change: for an edit to be allowed.
+pub fn change_of(tool: &str, input: &Value) -> Option<Value> {
+    match tool {
+        "Edit" => edits(&[input]),
+        "MultiEdit" => edits(&input["edits"].as_array().map_or(vec![], |l| l.iter().collect())),
+        "Write" if short(s(&input["content"])) => Some(json!({ "whole": input["content"] })),
+        _ => None,
+    }
+}
 fn edits(l: &[&Value]) -> Option<Value> {
     let all: Vec<Value> = l.iter().map(|e| json!({ "old": e["old_string"], "new": e["new_string"], "all": e["replace_all"] == true })).collect();
     (!all.is_empty() && all.iter().all(|e| e["old"].is_string() && e["new"].is_string() && short(s(&e["old"])) && short(s(&e["new"])))).then(|| json!({ "edits": all }))
@@ -137,6 +167,35 @@ mod tests {
         let codex = read(Agent::Codex, &[r#"{"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** Add File: b.md\n+hi\n*** End Patch"}}"#]);
         assert_eq!(codex[0]["change"], json!({ "patch": "@@\n-old\n+new\n", "kind": "update" }));
         assert_eq!(codex[1]["change"], json!({ "patch": "+hi\n", "kind": "add" }));
+    }
+    #[test]
+    fn codex_errors_show() {
+        let l = read(Agent::Codex, &[
+            r#"{"timestamp":"2026-12-19T10:00:00Z","type":"event_msg","payload":{"type":"error","message":"You've hit your usage limit. Try again in 3 hours."}}"#,
+            r#"{"timestamp":"2026-12-19T10:00:01Z","type":"event_msg","payload":{"type":"stream_error","message":"Reconnecting... 2/5"}}"#,
+        ]);
+        let e: Vec<_> = l.iter().filter(|x| x["who"] == "error").map(|x| x["text"].as_str().unwrap()).collect();
+        assert_eq!(e, ["You've hit your usage limit. Try again in 3 hours.", "Reconnecting... 2/5"]);
+    }
+    #[test]
+    fn a_command_shows_with_what_it_printed() {
+        let l = read(Agent::Claude, &[
+            r#"{"type":"system","subtype":"local_command","timestamp":"2026-12-19T10:00:00Z","content":"<command-name>/context</command-name>\n<command-message>context</command-message>\n<command-args></command-args>"}"#,
+            r#"{"type":"system","subtype":"local_command","timestamp":"2026-12-19T10:00:01Z","content":"<local-command-stdout>\u001b[1mContext\u001b[22m: 12% used</local-command-stdout>"}"#,
+        ]);
+        let cmd: Vec<_> = l.iter().filter(|x| x["who"] == "cmd").collect();
+        assert_eq!(cmd.len(), 1, "{l:?}");
+        assert_eq!((&cmd[0]["text"], &cmd[0]["printed"]), (&json!("/context"), &json!("Context: 12% used")));
+    }
+    #[test]
+    fn claudes_questions_show_with_your_answers() {
+        let l = read(Agent::Claude, &[
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[{"question":"Which fruit?","options":[{"label":"Apple"}]}]}}]}}"#,
+            r#"{"type":"user","timestamp":"2026-12-19T10:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"q","content":"Your questions have been answered"}]},"toolUseResult":{"questions":[{"question":"Which fruit?"},{"question":"Which colors?"}],"answers":{"Which fruit?":"mango","Which colors?":"Red, Blue"}}}"#,
+        ]);
+        let qa: Vec<_> = l.iter().filter(|x| x["who"] == "qa").collect();
+        assert_eq!(qa.len(), 1, "{l:?}");
+        assert_eq!(qa[0]["items"], json!([{ "q": "Which fruit?", "a": "mango" }, { "q": "Which colors?", "a": "Red, Blue" }]));
     }
     #[test]
     fn a_summarized_chat_shows_where_and_a_plan_and_list_show_as_such() {

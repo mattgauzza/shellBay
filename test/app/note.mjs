@@ -60,6 +60,15 @@ test('what works or was last busy is on top, and a session can be told about to 
     await p.eval(`document.querySelector('.work .term').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:carried}))`)
     await until('the agent to get it', () => p.eval(`const b=window.shellbayTerminal.buffer.active;let s='';for(let i=0;i<b.length;i++)s+=b.getLine(i).translateToString();return /GOT.*For background/.test(s)&&s.replace(/\\s/g,'').includes('${chat}')`))
     assert.doesNotMatch(await p.text(), /Drop here to tell/)
+
+    // a new keeper starts every session again, which is not something happening in them: none moves up
+    const moved = async () => { const l = JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')); return Object.fromEntries((l.sessions ?? l).filter((s) => Object.values(ids).includes(s.id)).map((s) => [s.id, [s.movedAt, s.endedAt === null || s.endedAt === undefined]])) }
+    const before = await moved(); await sleep(1200)
+    await p.eval(`bay.renewKeeper()`)
+    await until('the sessions running again', async () => { const now = await moved(); return Object.keys(before).every((id) => now[id]?.[1]) }, 60_000)
+    await until('them settled', () => p.eval(`return !document.querySelector('aside .dot.working')`), 30_000); await sleep(3000)
+    const after = await moved()
+    assert.deepEqual(Object.fromEntries(Object.keys(before).map((id) => [id, after[id][0]])), Object.fromEntries(Object.keys(before).map((id) => [id, before[id][0]])), 'when each last moved stays as it was')
     p.close()
   } finally { app.killTree(); await endKeeper(home) }
 })

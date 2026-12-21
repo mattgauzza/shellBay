@@ -80,6 +80,26 @@ impl Screen {
             t
         }).collect::<Vec<_>>().join("\n")
     }
+    /// The visible rows, the cursor and the width, as the window reads its own terminal: what is drawn dim is left out of "bright".
+    pub fn read(&mut self) -> serde_json::Value {
+        self.settle();
+        let g = self.term.grid();
+        let rows = (0..g.screen_lines() as i32).map(|y| {
+            let row = &g[Line(y)];
+            let (mut text, mut bright) = (String::new(), String::new());
+            for x in 0..g.columns() {
+                let c = &row[Column(x)];
+                if c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) { continue }
+                let mut t = String::from(c.c);
+                t.extend(c.zerowidth().into_iter().flatten());
+                if c.flags.contains(Flags::DIM) { bright.extend(std::iter::repeat_n(' ', t.chars().count())) } else { bright.push_str(&t) }
+                text.push_str(&t);
+            }
+            serde_json::json!({ "text": text.trim_end(), "bright": bright.trim_end() })
+        }).collect::<Vec<_>>();
+        let at = g.cursor.point;
+        serde_json::json!({ "rows": rows, "x": at.column.0, "y": at.line.0.max(0), "cols": g.columns() })
+    }
     /// Programs can hold a picture back until it is complete. This shows what there is.
     fn settle(&mut self) { if self.parser.sync_bytes_count() > 0 { self.parser.stop_sync(&mut self.term) } }
 
@@ -174,6 +194,16 @@ mod tests {
             assert_eq!(shot, b.snapshot());
             if text.contains("1049h") { for s in [&mut a, &mut b] { s.feed("\x1b[?1049l"); assert!(s.visible().starts_with("one\ntwo\n")) } }
         }
+    }
+    #[test]
+    fn the_screen_is_read_the_way_the_window_reads_its_terminal() {
+        let mut s = Screen::new(SIZE, FEW);
+        s.feed("top\r\n> \x1b[2mTry it\x1b[0m\x1b[2;3H");
+        let r = s.read();
+        assert_eq!((r["x"].as_u64(), r["y"].as_u64(), r["cols"].as_u64()), (Some(2), Some(1), Some(20)));
+        assert_eq!(r["rows"][1], serde_json::json!({ "text": "> Try it", "bright": ">" }), "dim letters are spaces in what is bright");
+        assert_eq!(r["rows"][0]["text"], "top");
+        assert_eq!(r["rows"].as_array().map(Vec::len), Some(5));
     }
     #[test]
     fn questions_are_answered_and_alerts_heard() {

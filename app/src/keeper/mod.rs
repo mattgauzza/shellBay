@@ -3,6 +3,7 @@ mod actions;
 pub mod elsewhere;
 mod helper;
 pub mod launch;
+pub mod line;
 mod pty;
 mod reports;
 mod resume;
@@ -87,6 +88,8 @@ struct Keeper {
     /// The last screen of sessions that ended but are still in the list, so an error stays readable.
     last: HashMap<String, (String, Size)>,
     held: Vec<(u64, String)>, runs: u64, save_failed: bool, quitting: bool,
+    /// Sessions started again after a keeper stopped them, such as for an update. Until the person types in one, or it needs them, nothing it does moves it up the list.
+    waking: HashSet<String>,
 }
 
 /// False for an address with a port that cannot exist.
@@ -128,7 +131,7 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -178,6 +181,8 @@ impl Keeper {
         if s.status != before.status { s.quiet_since = if s.status == Status::Quiet { quiet } else { None } }
         // looking at what is done is no news, and a server that prints now and then is not either
         let news = s.status != before.status && !matches!((before.status, s.status), (Status::Done, Status::Idle) | (Status::Running, Status::Quiet) | (Status::Quiet, Status::Running));
+        // shellBay or Windows ending a session is no news, nor is it coming back afterwards, until the person sends something in it or it needs them
+        let news = news && (!self.waking.contains(id) || s.status == Status::NeedsYou) && !(s.status == Status::Ended && s.interrupted && !before.interrupted);
         if news || s.asked != before.asked { s.moved_at = now() }
         if *s == before { return }
         let m = json!({ "t": "session", "session": s });
@@ -230,6 +235,8 @@ impl Keeper {
     }
 
     fn signal(&mut self, id: &str, mut x: Signal, at: i64) {
+        // the limits say nothing about what it does now
+        if let Signal::Limits(v) = &x { let v = v.clone(); if self.session(id).is_some_and(|s| s.limits.as_ref() != Some(&v)) { self.change(id, false, |s| s.limits = Some(v)) } return }
         let Some(l) = self.live.get_mut(id) else { return };
         if !matches!(x, Signal::Tick | Signal::Output | Signal::Seen | Signal::PromptGone) { l.heard = true }
         let heard = x.clone();
@@ -237,9 +244,10 @@ impl Keeper {
         if matches!(x, Signal::Prompt { .. }) { l.prompt_seen = false; l.answered = false }
         let began = if let Signal::TurnStart { text } = &x { Some(text.clone()) } else { None };
         l.state.next(x, at);
-        let (status, note, chat) = (l.state.status, clean_line(&l.state.note, 200), l.state.chat.clone());
+        let (status, note, failed, chat) = (l.state.status, clean_line(&l.state.note, 200), l.state.failed, l.state.chat.clone());
+        let asking = l.state.prompt.as_ref().and_then(|p| p.change.clone());
         let Some(was) = self.session(id).cloned() else { return };
-        let mut s = Session { note, chat_id: chat.clone(), ..was.clone() };
+        let mut s = Session { note, failed, asking, chat_id: chat.clone(), ..was.clone() };
         if s.closed_at.is_none() { s.status = status }
         if let Some(text) = began {
             s.started = true;
@@ -263,6 +271,7 @@ impl Keeper {
 
     fn start(&mut self, id: &str, size: Size, resume: bool) {
         self.last.remove(id);
+        if self.session(id).is_some_and(|s| s.interrupted) { self.waking.insert(id.into()); } else { self.waking.remove(id); }
         self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, resumes_at: None, ..s.clone() });
         let Some(s) = self.session(id).cloned() else { return };
         let mut hooks = self.reports.files_for(s.agent, id, resume::choices(&self.home).get("claude").and_then(Value::as_bool));
@@ -412,16 +421,16 @@ impl Keeper {
             let seen = if agent.chats() && (!l.heard || l.state.prompt.is_some() || l.stop_at > 0) { l.screen.visible() } else { String::new() };
             if !l.heard && agent.chats() {
                 let asks = re!(r"(?i)\btrust\b[^\n]{0,60}\bfolder\b|\bfolder\b[^\n]{0,40}\btrust\b").is_match(&seen).unwrap_or(false);
-                if asks && !l.trust { l.state.next(Signal::Prompt { text: "It asks whether to trust this folder".into(), key: None }, at) }
+                if asks && !l.trust { l.state.next(Signal::Prompt { text: "It asks whether to trust this folder".into(), key: None, change: None }, at) }
                 if !asks && l.trust { l.state.next(Signal::Interrupt, at) }
                 l.trust = asks;
             } else { l.trust = false }
             if l.state.prompt.is_some() && !l.trust {
                 if re!(r"(?i)(^|\n)[^\n\w]{0,8}1\. (Yes|Allow|Approve)|esc to cancel").is_match(&seen).unwrap_or(false) { l.prompt_seen = true } else if l.prompt_seen || l.answered { then.push(Signal::PromptGone) }
             }
-            // Claude and Codex say when the user stops them. Copilot does not, but its "ctrl+c interrupt" line goes away.
+            // Codex says when the user stops it. Claude and Copilot do not, but their "esc to interrupt" or "ctrl+c interrupt" line goes away.
             if l.stop_at > 0 && at - l.stop_at > 1000 {
-                let working = l.state.status == Status::Working && agent == Agent::Copilot;
+                let working = l.state.status == Status::Working && matches!(agent, Agent::Copilot | Agent::Claude);
                 let stopped = working && l.state.prompt.is_none() && !re!(r"(?i)(ctrl\+c|esc) (to )?interrupt").is_match(&seen).unwrap_or(true);
                 if stopped { then.push(Signal::Interrupt) }
                 if stopped || !working || at - l.stop_at > 10_000 { l.stop_at = 0 }

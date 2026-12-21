@@ -1,4 +1,4 @@
-import { typedPaths, whereAre } from './where.ts'
+import { FILE, typedPaths, whereAre } from './where.ts'
 import { Waves } from './Waves.tsx'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
@@ -176,10 +176,13 @@ export function Terminal({ session, epoch, fontSize, build, loading, off, behind
 
   return (
     <div aria-hidden={behind || undefined} className={`term ${off ? 'off' : ''} ${behind ? 'behind' : ''}`}
-      onDragOver={(e) => { if (!behind && e.dataTransfer.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}
+      onDragOver={(e) => { if (!behind && (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes(FILE))) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } }}
       onDrop={(e) => {
         // like other terminals, a file dropped on it is typed where it is
-        if (behind || !e.dataTransfer.types.includes('Files')) return
+        if (behind) return
+        const ours = e.dataTransfer.getData(FILE)
+        if (ours) { e.preventDefault(); made.current?.term.paste(typedPaths([ours])); made.current?.term.focus(); return }
+        if (!e.dataTransfer.types.includes('Files')) return
         e.preventDefault()
         const files = [...e.dataTransfer.files], t = made.current?.term
         bay.window('front')

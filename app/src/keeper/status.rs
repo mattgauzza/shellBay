@@ -3,7 +3,8 @@ use crate::{base::types::{Agent, Status}, re};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Signal {
     /// "key" identifies the tool call it is about, when the agent says.
-    Prompt { text: String, key: Option<String> },
+    /// "Change" is the file and what it would change in it, when it asks to edit one.
+    Prompt { text: String, key: Option<String>, change: Option<serde_json::Value> },
     PromptGone,
     Tool { key: Option<String> },
     TurnStart { text: String },
@@ -12,15 +13,17 @@ pub enum Signal {
     Interrupt,
     Error(String),
     Chat(String),
+    /// The plan's limits, as Claude's status line gives them.
+    Limits(serde_json::Value),
     Output,
     Seen,
     Tick,
 }
 
 #[derive(Clone, Debug)]
-pub struct Prompt { pub at: i64, pub text: String, pub key: Option<String> }
+pub struct Prompt { pub at: i64, pub text: String, pub key: Option<String>, pub change: Option<serde_json::Value> }
 #[derive(Clone, Debug)]
-pub struct State { pub status: Status, pub note: String, pub chat: Option<String>, pub weak: bool, pub prompt: Option<Prompt>, pub output_at: i64, pub tick_at: i64 }
+pub struct State { pub status: Status, pub note: String, /** The note is an error. */ pub failed: bool, pub chat: Option<String>, pub weak: bool, pub prompt: Option<Prompt>, pub output_at: i64, pub tick_at: i64 }
 
 const PROMPT_MS: i64 = 1000;
 const QUIET_MS: i64 = 5 * 60_000;
@@ -42,15 +45,15 @@ pub fn question(text: &str) -> String {
 }
 
 impl State {
-    pub fn new(agent: Agent, at: i64) -> Self { State { status: first(agent), note: String::new(), chat: None, weak: false, prompt: None, output_at: at, tick_at: at } }
+    pub fn new(agent: Agent, at: i64) -> Self { State { status: first(agent), note: String::new(), failed: false, chat: None, weak: false, prompt: None, output_at: at, tick_at: at } }
 
-    fn to(&mut self, at: i64, status: Status, note: String) { self.status = status; self.note = note; self.prompt = None; self.output_at = at }
+    fn to(&mut self, at: i64, status: Status, note: String) { self.status = status; self.note = note; self.failed = false; self.prompt = None; self.output_at = at }
 
     /// The whole of shellBay's status rules. When in doubt it shows the less certain status, never Done.
     pub fn next(&mut self, x: Signal, at: i64) {
         if self.status == Status::Ended { return }
         match x {
-            Signal::Prompt { text, key } => self.prompt = Some(Prompt { at, text, key }),
+            Signal::Prompt { text, key, change } => self.prompt = Some(Prompt { at, text, key, change }),
             Signal::PromptGone => if self.prompt.is_some() { self.to(at, Status::Working, String::new()) },
             Signal::Tool { key } => {
                 let other = matches!((self.prompt.as_ref().and_then(|p| p.key.as_ref()), &key), (Some(a), Some(b)) if a != b);
@@ -60,8 +63,9 @@ impl State {
             Signal::TurnEnd { background, .. } if background > 0 => self.to(at, Status::Working, String::new()),
             Signal::TurnEnd { text, .. } => match question(text.as_deref().unwrap_or("")) { q if q.is_empty() => self.to(at, Status::Done, q), q => self.to(at, Status::NeedsYou, q) },
             Signal::Interrupt => self.to(at, Status::Idle, String::new()),
-            Signal::Error(t) => self.to(at, Status::NeedsYou, if t.is_empty() { "It stopped because of an error".into() } else { t }),
+            Signal::Error(t) => { self.to(at, Status::NeedsYou, if t.is_empty() { "It stopped because of an error".into() } else { t }); self.failed = true }
             Signal::Chat(id) => self.chat = Some(id),
+            Signal::Limits(_) => {}
             Signal::Seen => if self.status == Status::Done { self.status = Status::Idle },
             Signal::Output => { self.output_at = at; if self.status == Status::Quiet { self.status = Status::Working } }
             Signal::Tick => {
@@ -80,9 +84,17 @@ impl State {
 mod tests {
     use super::*;
     fn run(steps: &[(i64, Signal)]) -> State { let mut s = State::new(Agent::Claude, 0); for (at, x) in steps { s.next(x.clone(), *at) } s }
-    fn prompt(key: &str) -> Signal { Signal::Prompt { text: "Allow Bash".into(), key: Some(key.into()) } }
+    fn prompt(key: &str) -> Signal { Signal::Prompt { text: "Allow Bash".into(), key: Some(key.into()), change: None } }
     fn start() -> Signal { Signal::TurnStart { text: String::new() } }
 
+    #[test]
+    fn an_error_is_known_as_one_until_the_next_turn() {
+        let failed = run(&[(0, start()), (10, Signal::Error("rate limit: try again at 4pm".into()))]);
+        assert_eq!((failed.status, failed.failed, failed.note.as_str()), (Status::NeedsYou, true, "rate limit: try again at 4pm"));
+        let asked = run(&[(0, start()), (10, Signal::TurnEnd { text: Some("Should I push it?".into()), background: 0 })]);
+        assert_eq!((asked.status, asked.failed), (Status::NeedsYou, false), "a question at the end is no error");
+        assert!(!run(&[(0, start()), (10, Signal::Error(String::new())), (20, start())]).failed);
+    }
     #[test]
     fn questions_are_found() {
         assert_eq!(question("Done with v1.2. Should I push it?"), "Should I push it?");

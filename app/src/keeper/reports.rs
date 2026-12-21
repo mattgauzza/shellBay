@@ -20,25 +20,31 @@ fn claude(m: &Value) -> Option<Signal> {
     let key = Some(hex(&Sha1::digest(format!("{tool}{input}").as_bytes())));
     Some(match m["hook_event_name"].as_str()? {
         "UserPromptSubmit" => Signal::TurnStart { text: text(&m["prompt"]) },
-        "PreToolUse" if tool == "AskUserQuestion" => Signal::Prompt { text: text(&input["questions"][0]["question"]), key },
+        "PreToolUse" if tool == "AskUserQuestion" => Signal::Prompt { text: text(&input["questions"][0]["question"]), key, change: None },
         "PreToolUse" | "PostToolUse" => Signal::Tool { key },
-        "PermissionRequest" => { let d = first(&[&input["command"], &input["file_path"], &input["url"]]); Signal::Prompt { text: if d.is_empty() { format!("Allow {tool}") } else { format!("Allow {tool}: {d}") }, key } }
+        "PermissionRequest" => { let d = first(&[&input["command"], &input["file_path"], &input["url"]]); Signal::Prompt { text: if d.is_empty() { format!("Allow {tool}") } else { format!("Allow {tool}: {d}") }, key, change: crate::history::shown::change_of(&tool, input).map(|c| json!({ "file": text(&input["file_path"]), "change": c })) } }
         "Stop" => Signal::TurnEnd { text: Some(text(&m["last_assistant_message"])).filter(|t| !t.is_empty()), background: at_work(&m["background_tasks"]) },
         "StopFailure" => Signal::Error([text(&m["error"]).replace('_', " "), text(&m["error_details"])].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": ")),
         "Interrupt" => Signal::Interrupt,
+        "StatusLine" => Signal::Limits(m["rate_limits"].clone()),
         _ => return None,
     })
 }
 fn copilot(event: &str, m: &Value) -> Option<Signal> {
     Some(match event {
         "userPromptSubmitted" => Signal::TurnStart { text: text(&m["prompt"]) },
-        "preToolUse" if m["toolName"] == "ask_user" => Signal::Prompt { text: Some(text(&m["toolArgs"]["question"])).filter(|t| !t.is_empty()).unwrap_or("It has a question for you".into()), key: None },
-        "notification" if matches!(m["notification_type"].as_str(), Some("permission_prompt" | "elicitation_dialog")) => Signal::Prompt { text: text(&m["message"]), key: None },
+        "preToolUse" if m["toolName"] == "ask_user" => Signal::Prompt { text: Some(text(&m["toolArgs"]["question"])).filter(|t| !t.is_empty()).unwrap_or("It has a question for you".into()), key: None, change: None },
+        "notification" if matches!(m["notification_type"].as_str(), Some("permission_prompt" | "elicitation_dialog")) => Signal::Prompt { text: text(&m["message"]), key: None, change: None },
         "agentStop" => Signal::TurnEnd { text: None, background: 0 },
         "errorOccurred" => Signal::Error(first(&[&m["error"]["message"], &m["error"]])),
         _ => return None,
     })
 }
+
+/// The status line shellBay gives Claude to learn its limits: none when the person has one of their own, which stays.
+fn status_line(exe: &str, url: &str, key: &str, own: bool) -> Option<String> { (!own).then(|| format!("\"{exe}\" --line {url} {key}")) }
+/// Whether the person set a status line for Claude themselves.
+fn own_status_line() -> bool { std::fs::read_to_string(crate::base::home::homes().claude.join("settings.json")).is_ok_and(|t| serde_json::from_str::<Value>(&t).is_ok_and(|v| !v["statusLine"].is_null())) }
 
 /// Listens on this PC only for what agents report about themselves. Each session has its own key.
 pub struct Reports { keys: Arc<Mutex<HashMap<String, String>>>, root: PathBuf, base: String }
@@ -82,6 +88,8 @@ impl Reports {
             let file = dir.join("claude.json");
             let mut settings = json!({ "hooks": CLAUDE.iter().map(|e| (e.to_string(), hook.clone())).collect::<Map<_, _>>() });
             if let Some(on) = goes_on { settings["autoContinueAtUsageLimit"] = on.into() }
+            let exe = std::env::current_exe().map(|e| e.display().to_string()).unwrap_or_default();
+            if let Some(c) = status_line(&exe, &format!("{base}/{id}"), &key, own_status_line()).filter(|_| !exe.is_empty()) { settings["statusLine"] = json!({ "type": "command", "command": c, "padding": 0 }) }
             fs::write(&file, settings.to_string())?;
             return Ok(Hooks { request: None, claude_settings: Some(file.display().to_string()), copilot_plugin: None });
         }
@@ -126,8 +134,8 @@ impl Codex {
         let asks = notice.strip_prefix("Approval requested").map(|t| t.trim_start_matches(':').trim());
         if asks.is_none() { self.last = Some((notice.into(), at)) }
         match asks {
-            Some(t) => Signal::Prompt { text: format!("Allow: {t}"), key: None },
-            None if self.busy => Signal::Prompt { text: notice.into(), key: None }, // while its title says it is working, any alert is a question
+            Some(t) => Signal::Prompt { text: format!("Allow: {t}"), key: None, change: None },
+            None if self.busy => Signal::Prompt { text: notice.into(), key: None, change: None }, // while its title says it is working, any alert is a question
             None => Signal::TurnEnd { text: Some(notice.into()), background: 0 },
         }
     }
@@ -163,6 +171,20 @@ fn codex_is_followed_by_its_title() {
     assert_eq!(last_words("● Should I go on?\n\n C:\\x  Plan: Pro\n────\n❯ "), "Should I go on?");
 }
 
+#[test]
+fn claudes_status_line_says_its_limits() {
+    let l = json!({ "five_hour": { "used_percentage": 18, "resets_at": 1797874200 } });
+    assert!(matches!(claude(&json!({ "hook_event_name": "StatusLine", "rate_limits": l })), Some(Signal::Limits(v)) if v == l));
+    assert!(status_line("C:\\x\\shellbay.exe", "http://127.0.0.1:5/id", "k", false).is_some_and(|c| c.contains("--line") && c.contains("http://127.0.0.1:5/id")));
+    assert_eq!(status_line("C:\\x\\shellbay.exe", "http://127.0.0.1:5/id", "k", true), None, "a status line of the person's own stays");
+}
+#[test]
+fn an_edit_to_allow_comes_with_the_change() {
+    let ask = claude(&json!({ "hook_event_name": "PermissionRequest", "tool_name": "Edit", "tool_input": { "file_path": "C:\\shop\\cart.ts", "old_string": "a", "new_string": "b" } }));
+    match ask { Some(Signal::Prompt { text, change: Some(c), .. }) => { assert_eq!(text, "Allow Edit: C:\\shop\\cart.ts"); assert_eq!(c, json!({ "file": "C:\\shop\\cart.ts", "change": { "edits": [{ "old": "a", "new": "b", "all": false }] } })) } x => panic!("{x:?}") }
+    let bash = claude(&json!({ "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": { "command": "ls" } }));
+    assert!(matches!(bash, Some(Signal::Prompt { change: None, .. })));
+}
 #[test]
 fn only_helpers_keep_claude_at_work_after_its_turn() {
     let after = |tasks: Value| match claude(&json!({ "hook_event_name": "Stop", "last_assistant_message": "Done.", "background_tasks": tasks })) { Some(Signal::TurnEnd { background, .. }) => background, x => panic!("{x:?}") };

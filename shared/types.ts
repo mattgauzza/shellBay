@@ -14,6 +14,12 @@ export type Session = {
   status: Status
   /** The question or error behind the status, when known. */
   note: string
+  /** The note says why it stopped with an error. */
+  failed?: boolean
+  /** The file and what would change in it, while it asks to edit one. */
+  asking?: { file: string; change: import('./bridge.ts').Change } | null
+  /** The plan's limits, as Claude's status line last gave them. */
+  limits?: Record<string, { used_percentage?: number; resets_at?: number | null } | null> | null
   chatId: string | null
   /** Another Claude account than the default one. */
   account?: string | null

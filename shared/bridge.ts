@@ -19,7 +19,7 @@ export type HistoryFilter = { agent: 'claude' | 'codex' | 'copilot' | 'command' 
 export type Moment = { id: number; at: number; items: Hit[] }
 export type Collection = { id: number; name: string; items: Hit[] }
 /** What a window may ask the history. */
-export const HISTORY = ['days', 'read', 'search', 'refresh', 'moments', 'collections', 'save-collection', 'rename-collection', 'add-to-collection', 'drop-from-collection', 'drop-collection', 'storage', 'keep', 'clean', 'save-project', 'move', 'delete'] as const
+export const HISTORY = ['printed', 'days', 'read', 'search', 'refresh', 'moments', 'collections', 'save-collection', 'rename-collection', 'add-to-collection', 'drop-from-collection', 'drop-collection', 'storage', 'keep', 'clean', 'save-project', 'move', 'delete'] as const
 /** What the history keeps. Sizes are in bytes. */
 export type Stored = {
   folder: string; database: number; copies: number; chats: number; began: number
@@ -71,7 +71,7 @@ export type Change = { edits?: { old: string; new: string; all: boolean }[]; who
 /** A connected tool (MCP server). "set" is set up, when the agent does not check that it connects. */
 export type Tool = { name: string; to: string; state: 'on' | 'sign-in' | 'failed' | 'off' | 'set'; note: string }
 /** "mark" is where the chat was summarized, with the summary as its text. */
-export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other' | 'mark' | 'plan' | 'todo'; change?: Change; /** A to-do list. */ items?: { text: string; state: string }[]; /** The agent that sent it, for "other". */ from?: string; text: string; at: number; /** For a command: the tool that ran it, what it is for, and what it printed. */ tool?: string; about?: string; printed?: string; /** A picture you sent, where the agent says it is. */ picture?: string; /** The pictures of a message. */ pictures?: string[] }
+export type Said = { who: 'you' | 'agent' | 'ran' | 'file' | 'other' | 'mark' | 'plan' | 'todo' | 'qa' | 'cmd' | 'error'; change?: Change; /** A to-do list. */ items?: { text: string; state: string }[]; /** The agent that sent it, for "other". */ from?: string; text: string; at: number; /** For a command: the tool that ran it, what it is for, and what it printed. */ tool?: string; about?: string; printed?: string; /** A picture you sent, where the agent says it is. */ picture?: string; /** The pictures of a message. */ pictures?: string[] }
 /** A port on this PC that leads to one on a server. */
 export type Tunnel = { id: string; host: string; port: number; to: string; /** Connects when shellBay starts. */ auto: boolean; state: 'off' | 'connecting' | 'on' | 'waiting' | 'sign-in' | 'changed' | 'failed'; note: string }
 /** An agent that a chat started. */
@@ -151,7 +151,7 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes'] as const
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen'] as const
 /** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]

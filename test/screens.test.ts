@@ -25,6 +25,7 @@ test('a question is read with its choices', () => {
   assert.deepEqual(fruit.choices, [{ number: '1', label: 'Apple', more: 'Choose apple' }, { number: '2', label: 'Pear', more: 'Choose pear' }, { number: '3', label: 'Type something else', more: '' }])
   assert.equal(q('claude', 'the second one').many, true)
   assert.equal(q('claude', '/model sent').at, 4)
+  assert.deepEqual(q('codex', '/model sent').choices[0], { number: '1', label: 'GPT-6.3-Astra', more: 'Our most capable and intuitive model.' }, 'a model and what it is for')
   const codex = q('codex', 'asking')
   assert.deepEqual([codex.about[0], codex.choices.length, codex.choices[2].label], ['Would you like to run the following command?', 3, 'No, and tell Codex what to do differently (esc)'])
   assert.match(codex.choices[1].label, /shellbay-\s*live-probe\.txt','ok'\)"` \(p\)$/)

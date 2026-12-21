@@ -91,7 +91,7 @@ impl Keeper {
         let free = l.state.prompt.is_none() && matches!(l.state.status, Status::NeedsYou | Status::Done | Status::Idle) && !asks(&screen);
         match w.asked {
             None if free => { w.asked = Some(at); l.pty.write(&format!("\x1b[200~{ASK}\x1b[201~")) }
-            Some(_) if free && screen.contains("Continue where you stopped") => { l.resumed += 1; l.pty.write("\r"); self.wait(id, None) }
+            Some(_) if free && screen.contains("Continue where you stopped") => { l.resumed += 1; l.pty.write("\r"); self.waking.remove(id); self.wait(id, None) }
             Some(t) if at - t > 5000 => self.wait(id, None),
             None if at - w.at > TRIES => self.wait(id, None),
             _ => {}

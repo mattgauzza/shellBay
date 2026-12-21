@@ -13,11 +13,11 @@ export function AgentPage({ session: s, text, onTerminal }: { session: Session; 
   }
   return (
     <section className="agent-page" aria-label={`${agentName(s)} shows`}>
-      <pre ref={box} tabIndex={0} onKeyDown={keys}>{text}</pre>
+      <pre ref={box} tabIndex={0} onKeyDown={keys} onPaste={(e) => { const t = e.clipboardData.getData('text'); if (t) { e.preventDefault(); press(`\x1b[200~${t.replace(/\r?\n/g, '\r')}\x1b[201~`) } }}>{text}</pre>
       <footer>
         <button onClick={() => press('\x1b')}>Close</button>
         {/←\/→/.test(text) && <><button aria-label="Previous tab" title="Previous tab" onClick={() => press('\x1b[D')}>‹</button><button aria-label="Next tab" title="Next tab" onClick={() => press('\x1b[C')}>›</button></>}
-        <span>Arrow keys and Enter work here</span><button className="link" onClick={onTerminal}>Open the terminal</button>
+        <span>Arrow keys, Enter and Ctrl+V work here</span><button className="link" onClick={onTerminal}>Open the terminal</button>
       </footer>
     </section>
   )
