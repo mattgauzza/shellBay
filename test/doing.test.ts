@@ -63,3 +63,12 @@ test("what Claude is writing shows before its message is saved", async () => {
   assert.equal(draftOf('claude', screen(said)), null, 'the dot is lit')
   assert.equal(draftOf('claude', screen(said.map((r) => r.replace('● Calling', '  Calling')))), null, 'the dot is dark')
 })
+
+test("a new Codex mode sent while it works starts with the next message, and shellBay says so", async () => {
+  const { modeWaits } = await import('../ui/agentScreen.ts')
+  assert.equal(modeWaits('codex', '/permissions', 'working'), true)
+  assert.equal(modeWaits('codex', '/permissions', 'needs-you'), true, 'it asks for approval within the task')
+  assert.equal(modeWaits('codex', '/permissions', 'idle'), false, 'no task runs, so it starts now')
+  assert.equal(modeWaits('codex', 'what permissions do you have?', 'working'), false, 'only the command')
+  assert.equal(modeWaits('claude', '/permissions', 'working'), false, "Claude's command is about rules, not a mode")
+})

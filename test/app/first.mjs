@@ -123,7 +123,7 @@ test('clicking a chat that ended continues it, and says it is loading', async ()
     // ending shellBay is not the session failing, and what was on screen goes on by itself
     p.close(); app.killTree(); await endKeeper(home)
     app = await launch(home); p = await app.page()
-    await until('it to go on by itself', async () => /CONTINUED/.test(await screen(p).catch(() => '')))
+    await until('it to go on by itself', async () => /CONTINUED/.test(await screen(p).catch(() => ''))).catch(async (e) => { throw new Error(`${e.message} | page: ${(await p.text().catch(() => '')).slice(0, 600)} | terminal: ${(await screen(p).catch((x) => String(x))).trim().slice(-400)}`) })
     assert.match(await p.eval(`return document.querySelector('[data-session="${other}"]').innerText`), /Interrupted/)
     await row(p, other); await sleep(800)
     assert.match(await p.text(), /Run again/, 'a command is never run again by a click')

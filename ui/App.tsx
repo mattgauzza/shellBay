@@ -90,7 +90,8 @@ export function App({ info }: { info: Info }) {
   const [installed, setInstalled] = useState<Record<string, boolean>>({})
   useEffect(() => { if (!alone) void bay.installed().then(setInstalled, () => {}) }, [])
 
-  useEffect(() => { if (!alone && now) localStorage.setItem(pickedKey(info), now.id) }, [now?.id])
+  // only what you picked is remembered. While the one you had open is still being opened again, another stands in for it, and that is not kept
+  useEffect(() => { if (!alone && picked) localStorage.setItem(pickedKey(info), picked) }, [picked])
   useEffect(() => { document.title = now ? `${now.title} - shellBay` : 'shellBay' }, [now?.title])
   useEffect(() => { localStorage.setItem('narrow', narrow ? '1' : '0') }, [narrow])
   useEffect(() => { localStorage.setItem('width', String(width)) }, [width])

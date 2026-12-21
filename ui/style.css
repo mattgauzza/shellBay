@@ -502,6 +502,7 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .composer .go rect { fill: currentColor }
 .composer.dropping > div:not(.suggest) { border: 1px dashed var(--blue); background: color-mix(in srgb, var(--blue) 12%, var(--page)) }
 .composer > p { padding: 0 8px 8px; color: var(--amber); font-size: 13px }
+.composer > p.later { color: var(--soft) }
 .composer > footer { display: flex; align-items: center; gap: 2px; padding: 6px 2px 0; color: var(--soft); font-size: 13px; white-space: nowrap }
 .composer > footer button { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 26px; padding: 0 8px; border: 0; border-radius: 6px; color: var(--soft); overflow: hidden; text-overflow: ellipsis }
 .composer > footer button:hover:enabled { background: var(--on); color: var(--text) }
@@ -943,6 +944,7 @@ dialog.renew .buttons { display: flex; justify-content: flex-end; gap: 8px }
 .reading-view article.you pre.ran-here { margin: 8px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--term); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere }
 .reading-view article.you button.tag { font: inherit; padding: 0 }
 .reading-view { position: relative }
+.reading-view .quote-it.below { transform: translate(-50%, 0) }
 .reading-view .quote-it { position: absolute; z-index: 5; transform: translate(-50%, -100%); padding: 4px 12px; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .25) }
 .reading-view article.you .tag.quote { font-weight: 600 }
 .reading-view blockquote.quoted { margin: 6px 0 0; padding: 8px 12px; border-left: 3px solid var(--edge); background: var(--page); color: var(--soft); border-radius: 0 6px 6px 0; font-size: .92em; max-height: 9.5em; overflow-y: auto; white-space: pre-wrap }
@@ -1026,6 +1028,7 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .at-work { flex-wrap: wrap }
 .at-work .doing-what::before { content: '·'; margin: 0 6px 0 2px }
 .at-work .doing-step { display: flex; flex-basis: 100%; align-items: center; gap: 8px; min-width: 0; margin: 4px 0 0 40px; font-size: 13px }
+.at-work .doing-step .what { flex: none; white-space: nowrap }
 .at-work .doing-step code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font: 12.5px 'Cascadia Mono', Consolas, monospace; color: var(--text) }
 /* messages that wait, on the terminal */
 .waiting-strip { flex: none; display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 32px; padding: 5px 14px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--amber) 10%, var(--page)); font-size: 13px }
@@ -1073,10 +1076,11 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 /* a web link's copy button, shown while the pointer is on the link */
 .weblink { white-space: nowrap }
 .weblink > a { white-space: normal }
-.weblink .copy-link { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 3px; padding: 0; vertical-align: -5px; border: 0; border-radius: 5px; background: none; color: var(--soft); opacity: 0 }
+.copyable:hover .copy-link, .copyable .copy-link:focus-visible, .copyable .copy-link.done { opacity: 1 }
+.weblink .copy-link, .copyable .copy-link { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 3px; padding: 0; vertical-align: -5px; border: 0; border-radius: 5px; background: none; color: var(--soft); opacity: 0 }
 .weblink:hover .copy-link, .weblink .copy-link:focus-visible, .weblink .copy-link.done { opacity: 1 }
-.weblink .copy-link:hover { background: var(--side); color: var(--text) }
-.weblink .copy-link svg { width: 15px; height: 15px }
+.weblink .copy-link:hover, .copyable .copy-link:hover { background: var(--side); color: var(--text) }
+.weblink .copy-link svg, .copyable .copy-link svg { width: 15px; height: 15px }
 /* a picture in your message shows where you put it */
 .reading-view article.you > .asis > .picture { display: block; margin: 8px 0; max-width: 100% }
 .reading-view article.you > .asis > .picture:first-child { margin-top: 2px }

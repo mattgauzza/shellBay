@@ -1,4 +1,4 @@
-import type { Doing } from './agentScreen.ts'
+import { modeWaits, type Doing } from './agentScreen.ts'
 import { FILE, whereAre } from './where.ts'
 import { useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import type { Said } from '../shared/bridge.ts'
@@ -62,7 +62,7 @@ const RUNS: Record<string, string> = { Bash: 'Running a command', PowerShell: 'R
 function Working({ from, helping, doing }: { from: number | null; helping?: Helping; doing?: Doing | null }) {
   const [, again] = useState(0)
   useEffect(() => { const t = setInterval(() => again((n) => n + 1), 1000); return () => clearInterval(t) }, [])
-  return <p className="at-work" role="status"><svg className="lap" viewBox="6 0 35 20" aria-hidden="true"><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /></svg>Working{from !== null && <time>{since(from)}</time>}{doing?.thinking && <span className="doing-what">Thinking</span>}{doing?.tokens && <span className="doing-what">{doing.tokens}</span>}<Helpers h={helping} />{doing?.step && <span className="doing-step"><i className="spin" />{RUNS[doing.step.tool] ?? doing.step.tool}{doing.step.about && <>: <code>{doing.step.about}</code></>}</span>}</p>
+  return <p className="at-work" role="status"><svg className="lap" viewBox="6 0 35 20" aria-hidden="true"><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /></svg>Working{from !== null && <time>{since(from)}</time>}{doing?.thinking && <span className="doing-what">Thinking</span>}{doing?.tokens && <span className="doing-what">{doing.tokens}</span>}<Helpers h={helping} />{doing?.step && <span className="doing-step"><i className="spin" /><span className="what">{RUNS[doing.step.tool] ?? doing.step.tool}{doing.step.about && ':'}</span>{doing.step.about && <><code>{doing.step.about}</code></>}</span>}</p>
 }
 
 /** The agents it started that are still at work, and a way to see them. */
@@ -97,6 +97,9 @@ type Props = { session: Session; branch: string | null; /** It was asked to cont
 export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, onReview, helping, onUsage, others, onRewind, onError }: Props) {
   const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [wrong, setWrong] = useState(''), [odd, setOdd] = useState(false), [at, setAt] = useState(draft.length)
   const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), marks = useRef<HTMLDivElement>(null), alive = useRef(true)
+  // a new mode chosen while Codex works, which it takes from the next message
+  const [modeLater, setModeLater] = useState(false)
+  useEffect(() => { if (s.status !== 'working' && s.status !== 'needs-you') setModeLater(false) }, [s.status])
   const [files, setFiles] = useState<Attached[]>(was?.files ?? []), filesNow = useRef(files); filesNow.current = files
   const { sent, setSent, busy } = usePostbox(s.id)
   // the last words of its that are saved, so what it is writing shows only until they are
@@ -146,7 +149,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   const edit = (m: Sent) => { drop(m); setDraft((d) => (d.trim() ? `${m.text}\n${d}` : m.text)); setFiles((l) => [...l, ...(m.files ?? []).filter((a) => !l.some((x) => x.tag === a.tag))]); field.current?.focus() }
 
   const can = (!!draft.trim() || pictures > 0) && (!next || holds) && !busy && !lost && !now.question && !odd && (!ended || !!onWake)
-  const post = (text: string, files: Attached[] = []) => { setWrong(''); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting', files }]); if (ended && !starting) { wakingUp(s.id); onWake!() } }
+  const post = (text: string, files: Attached[] = []) => { setWrong(''); if (modeWaits(s.agent, text, s.status)) setModeLater(true); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting', files }]); if (ended && !starting) { wakingUp(s.id); onWake!() } }
   const send = () => { if (can) { post(draft.trim(), stillIn(draft, files)); setDraft(''); setFiles([]); setAt(0) } }
   const goes = useRef<number | null>(null)
   const swap = (text: string, from: number, to: number) => {
@@ -228,6 +231,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
       </>}
       foot={<div className={`composer ${dropping ? 'dropping' : ''}`}>
         {hints.list && <Suggestions list={hints.list} mark={Math.min(hints.mark, Math.max(0, hints.list.length - 1))} wait={hints.wait} onMark={hints.setMark} onTake={(p) => { hints.take(p); field.current?.focus() }} onAway={hints.shut} />}
+        {modeLater && !wrong && <p className="later" role="status">{name} keeps the permissions this task began with. The new ones start with your next message.</p>}
         {wrong && <p role="alert">{wrong} {now.box && !onlyPictures(now.box) ? <button className="link" title={`Empty ${name}'s box`} onClick={() => { bay.write(s.id, '\x15'.repeat(now.box!.split('\n').length)); setWrong(''); field.current?.focus() }}>Clear it</button> : <button className="link" onClick={onTerminal}>Open the terminal</button>}</p>}
         <div onClick={(e) => { if (e.target === e.currentTarget) field.current?.focus() }}>
           {pictures > 0 && <em>{pictures === 1 ? '1 picture' : `${pictures} pictures`} added<button className="link" title={`Take ${pictures === 1 ? 'it' : 'them'} out of ${name}'s box`} onClick={() => { bay.write(s.id, '\x15'); field.current?.focus() }}>Remove</button></em>}

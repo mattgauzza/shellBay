@@ -32,7 +32,8 @@ test('an agent with a newer version is told about, and updated from Settings', a
     await p.eval(`[...document.querySelectorAll('#agent-updates button')].find(b=>b.innerText.trim()==='Update Auggie').click()`)
     await until('the newest version', async () => new RegExp(`Auggie ${newest.replaceAll('.', '\\.')}\\s+This is the newest version\\.`).test(await text('#agent-updates')), 120_000)
     // the notification goes once it is installed
-    assert.ok(!/Auggie/.test(await p.eval(`return localStorage.getItem('news')`)))
+    // the bell learns of it with the next list of agents, a moment after Settings does
+    await until('the notification to go', async () => !/Auggie/.test(await p.eval(`return localStorage.getItem('news')`)), 10_000)
     assert.equal(await p.eval(`return await bay.agentAuto()`), false)
     assert.equal(await p.eval(`return await bay.agentAuto(true)`), true)
   } finally {

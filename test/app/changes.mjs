@@ -67,6 +67,8 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     // what it is doing right now is read from its screen, before its file says so
     const work = () => p.eval(`return document.querySelector('.at-work')?.innerText??'none'`)
     await until('the step it runs', async () => /Working[\s\S]*2\.3k tokens[\s\S]*Running a command:\s*npm test -- cart/.test(await work())).catch(async (e) => { throw new Error(`${e.message} | it says: ${await work()}`) })
+    // a long command is cut short, and what it does stays on one line beside it
+    assert.ok(await p.eval(`const s=document.querySelector('.at-work .doing-step'),c=s.querySelector('code');c.textContent='empirical memory query --match "a long search that goes on and on" '.repeat(6);const h=[...s.childNodes].find((n)=>n.nodeType===1&&n.tagName!=='CODE'&&n.tagName!=='I')??null;await new Promise((r)=>setTimeout(r,30));const r=document.createRange();r.setStart(s,1);r.setEnd(s,1);const lines=h?h.getClientRects().length:new Set([...s.childNodes].filter((n)=>n.nodeType===3).flatMap((n)=>{const q=document.createRange();q.selectNodeContents(n);return [...q.getClientRects()].map((x)=>Math.round(x.top))})).size;return lines===1&&c.scrollWidth>c.clientWidth`), 'what it does stays on one line')
     await p.shot(path.join(shots, 'chat-doing.png'))
     await send('and the tax')
     await until('it waiting', async () => /and the tax\s*Waits until Claude is done working, then goes by itself\.\s*Send now\s*Edit\s*Remove/.test(await page()))

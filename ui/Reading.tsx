@@ -69,11 +69,13 @@ const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric
 
 const pic = (d: ReactNode) => <svg viewBox="0 0 16 16" aria-hidden>{d}</svg>
 /** Copies a link's address, which is hard to select by hand. */
-function CopyLink({ href }: { href: string }) {
+function CopyLink({ href, what = 'link' }: { href: string; what?: string }) {
   const [done, setDone] = useState(false)
   useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(false), 1500); return () => clearTimeout(t) }, [done])
-  return <button className={`copy-link ${done ? 'done' : ''}`} aria-label={done ? 'Copied' : 'Copy link'} title={done ? 'Copied' : `Copy ${href}`} onClick={() => { bay.copy(href); setDone(true) }}>{done ? TICK : COPY}</button>
+  return <button className={`copy-link ${done ? 'done' : ''}`} aria-label={done ? 'Copied' : `Copy ${what}`} title={done ? 'Copied' : `Copy ${href}`} onClick={() => { bay.copy(href); setDone(true) }}>{done ? TICK : COPY}</button>
 }
+/** A short code in an answer, such as a sign-in code, a command or a name, is copied without selecting it. */
+const copyable = (t: string) => t.trim().length > 0 && t.length <= 200 && !t.includes('\n')
 const TICK = pic(<path d="M3.5 8.5l3 3 6-7" />)
 const COPY = pic(<><rect x="5.500" y="5.500" width="8" height="8" rx="1.500" /><path d="M10.500 5.500v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>)
 const PIN = pic(<path d="M5.500 2.500h5M6.500 2.500v4L4 9.500h8l-2.500-3v-4M8 9.500v4.500" />)
@@ -153,20 +155,28 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     return () => o.disconnect()
   }, [])
   // words picked in an answer can be quoted
-  const [picked, setPicked] = useState<{ text: string; x: number; y: number } | null>(null), view = useRef<HTMLDivElement>(null)
+  const held = useRef(false), [picked, setPicked] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null), view = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!onQuote) return
+    // while the mouse is held to pick words, the button waits until it is let go
+    const down = (e: MouseEvent) => { if (e.button === 0 && !(e.target as Element).closest?.('.quote-it')) { held.current = true; setPicked(null) } }
+    const up = () => { held.current = false; look() }
     const look = () => {
+      if (held.current) return
       const sel = getSelection(), text = sel && !sel.isCollapsed ? sel.toString().trim() : ''
       const node = sel?.anchorNode, inAnswer = node && (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest('.reading-view article.agent, .reading-view section.change')
       if (!text || !inAnswer || !view.current?.contains(inAnswer) || !sel!.rangeCount) { setPicked(null); return }
       const r = sel!.getRangeAt(0).getBoundingClientRect(), box = view.current.getBoundingClientRect()
       // a part of a change says which file it is in
       const file = (inAnswer as HTMLElement).dataset.file
-      setPicked({ text: file ? `In ${file}:\n${text}` : text, x: Math.min(Math.max(r.left + r.width / 2 - box.left, 40), box.width - 40), y: Math.max(r.top - box.top - 6, 30) })
+      // above the words when there is room, else under them: never on them
+      const below = r.top - box.top < 44
+      setPicked({ text: file ? `In ${file}:\n${text}` : text, x: Math.min(Math.max(r.left + r.width / 2 - box.left, 40), box.width - 40), y: below ? r.bottom - box.top + 6 : r.top - box.top - 6, below })
     }
     document.addEventListener('selectionchange', look)
-    return () => document.removeEventListener('selectionchange', look)
+    document.addEventListener('mousedown', down, true)
+    document.addEventListener('mouseup', up, true)
+    return () => { document.removeEventListener('selectionchange', look); document.removeEventListener('mousedown', down, true); document.removeEventListener('mouseup', up, true) }
   }, [onQuote])
   const toEndButton = <button className="to-end" aria-label="Go to the end" title="Go to the end" onClick={() => toEnd()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v9.500M4 8.500l4 4 4-4" /></svg></button>
   const toEnd = () => { const b = box.current; if (b) { atEnd.current = true; setAway(false); b.scrollTop = b.scrollHeight } }
@@ -186,11 +196,11 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     // a file on this PC, also written as file:///M:/…
     return href && onFile && (/^file:\/\/\//i.test(href) || !/^[a-z][a-z0-9+.-]+:|^#/i.test(href)) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
   }
-  const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => !className && onFile && typeof children === 'string' && !children.includes('\n') && wholeFile(children) ? <button className="link code-file" title={`Open ${children.trim()}`} onClick={() => onFile(children.trim())}><code>{children}</code></button> : <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
+  const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => !className && onFile && typeof children === 'string' && !children.includes('\n') && wholeFile(children) ? <button className="link code-file" title={`Open ${children.trim()}`} onClick={() => onFile(children.trim())}><code>{children}</code></button> : !className && typeof children === 'string' && copyable(children) ? <span className="copyable"><code>{children}</code><CopyLink href={children} what="it" /></span> : <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
   const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{t}</Markdown>
   return (
     <div className="reading-view" ref={view} onKeyDownCapture={(e) => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); if (!finding) fromHere.current = document.activeElement as HTMLElement | null; setFinding((n) => n + 1) } }}>
-      {picked && onQuote && <button className="quote-it main" style={{ left: picked.x, top: picked.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { onQuote(picked.text); getSelection()?.removeAllRanges(); setPicked(null) }}>Quote</button>}
+      {picked && onQuote && <button className={`quote-it main ${picked.below ? 'below' : ''}`} style={{ left: picked.x, top: picked.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { onQuote(picked.text); getSelection()?.removeAllRanges(); setPicked(null) }}>Quote</button>}
       {finding > 0 && <Find within={pages} again={`${all.length} ${last?.said.length ?? 0} ${earlier.length}`} asked={finding} more={first > 0} onClose={() => { setFinding(0); fromHere.current?.focus() }} />}
       {!bare && <header><b>{title}</b>{children}</header>}
       {pins.length > 0 && (

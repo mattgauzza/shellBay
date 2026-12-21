@@ -187,3 +187,7 @@ export function planOf(agent: Session['agent'], s: Screen): { used: number; coun
   for (const r of [...s.rows].reverse()) { const m = /Plan:\s*([\d,]+)\/([\d,]+)\s*\((\d+(?:\.\d+)?)% used\)/.exec(r.text); if (m) return { used: Number(m[3]), count: `${m[1]} of ${m[2]}` } }
   return null
 }
+
+/** Codex keeps the permissions a task began with until that task ends: a new mode chosen while it works starts with the next message. */
+export const modeWaits = (agent: Session['agent'], text: string, status: Session['status']): boolean =>
+  agent === 'codex' && /^\/permissions\s*$/.test(text.trim()) && (status === 'working' || status === 'needs-you')
