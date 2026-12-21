@@ -227,19 +227,40 @@ fn visible_bounds(saved: Option<Box2>, usual: (i32, i32), least: (i32, i32), scr
     if there.is_some() { Box2 { x: b.x, y: b.y, width: w, height: h } } else { Box2 { x: s.x + (s.width - w) / 2, y: s.y + (s.height - h) / 2, width: w, height: h } }
 }
 
+/// What the browser's menu offers that has no place in shellBay.
+const BROWSER_ITEMS: &[&str] = &["back", "forward", "reload", "saveAs", "print", "createQrCode", "inspectElement", "share", "webCapture", "writingDirection", "openLinkInNewWindow", "saveImageAs", "copyImage", "copyImageLocation", "copyLinkToClipboard"];
 /// Turns off what makes a page behave like a browser: its menu and shortcuts, and asking for the camera and the like.
 fn harden(win: &WebviewWindow) {
-    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ExecuteScriptCompletedHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler};
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, ContextMenuRequestedEventHandler, ExecuteScriptCompletedHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler};
     use windows_core::Interface;
     let _ = win.with_webview(|w| unsafe {
         let Ok(core) = w.controller().CoreWebView2() else { return };
         if let Ok(s) = core.Settings() {
-            let _ = s.SetAreDefaultContextMenusEnabled(false);
             let _ = s.SetIsStatusBarEnabled(false);
             let _ = s.SetIsZoomControlEnabled(false);
             if let Ok(s) = s.cast::<ICoreWebView2Settings3>() { let _ = s.SetAreBrowserAcceleratorKeysEnabled(false); }
         }
         let mut token = 0;
+        // the browser's own menu only where text is typed, for its spelling suggestions, and without what makes it a browser.
+        // Everywhere else shellBay draws its own menus
+        if let Ok(c) = core.cast::<ICoreWebView2_11>() {
+            let _ = c.add_ContextMenuRequested(&ContextMenuRequestedEventHandler::create(Box::new(|_, a| {
+                let Some(a) = a else { return Ok(()) };
+                let mut editable = windows_core::BOOL(0);
+                if a.ContextMenuTarget().and_then(|t| t.IsEditable(&mut editable)).is_err() || !editable.as_bool() { return a.SetHandled(true) }
+                if let Ok(items) = a.MenuItems() {
+                    let mut n = 0;
+                    let _ = items.Count(&mut n);
+                    for i in (0..n).rev() {
+                        let Ok(item) = items.GetValueAtIndex(i) else { continue };
+                        let mut name = windows_core::PWSTR::null();
+                        if item.Name(&mut name).is_err() { continue }
+                        if BROWSER_ITEMS.contains(&webview2_com::take_pwstr(name).as_str()) { let _ = items.RemoveValueAtIndex(i); }
+                    }
+                }
+                Ok(())
+            })), &mut token);
+        }
         let _ = core.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(|_, a| a.map_or(Ok(()), |a| a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)))), &mut token);
         // a page that stops working comes back by itself; the sessions are not affected
         // a page is not told where a dropped file is. It hands the files over, and is told where they are

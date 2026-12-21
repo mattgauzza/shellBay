@@ -162,15 +162,21 @@ export function doingOf(agent: Session['agent'], s: Screen): Doing | null {
 }
 
 /** The words Claude is writing now, as its screen shows them before its message is saved. Null when its last block is a step, or it is not working. */
+// a step Claude is running, as it writes it while it runs: "Calling claude-in-chrome 2 times… (ctrl+o to expand)"
+const TOOL_LINE = /^\s*(?:[●⏺]\s+)?Calling\s|\(ctrl\+o to expand\)\s*$/
+
 export function draftOf(agent: Session['agent'], s: Screen): string | null {
   if (agent !== 'claude') return null
   const rows = s.rows.map((r) => r.text), at = rows.findLastIndex((t) => STATUS.test(t))
   if (at < 0) return null
   // the last block that begins with ● above the status line
   const start = rows.slice(0, at).findLastIndex((t) => /^\s*[●⏺]\s/.test(t))
-  if (start < 0 || STEP.test(rows[start]) || /^\s*[●⏺]\s+[A-Z][A-Za-z]+\(/.test(rows[start])) return null
+  if (start < 0 || STEP.test(rows[start]) || /^\s*[●⏺]\s+[A-Z][A-Za-z]+\(/.test(rows[start]) || TOOL_LINE.test(rows[start])) return null
   const lines = [rows[start].replace(/^\s*[●⏺]\s+/, '')]
-  for (let i = start + 1; i < at && /^\s{2}\S/.test(rows[i]) && !/^\s*⎿/.test(rows[i]); i++) lines.push(rows[i].trim())
+  let i = start + 1
+  for (; i < at && /^\s{2}\S/.test(rows[i]) && !/^\s*⎿/.test(rows[i]); i++) lines.push(rows[i].trim())
+  // the words are the last thing above the status line. A step whose dot has blinked off still sits below them
+  if (rows.slice(i, at).some((r) => r.trim())) return null
   const text = lines.join(' ').replace(/\s+/g, ' ').trim()
   return text || null
 }

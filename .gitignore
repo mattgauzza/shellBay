@@ -7,3 +7,6 @@ release/
 .claude/
 release-next/
 target/
+
+# media review verdicts, kept locally
+.visual-review/

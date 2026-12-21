@@ -2,17 +2,11 @@ import { useEffect, useState } from 'react'
 import { Menu } from './Menu.tsx'
 
 type Item = [string, () => void]
-/** What right-clicking offers where nothing else in shellBay has a menu of its own: on a link, on chosen words, in a box you type in. */
+/** What right-clicking offers where nothing else in shellBay has a menu of its own: on a link and on chosen words. A box you type in has the browser's own. */
 export function itemsAt(target: Element, chosen: string): Item[] {
   const box = target.closest('textarea, input:not([type=checkbox]):not([type=radio]):not([type=button])') as HTMLTextAreaElement | HTMLInputElement | null
-  if (box && !box.readOnly && !box.disabled) {
-    const some = box.selectionStart !== box.selectionEnd
-    return [
-      ...(some ? [['Cut', () => { bay.copy(box.value.slice(box.selectionStart!, box.selectionEnd!)); box.focus(); document.execCommand('delete') }], ['Copy', () => bay.copy(box.value.slice(box.selectionStart!, box.selectionEnd!))]] as Item[] : []),
-      ['Paste', () => void bay.paste().then((t) => { if (t) { box.focus(); document.execCommand('insertText', false, t) } })],
-      ['Select all', () => { box.focus(); box.select() }],
-    ]
-  }
+  // a box you type in has the browser's own menu, which knows the spelling
+  if (box && !box.readOnly && !box.disabled) return []
   const link = (target.closest('a[href]') as HTMLAnchorElement | null)?.getAttribute('href'), said = target.closest('.reading-view article')
   const words = said?.querySelector(':scope > :not(footer)') ? [...said.children].filter((c) => c.tagName !== 'FOOTER').map((c) => (c as HTMLElement).innerText).join('\n\n').trim() : ''
   return [
@@ -22,7 +16,7 @@ export function itemsAt(target: Element, chosen: string): Item[] {
   ]
 }
 
-/** The window turns off the browser's own right-click menu, so this stands in for it. */
+/** The window shows the browser's own right-click menu only in boxes you type in, so this stands in for it elsewhere. */
 export function TextMenu() {
   const [at, setAt] = useState<{ x: number; y: number; items: Item[] } | null>(null)
   useEffect(() => {

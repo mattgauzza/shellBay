@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { endKeeper, launch, newHome, until } from './drive.mjs'
+import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
 
 const shots = process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots')
 const ID = '00000002-0000-4000-8000-000000000000'
@@ -104,6 +104,8 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     await until('the text in its box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return [...Array(12)].some((_,y)=>/> half typed/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
     await send('the real one')
     await until('why it did not go', async () => /box already has text that was not sent: “half typed”/.test(await page()))
+    // the button comes once the box has been read again after the send
+    await until('the button to clear it', () => p.eval(`return [...document.querySelectorAll('.composer button')].some((b)=>b.innerText.trim()==='Clear it')`))
     await click('Clear it', '.composer')
     await until('the box empty', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return ![...Array(12)].some((_,y)=>/half typed/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
     await until('the message back in the field', async () => /the real one/.test(await field()))
@@ -126,6 +128,8 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     await until('its plan ring', () => p.eval(`return !!document.querySelector('.composer .limits .ring.some')`))
     await p.eval(`document.querySelector('.composer .limits .ring').click()`)
     await until('its limits', () => p.eval(`return /Plan usage limits · Claude[\\s\\S]*5-hour limit[\\s\\S]*Resets at[\\s\\S]*18%[\\s\\S]*Weekly · all models[\\s\\S]*79%/.test(document.querySelector('.limits-card')?.innerText??'')`))
+    // each bar is filled as far as it is used, from the left
+    assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.limits-card .limit')].map((l)=>{const b=l.querySelector('.meter').getBoundingClientRect(),i=l.querySelector('.meter i').getBoundingClientRect();return [Math.round((i.width/b.width)*100),Math.round(i.left-b.left),getComputedStyle(l.querySelector('.meter')).webkitAppRegion||'none']})`), [[18, 0, 'none'], [79, 0, 'none']])
     await p.shot(path.join(shots, 'chat-limits.png'))
     await p.key('Escape')
     await until('the card closed', () => p.eval(`return !document.querySelector('.limits-card')`))
@@ -135,9 +139,16 @@ test('What the agent changed shows in the chat and can be undone, and a message 
       for(let n=20;n<=words.length;n++){set.call(f,words.slice(0,n));f.dispatchEvent(new Event('input',{bubbles:true}));await new Promise((r)=>requestAnimationFrame(r));if(f.scrollHeight!==m.scrollHeight||f.scrollTop!==m.scrollTop)off.push(n)}
       set.call(f,'');f.dispatchEvent(new Event('input',{bubbles:true}));return [f.clientWidth-m.clientWidth,off]`), [0, []])
 
-    // right-clicking the message box gives what a box you type in has
-    assert.deepEqual(await p.eval(`const el=document.querySelector('.composer textarea'),r=el.getBoundingClientRect();el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left+5,clientY:r.top+5}));await new Promise((r)=>setTimeout(r,50));return [...document.querySelectorAll('.file-menu button')].map((b)=>b.textContent)`), ['Paste', 'Select all'])
-    await p.key('Escape')
+    // what is typed and not sent is there again after shellBay closes and opens
+    await put('half a thought')
+    await sleep(800)
+    await p.eval(`location.reload()`)
+    await until('the box again', () => p.eval(`return !!document.querySelector('.composer textarea')`), 20000)
+    await until('the draft back', async () => (await field()) === 'half a thought')
+    await p.eval(`const t=document.querySelector('.composer textarea'),set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+
+    // right-clicking the message box leaves it to the browser's own menu, which has the spelling suggestions
+    assert.equal(await p.eval(`const el=document.querySelector('.composer textarea'),r=el.getBoundingClientRect(),e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left+5,clientY:r.top+5});el.dispatchEvent(e);await new Promise((r)=>setTimeout(r,50));return [e.defaultPrevented,document.querySelectorAll('.file-menu').length].join()`), 'false,0')
 
     // a long output shows its beginning, and all of it when asked
     await send('long out')

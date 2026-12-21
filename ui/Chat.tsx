@@ -21,7 +21,22 @@ import { useUsed } from './Usage.tsx'
 import { EFFORTS, MODES, useSuggest, type Other } from './useSuggest.tsx'
 
 /** What was typed and not sent, and what the chat does not show yet. Kept while another session is on screen. */
-const kept = new Map<string, { draft: string; files?: Attached[] }>()
+type Draft = { draft: string; files?: Attached[] }
+// what is typed in each chat and not sent yet. It is kept when shellBay closes, so it is there when it opens again
+const DRAFTS = 'drafts', DRAFTS_KEPT = 100
+const kept = new Map<string, Draft>((() => { try { return Object.entries(JSON.parse(localStorage.getItem(DRAFTS) ?? '{}') as Record<string, Draft>) } catch { return [] } })())
+let saving: ReturnType<typeof setTimeout> | undefined
+const saveDrafts = () => { clearTimeout(saving); saving = undefined; try { localStorage.setItem(DRAFTS, JSON.stringify(Object.fromEntries([...kept].slice(-DRAFTS_KEPT)))) } catch { /* full: it stays for this time */ } }
+addEventListener('pagehide', () => { if (saving) saveDrafts() })
+function keep(id: string, d: Draft) {
+  const was = kept.get(id)
+  if (was?.draft === d.draft && was.files === d.files) return
+  // the latest last, so the oldest are left out when there are too many
+  kept.delete(id)
+  if (d.draft.trim() || d.files?.length) kept.set(id, d)
+  if (!was && !kept.has(id)) return
+  clearTimeout(saving); saving = setTimeout(saveDrafts, 400)
+}
 /** A copy of a pasted or dropped file, where the agent can read it. */
 async function keepOne(f: File) {
   if (f.size > 50 << 20) throw new Error(`${f.name} is larger than 50 MB. Use the plus button to choose it instead.`)
@@ -32,7 +47,7 @@ async function keepOne(f: File) {
 }
 const ADD = 'shellbay-add'
 /** Puts text into the message of a chat that is not on screen yet, such as one that is starting. */
-export const startWith = (id: string, text: string) => kept.set(id, { draft: text })
+export const startWith = (id: string, text: string) => keep(id, { draft: text })
 /** Puts text into the message of a chat on screen. */
 export const addToMessage = (id: string, text: string) => window.dispatchEvent(new CustomEvent(ADD, { detail: { id, text } }))
 
@@ -86,7 +101,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   const { sent, setSent, busy } = usePostbox(s.id)
   // the last words of its that are saved, so what it is writing shows only until they are
   const [saidLast, setSaidLast] = useState('')
-  kept.set(s.id, { draft, files })
+  keep(s.id, { draft, files })
   const working = !ended && (s.status === 'working' || s.status === 'quiet'), listens = now.box !== null, pictures = now.box && onlyPictures(now.box) ? now.box.match(/\[/g)!.length : 0
 
   // an older keeper does not say when the work began, so what was seen here counts.

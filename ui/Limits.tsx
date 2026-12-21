@@ -26,7 +26,7 @@ export function Limits({ limits, who, onAll }: { limits: Limit[]; who: string; o
           {limits.map((l) => (
             <div key={l.name} className="limit">
               <div><b>{l.name}</b><span>{l.count ?? (l.resets ? `Resets at ${when(l.resets)}` : '')}</span><span>{Math.round(l.used)}%</span></div>
-              <div className={`bar ${level(l.used)}`}><i style={{ width: `${Math.min(100, l.used)}%` }} /></div>
+              <div className={`meter ${level(l.used)}`}><i style={{ width: `${Math.min(100, l.used)}%` }} /></div>
             </div>
           ))}
         </section>

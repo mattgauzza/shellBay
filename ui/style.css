@@ -1060,16 +1060,16 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .limits .ring svg { width: 18px; height: 18px; transform: rotate(-90deg) }
 .limits .ring circle { fill: none; stroke-width: 2.5; stroke: var(--line) }
 .limits .ring circle + circle { stroke: var(--blue, #4c8dff); stroke-linecap: round }
-.limits .ring.some circle + circle, .limits .bar.some i { stroke: var(--amber); background: var(--amber) }
-.limits .ring.high circle + circle, .limits .bar.high i { stroke: var(--red, #e5484d); background: var(--red, #e5484d) }
+.limits .ring.some circle + circle, .limits .meter.some i { stroke: var(--amber); background: var(--amber) }
+.limits .ring.high circle + circle, .limits .meter.high i { stroke: var(--red, #e5484d); background: var(--red, #e5484d) }
 .limits-card { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 20; width: 340px; padding: 14px 16px; border: 1px solid var(--edge); border-radius: 14px; background: var(--side); box-shadow: 0 10px 30px rgb(0 0 0 / .35); text-align: left }
 .limits-card header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; color: var(--soft); font-size: 13px }
 .limits-card .limit + .limit { margin-top: 12px }
 .limits-card .limit > div:first-child { display: flex; gap: 10px; align-items: baseline; font-size: 13px }
 .limits-card .limit b { flex: 1; font-weight: 500 }
 .limits-card .limit span { color: var(--soft) }
-.limits-card .bar { height: 5px; margin-top: 6px; border-radius: 3px; background: var(--line); overflow: hidden }
-.limits-card .bar i { display: block; height: 100%; border-radius: 3px; background: var(--blue, #4c8dff) }
+.limits-card .meter { height: 5px; margin-top: 6px; border-radius: 3px; background: var(--line); overflow: hidden }
+.limits-card .meter i { display: block; height: 100%; border-radius: 3px; background: var(--blue, #4c8dff) }
 /* a web link's copy button, shown while the pointer is on the link */
 .weblink { white-space: nowrap }
 .weblink > a { white-space: normal }

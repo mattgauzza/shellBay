@@ -58,4 +58,8 @@ test("what Claude is writing shows before its message is saved", async () => {
   assert.equal(draftOf('claude', stepping), null, 'its last block is a step, not words')
   assert.equal(draftOf('claude', screen(['● All done.', '', ...box])), null, 'nothing when it is not working')
   assert.equal(draftOf('codex', writing), null)
+  // a step that is running blinks its dot, and then it reads as plain lines: either way it is a step, not words
+  const said = ['● Amazon was blocked, so I will see how much Home Depot covers.', '', '● Calling claude-in-chrome 2 times… (ctrl+o to expand)', '', '✻ Working… (1m · ↓ 3.9k tokens · esc to interrupt)', ...box]
+  assert.equal(draftOf('claude', screen(said)), null, 'the dot is lit')
+  assert.equal(draftOf('claude', screen(said.map((r) => r.replace('● Calling', '  Calling')))), null, 'the dot is dark')
 })
