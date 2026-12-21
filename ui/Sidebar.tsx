@@ -155,7 +155,8 @@ export function Sidebar(p: Props) {
     const top = place.getBoundingClientRect().top - box.top, low = one ? one.getBoundingClientRect().bottom - box.top : 0
     // a session far down in its project matters more than the name of the project
     n.scrollTo({ top: n.scrollTop + Math.max(top, low - box.height + 8) })
-  }, [p.now, p.shown, p.program, p.seek])
+    // and again when the projects move, so the one on screen stays in sight
+  }, [p.now, p.shown, p.program, p.seek, p.places.map((g) => g.key).join(' '), side.order])
 
   const released = (e: DragEvent, id: string) => {
     const at = letGoOutside(e)

@@ -1011,9 +1011,12 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .file-menu [aria-checked] { display: flex; align-items: center; gap: 10px }
 /* tags in the message box stand out as blocks. The words are the box's own, drawn over a copy that has the blocks */
 .composer .typed { position: relative; min-width: 0 }
-.composer .typed textarea { position: relative; display: block; scrollbar-gutter: stable }
-.composer .marks { position: absolute; inset: 0; overflow: hidden; padding: 5px 2px; font: inherit; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; pointer-events: none; user-select: none; scrollbar-gutter: stable }
-.composer .marks mark { border-radius: 5px; background: color-mix(in srgb, var(--blue) 26%, var(--page)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 26%, var(--page)), 0 0 0 3px color-mix(in srgb, var(--blue) 45%, transparent); color: transparent }
+.composer .typed textarea { position: relative; display: block; scrollbar-gutter: stable; color: transparent; caret-color: var(--text) }
+.composer .typed textarea::selection { background: color-mix(in srgb, var(--blue) 40%, transparent) }
+.composer .marks { position: absolute; inset: 0; overflow: hidden; padding: 5px 2px; font: inherit; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; color: var(--text); pointer-events: none; user-select: none; scrollbar-gutter: stable }
+/* the brackets keep their room, which pads the block, and are not drawn */
+.composer .marks mark { padding: 2px 0; border-radius: 6px; background: color-mix(in srgb, var(--blue) 18%, var(--page)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 35%, transparent); color: var(--blue) }
+.composer .marks mark i { font-style: normal; color: transparent }
 .composer > div > em button { margin-left: 8px; font-size: 13px }
 /* where each match is, beside the scroll bar */
 .find-rail { position: fixed; z-index: 5; width: 12px; pointer-events: none }
