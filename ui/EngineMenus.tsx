@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Session } from '../shared/types.ts'
 import type { Engine } from './engine.ts'
 import { EFFORTS, MODES } from './useSuggest.tsx'
@@ -41,11 +41,14 @@ export function EngineMenus({ s, engine: { choices, now }, disabled, modelName }
     addEventListener('keydown', keys, true); addEventListener('mousedown', away)
     return () => { removeEventListener('keydown', keys, true); removeEventListener('mousedown', away) }
   }, [open])
+  // as tall as the room above it, and it scrolls when that is not enough
+  const menu = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { const m = menu.current; if (m && box.current) m.style.maxHeight = `${Math.max(160, box.current.getBoundingClientRect().top - 18)}px` }, [open])
   if (!choices || !now) return null
   let n = 0
   return (
     <div className="engine-menus" ref={box}>
-      {open && <div className="engine-menu" role="menu">{groups.map((g, i) => <div key={i} role="group" aria-label={g.title}>
+      {open && <div className="engine-menu" role="menu" ref={menu}>{groups.map((g, i) => <div key={i} role="group" aria-label={g.title}>
         {i > 0 && <hr />}
         {g.title && <p>{g.title}</p>}
         {g.items.map((x) => { n++; return <button key={x.key} role="menuitemradio" aria-checked={x.on} onClick={x.pick}><kbd>{n <= 9 ? n : ''}</kbd><span>{x.name}{x.about && <small>{x.about}</small>}</span>{x.on && CHECK}</button> })}

@@ -11,9 +11,11 @@ const CLAUDE_NAMES: Record<string, string> = { five_hour: '5-hour limit', seven_
 const named = (k: string) => CLAUDE_NAMES[k] ?? k.replace(/^five_hour/, '5-hour').replace(/^seven_day/, 'Weekly').replace(/_/g, ' ').replace(/^(\S+) /, '$1 · ')
 const span = (m: number) => (m === 300 ? '5-hour limit' : m === 10080 ? 'Weekly limit' : m % 1440 === 0 ? `${m / 1440}-day limit` : m % 60 === 0 ? `${m / 60}-hour limit` : `${m}-minute limit`)
 
+const fromStatusLine = (claude: ClaudeLimits, name: (k: string) => string): Limit[] => Object.entries(claude ?? {}).flatMap(([k, v]) => (v && typeof v.used_percentage === 'number' ? [{ name: name(k), used: v.used_percentage, resets: v.resets_at ? v.resets_at * 1000 : null }] : []))
 export function limitsOf(agent: Session['agent'], claude: ClaudeLimits, codex: CodexLimits, plan: Plan): Limit[] {
-  if (agent === 'claude') return Object.entries(claude ?? {}).flatMap(([k, v]) => (v && typeof v.used_percentage === 'number' ? [{ name: named(k), used: v.used_percentage, resets: v.resets_at ? v.resets_at * 1000 : null }] : []))
-  if (agent === 'codex') return (codex ?? []).map((l) => ({ name: span(l.minutes), used: l.used, resets: l.resets }))
+  if (agent === 'claude') return fromStatusLine(claude, named)
+  // an engine reports Codex's limits too, in the shape Claude's status line has
+  if (agent === 'codex') return codex?.length ? codex.map((l) => ({ name: span(l.minutes), used: l.used, resets: l.resets })) : fromStatusLine(claude, (k) => (k === 'five_hour' ? span(300) : k === 'seven_day' ? span(10080) : named(k)))
   if (agent === 'copilot' && plan) return [{ name: 'Premium requests this month', used: plan.used, resets: null, count: plan.count }]
   return []
 }

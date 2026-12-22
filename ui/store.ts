@@ -97,7 +97,7 @@ export function grouped(sessions: Session[]): Group[] {
 }
 export const closedOnes = (sessions: Session[]) => sessions.filter((s) => !s.open).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
 
-const WORDS: Record<Status, string> = { 'needs-you': 'Needs you', working: 'Working', running: 'Running', quiet: 'Quiet', done: 'Done', idle: 'Idle', ended: 'Ended' }
+const WORDS: Record<Status, string> = { 'needs-you': 'Needs you', working: 'Working', running: 'Running', quiet: 'Quiet', done: 'Done', idle: 'Idle', ended: 'Ended', asleep: 'Asleep' }
 /** "at 3:45 PM", with the day when that is not today. */
 const when = (t: number) => {
   const d = new Date(t), today = d.toDateString() === new Date().toDateString()
@@ -111,7 +111,7 @@ export function statusText(s: Session): string {
   }
   if (s.status === 'ended' && s.remote?.lost) return 'Disconnected'
   if (s.status === 'ended') return s.interrupted ? 'Interrupted' : s.exitCode ? `Ended with code ${s.exitCode}` : 'Ended'
-  return WORDS[s.status]
+  return WORDS[s.status] ?? 'Ended' // one a newer keeper knows
 }
 const NAMES = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', shell: 'PowerShell', command: 'Command' }
 /** With the account, when it is not the default one. */

@@ -11,7 +11,7 @@ impl Agent {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Status { NeedsYou, Working, Running, Quiet, Done, Idle, #[default] Ended }
+pub enum Status { NeedsYou, Working, Running, Quiet, Done, Idle, /** Put away while it only sat there, with what it ran kept to bring back. */ Asleep, /** Also one a newer shellBay knows and this one does not. */ #[default] #[serde(other)] Ended }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -88,7 +88,26 @@ pub struct Session {
     pub engine: bool,
     /// It can run as an engine here, so a session in its terminal can go back to being one.
     pub engine_ok: bool,
+    /// While it is asleep: the programs it left running that served a port, to start again when it wakes.
+    pub slept: Vec<Saved>,
+    /// The last message each other chat sent it through shellBay, newest last.
+    pub heard: Vec<Heard>,
 }
+
+/// A program that served a port, as it was started.
+/// A message from another chat: which, when, and its first words.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Heard { pub from: String, pub at: i64, pub said: String }
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved { pub command: String, /** The program file, with its whole path. */ pub exe: String, pub folder: String, pub ports: Vec<u16> }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Size { pub cols: u16, pub rows: u16 }
+
+#[test]
+fn a_state_from_a_newer_version_reads_as_ended() {
+    let s: Session = serde_json::from_str(r#"{"id":"a","status":"resting"}"#).unwrap();
+    assert_eq!(s.status, Status::Ended);
+}

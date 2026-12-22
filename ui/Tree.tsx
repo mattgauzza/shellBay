@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
+import { heardPairs, type Pair } from './pairs.ts'
 import type { Helper, Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { nested, took } from './Agents.tsx'
@@ -37,7 +38,7 @@ export function Under({ title, helpers, programs, shut, onFold, now, onOpen, onA
 }
 
 /** Two chats that talk. */
-export type Pair = { a: string; b: string; said: string; /** A message went over a moment ago. */ now: boolean }
+export type { Pair }
 
 /** Who talks to whom among the chats that are open, looked at every few seconds. */
 export function usePairs(sessions: Session[], outside: RecentChat[]) {
@@ -62,7 +63,8 @@ export function usePairs(sessions: Session[], outside: RecentChat[]) {
     void look()
     return () => { off = true; clearTimeout(timer) }
   }, [key])
-  return pairs
+  // and those that sent each other messages through shellBay, Codex too
+  return useMemo(() => { const seen = new Set(pairs.map((p) => p.a + p.b)); return [...pairs, ...heardPairs(sessions).filter((p) => !seen.has(p.a + p.b))] }, [pairs, sessions])
 }
 
 /** Says in a row of the list who it talks with. */

@@ -12,6 +12,7 @@ export type Engine = {
   steps: Step[]; /** The step it runs now. */ step: Step | null; asks: AskCard[]; files: Files
   choices: Choices | null; now: Now | null; working: boolean; plan: unknown
   /** Why the last turn failed. */ failed: string | null
+  /** A change it would not make, such as a mode it was not started to allow. A new one each time. */ refused?: { why: string } | null
 }
 const EMPTY: Engine = { reply: '', steps: [], step: null, asks: [], files: [], choices: null, now: null, working: false, plan: null, failed: null }
 
@@ -30,6 +31,7 @@ export function fold(was: Engine, e: EngineEvent): Engine {
     case 'choices': return { ...was, choices: { models: e.models, modes: e.modes, commands: e.commands ?? [] } }
     case 'now': return { ...was, now: { model: e.model, effort: e.effort, mode: e.mode } }
     case 'plan': return { ...was, plan: e.items }
+    case 'refused': return { ...was, refused: { why: e.why } }
     // an engine that ended has written its chat down: what it said shows from there
     case 'exit': return { ...was, reply: '', working: false, step: null, asks: [] }
     default: return was
@@ -72,8 +74,11 @@ export function useEngine(id: string | null): Engine {
 }
 
 const whole = (t: string) => t.replace(/\s+/g, ' ').trim()
+/** Words only: without markdown's marks, which one copy can have and the other not. */
+const plain = (t: string) => whole(t.replace(/^\s{0,3}(#{1,6}|[-*+]|>)\s+/gm, '').replace(/[*_`~]/g, ''))
 /** Whether a reply that was just written still needs showing: until the saved chat ends with its last message. */
 export function stillLive(draft: string, savedLast: string): boolean {
   const last = draft.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).at(-1) ?? ''
-  return !!last && !whole(savedLast).startsWith(whole(last).slice(0, 60))
+  // the saved chat may keep it with or without its markdown, and its last paragraph can be anywhere in it
+  return !!last && !plain(savedLast).includes(plain(last).slice(0, 60))
 }

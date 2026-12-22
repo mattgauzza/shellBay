@@ -1,5 +1,5 @@
 export type Agent = 'claude' | 'codex' | 'copilot' | 'shell' | 'command'
-export type Status = 'needs-you' | 'working' | 'running' | 'quiet' | 'done' | 'idle' | 'ended'
+export type Status = 'needs-you' | 'working' | 'running' | 'quiet' | 'done' | 'idle' | 'ended' | 'asleep'
 
 export type Session = {
   id: string
@@ -54,6 +54,10 @@ export type Session = {
   engine?: boolean
   /** It can run as an engine here, so its terminal can go back to being a chat. */
   engineOk?: boolean
+  /** While it is asleep: the programs it left running that served a port, which start again when it wakes. */
+  slept?: { command: string; folder: string; ports: number[] }[]
+  /** The last message each other chat sent it through shellBay, newest last. */
+  heard?: { from: string; at: number; said: string }[]
 }
 
 export type Size = { cols: number; rows: number }
@@ -75,6 +79,7 @@ export type EngineEvent =
   | { k: 'choices'; models: EngineChoice[]; modes: string[]; /** The commands and skills it takes after "/" as an engine. */ commands: { name: string; about: string; hint: string }[] }
   | { k: 'now'; model: string; effort: string; mode: string }
   | { k: 'limits'; v: unknown }
+  | { k: 'refused'; why: string }
   | { k: 'plan'; items: unknown }
   | { k: 'exit'; code: number }
 export type Allow = 'once' | 'always' | 'deny'

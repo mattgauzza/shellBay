@@ -30,6 +30,8 @@ pub enum Event {
     Choices { models: Vec<Choice>, modes: Vec<String>, commands: Vec<Offer> },
     /// The model, effort and permission mode it uses now.
     Now { model: String, effort: String, mode: String },
+    /// It would not do what it was asked, such as a mode it was not started to allow.
+    Refused { why: String },
     Limits { v: Value },
     Plan { items: Value },
     Exit { code: i64 },

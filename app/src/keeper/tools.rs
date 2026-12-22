@@ -1,0 +1,81 @@
+//! shellBay's tools for the agents it runs, which they start as "shellbay --tools" and talk to on their input and output (MCP).
+//! With them one chat finds the others and sends them messages. Which chat asks comes from SHELLBAY_SESSION, which shellBay gives each one.
+use crate::base::{home::home, wire::{self, Heard}};
+use serde_json::{json, Value};
+use std::{io::{BufRead, Write}, time::Duration};
+
+fn tools() -> Value {
+    json!([
+        { "name": "list_chats", "description": "Lists the other chats open in shellBay on this PC: each one's name, its agent (Claude or Codex), what it is doing, its folder, and whether it can take a message.", "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "send_message", "description": "Sends a message to another chat in shellBay, found by its name as list_chats gives it. It arrives as if typed into that chat, saying it is from this one, and its agent can answer with this same tool. Use it to hand over work, ask what another agent found, or say what you changed. A chat that is working gets it when it is done.",
+          "inputSchema": { "type": "object", "properties": { "to": { "type": "string", "description": "The other chat's name" }, "message": { "type": "string", "description": "What to tell it" } }, "required": ["to", "message"] } }
+    ])
+}
+
+/// Asks the keeper, as a window does.
+async fn ask(t: &str, mut args: Value) -> Result<Value, String> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let peer = wire::connect(&home(), "", move |h| if let Heard::Said(_, v) = h { let _ = tx.send(v); }).await.map_err(|_| "shellBay is not running".to_string())?;
+    args["t"] = t.into();
+    args["re"] = 1.into();
+    peer.send(&args);
+    let got = tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(v) = rx.recv().await { if v["re"] == 1 { return Some(v) } }
+        None
+    }).await.ok().flatten().ok_or("shellBay did not answer")?;
+    match got["error"].as_str() { Some(e) => Err(e.into()), None => Ok(got["result"].clone()) }
+}
+
+async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
+    match name {
+        "list_chats" => {
+            let list = ask("chats", json!({ "from": from })).await?;
+            let lines: Vec<String> = list.as_array().into_iter().flatten().map(|c| format!("\"{}\": {}, {}, in {}{}", c["name"].as_str().unwrap_or(""), c["agent"].as_str().unwrap_or(""), c["status"].as_str().unwrap_or(""), c["folder"].as_str().unwrap_or(""), if c["takesMessages"] == true { "" } else { ". It runs in its terminal and cannot take a message" })).collect();
+            Ok(if lines.is_empty() { "No other chats are open in shellBay.".into() } else { lines.join("\n") })
+        }
+        "send_message" => {
+            let r = ask("tell", json!({ "from": from, "to": a["to"], "text": a["message"] })).await?;
+            Ok(format!("Sent to \"{}\". An answer arrives in this chat as a message.", r["to"].as_str().unwrap_or("")))
+        }
+        _ => Err(format!("shellBay has no tool called \"{name}\"")),
+    }
+}
+
+/// One message in, its answer out. None for a notification.
+fn answer(rt: &tokio::runtime::Runtime, from: &str, m: &Value) -> Option<Value> {
+    let id = m.get("id")?.clone();
+    let result = match m["method"].as_str().unwrap_or("") {
+        "initialize" => json!({ "protocolVersion": m["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} }, "serverInfo": { "name": "shellbay", "version": env!("CARGO_PKG_VERSION") } }),
+        "tools/list" => json!({ "tools": tools() }),
+        "tools/call" => {
+            let (text, wrong) = if from.is_empty() { ("Only a chat that shellBay runs can use these tools".to_string(), true) } else {
+                match rt.block_on(call(from, m["params"]["name"].as_str().unwrap_or(""), &m["params"]["arguments"])) { Ok(t) => (t, false), Err(e) => (e, true) }
+            };
+            json!({ "content": [{ "type": "text", "text": text }], "isError": wrong })
+        }
+        "ping" => json!({}),
+        other => return Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("No method {other}") } })),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+pub fn run() {
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+    let from = std::env::var("SHELLBAY_SESSION").unwrap_or_default();
+    let mut out = std::io::stdout();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+        if let Some(r) = answer(&rt, &from, &m) { if writeln!(out, "{r}").and_then(|_| out.flush()).is_err() { break } }
+    }
+}
+
+#[test]
+fn it_says_what_it_offers_and_refuses_what_it_does_not_know() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let r = answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
+    assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 2);
+    assert!(answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
+    assert_eq!(answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "id": 2, "method": "nope" })).unwrap()["error"]["code"], -32601);
+    assert_eq!(answer(&rt, "", &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_chats" } })).unwrap()["result"]["isError"], true);
+}

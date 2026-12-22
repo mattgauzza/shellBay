@@ -1,5 +1,5 @@
 //! Questions for Windows about processes.
-use std::{collections::{HashMap, HashSet}, ffi::c_void, mem::zeroed, ptr::null_mut};
+use std::{collections::{HashMap, HashSet}, ffi::c_void, mem::zeroed, ptr::{null, null_mut}};
 use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE}, System::{Diagnostics::{Debug::ReadProcessMemory, ToolHelp::*}, ProcessStatus::*, Threading::*}};
 
 struct Process(HANDLE);
@@ -116,7 +116,7 @@ pub fn with_windows() -> HashSet<u32> {
 /// What a process and everything it started use. Processor time is in milliseconds, all cores together.
 #[derive(serde::Serialize)]
 pub struct Load { cpu: u64, memory: u64, processes: usize, cores: usize }
-impl Load { pub fn memory(&self) -> u64 { self.memory } }
+impl Load { pub fn memory(&self) -> u64 { self.memory } /** Processor time in all, in milliseconds. */ pub fn cpu(&self) -> u64 { self.cpu } }
 pub fn load(pid: u32) -> Option<Load> { load_in(pid, &Processes::now()) }
 pub fn load_in(pid: u32, all: &Processes) -> Option<Load> {
     let tree = all.tree(pid);
@@ -142,6 +142,18 @@ pub fn folder_of(pid: u32) -> Option<String> { setting(pid, 0x38).map(|f| if f.l
 pub fn command_of(pid: u32) -> Option<String> { setting(pid, 0x70) }
 /// Some of the settings a process was given by what started it, read the same way. It gives them to what it starts, so they say where something came from long after that is gone.
 pub fn given(pid: u32, names: &[&str]) -> Vec<Option<String>> {
+    let all = environment_of(pid);
+    names.iter().map(|n| all.iter().find_map(|(k, v)| k.eq_ignore_ascii_case(n).then(|| v.clone()))).collect()
+}
+/// The program file a process runs, with its whole path.
+pub fn exe_of(pid: u32) -> Option<String> {
+    use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+    let p = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+    let (mut name, mut size) = ([0u16; 1024], 1024u32);
+    (unsafe { QueryFullProcessImageNameW(p.0, 0, name.as_mut_ptr(), &mut size) } != 0).then(|| String::from_utf16_lossy(&name[..size as usize]))
+}
+/// Everything a process was given in its environment, from its own memory, which is only read. Empty when Windows does not allow it.
+pub fn environment_of(pid: u32) -> Vec<(String, String)> {
     const AT: usize = 0x80;
     const SIZE: usize = 0x3f0;
     const MOST: usize = 256 << 10;
@@ -151,8 +163,8 @@ pub fn given(pid: u32, names: &[&str]) -> Vec<Option<String>> {
         let mut text = vec![0u16; size / 2];
         (size > 1 && unsafe { ReadProcessMemory(p.0, at as *const c_void, text.as_mut_ptr().cast(), text.len() * 2, null_mut()) } != 0).then_some(text)
     })().unwrap_or_default();
-    let all: Vec<String> = text.split(|c| *c == 0).map(String::from_utf16_lossy).collect();
-    names.iter().map(|n| all.iter().find_map(|l| { let (k, v) = l.split_once('=')?; k.eq_ignore_ascii_case(n).then(|| v.to_owned()) })).collect()
+    // names that begin with = are Windows' own, for the folder of each drive
+    text.split(|c| *c == 0).map(String::from_utf16_lossy).filter_map(|l| { let (k, v) = l.split_once('=')?; (!k.is_empty()).then(|| (k.to_owned(), v.to_owned())) }).collect()
 }
 #[test]
 fn what_a_process_was_given_can_be_read() {
@@ -189,6 +201,36 @@ fn settings_at(p: &Process, at: usize) -> Option<[usize; 2]> {
 /// A port a program listens on.
 #[derive(serde::Serialize, Debug)]
 pub struct Port { pub port: u16, /** Where to reach it from here. */ pub host: String, /** Other devices can reach it, if the firewall lets them. */ pub open: bool }
+/// Locks something so only this person, signed in to Windows, can read it again.
+pub fn seal(data: &[u8]) -> Option<Vec<u8>> { crypt(data, true) }
+/// Reads what seal() locked. None when it was locked by someone else or is damaged.
+pub fn unseal(data: &[u8]) -> Option<Vec<u8>> { crypt(data, false) }
+fn crypt(data: &[u8], lock: bool) -> Option<Vec<u8>> {
+    use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::{CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData}};
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
+    let ok = unsafe { if lock { CryptProtectData(&input, null(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out) } else { CryptUnprotectData(&input, null_mut(), null(), null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut out) } };
+    if ok == 0 || out.pbData.is_null() { return None }
+    let got = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    unsafe { LocalFree(out.pbData.cast()) };
+    Some(got)
+}
+#[test]
+fn what_is_sealed_can_only_be_read_by_unsealing() {
+    let sealed = seal(b"DATABASE_URL=postgres://secret").unwrap();
+    assert!(!sealed.windows(6).any(|w| w == b"secret"), "not readable as it is");
+    assert_eq!(unseal(&sealed).unwrap(), b"DATABASE_URL=postgres://secret");
+    assert_eq!(unseal(b"not sealed"), None);
+}
+/// The processor time one process has used in all, in milliseconds.
+pub fn cpu_of(pid: u32) -> Option<u64> {
+    let h = Process::open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
+    unsafe {
+        let (mut a, mut b, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) = zeroed();
+        let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+        (GetProcessTimes(h.0, &mut a, &mut b, &mut kernel, &mut user) != 0).then(|| (n(kernel) + n(user)) / 10_000)
+    }
+}
 /// The ports every process listens on.
 pub fn ports() -> HashMap<u32, Vec<Port>> {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -212,6 +254,36 @@ pub fn ports() -> HashMap<u32, Vec<Port>> {
         }
     }
     out
+}
+
+/// How many connections come in to each process now, to a port it listens on: something uses it. What it connects to elsewhere, such as a database, does not count.
+pub fn connections() -> HashMap<u32, usize> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_ALL};
+    const LISTEN: u32 = 2;
+    const ESTABLISHED: u32 = 5;
+    let mut out: HashMap<u32, usize> = HashMap::new();
+    // rows as in ports(), with every state: the state comes first for the older kind and near the end for the newer, and so does the port here
+    for (family, row, state, port) in [(2, 6, 0, 2), (23, 14, 12, 5)] {
+        let (mut size, mut table) = (0u32, vec![0u32; 0]);
+        for _ in 0..5 {
+            if unsafe { GetExtendedTcpTable(table.as_mut_ptr().cast(), &mut size, 0, family, TCP_TABLE_OWNER_PID_ALL, 0) } == 0 { break }
+            size += 4096;
+            table = vec![0; size as usize / 4 + 1];
+            size = table.len() as u32 * 4;
+        }
+        let Some((&count, rows)) = table.split_first() else { continue };
+        let rows: Vec<&[u32]> = rows.chunks_exact(row).take(count as usize).collect();
+        let listens: std::collections::HashSet<(u32, u32)> = rows.iter().filter(|r| r[state] == LISTEN).map(|r| (r[row - 1], r[port])).collect();
+        for r in rows.iter().filter(|r| r[state] == ESTABLISHED && listens.contains(&(r[row - 1], r[port]))) { *out.entry(r[row - 1]).or_default() += 1 }
+    }
+    out
+}
+#[test]
+fn connections_are_counted_per_process() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let _client = std::net::TcpStream::connect(server.local_addr().unwrap()).unwrap();
+    let _accepted = server.accept().unwrap();
+    assert_eq!(connections().get(&std::process::id()).copied(), Some(1), "what comes in to a port it listens on counts; what it connects to elsewhere does not");
 }
 
 /// The build number of Windows, which the terminal display wants to know.

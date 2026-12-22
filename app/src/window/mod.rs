@@ -10,7 +10,7 @@ mod left;
 mod link;
 mod offers;
 mod open;
-mod outside;
+pub(crate) mod outside;
 mod recent;
 pub mod says;
 pub mod schedule;
@@ -45,7 +45,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How much output may wait for a page before the keeper is made to wait too.
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
-const ASKS: [&str; 22] = ["say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
+const ASKS: [&str; 24] = ["showing", "sleep-after", "say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
 const HISTORY: [&str; 18] = ["printed", "days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 /// Agents that are looked for on this PC. The window has their names.
 const AGENTS: [&str; 13] = ["claude", "codex", "copilot", "agy", "gemini", "opencode", "aider", "qwen", "cursor-agent", "crush", "kimi", "droid", "auggie"];
@@ -71,6 +71,19 @@ pub struct Shell {
     left: left::Left,
     helpers: helpers::Helpers,
     talks: talks::Talks,
+    /// The sessions each window shows, by its label. The keeper is told all of them together, since they share one connection.
+    showing: Mutex<HashMap<String, Vec<String>>>,
+}
+impl Shell {
+    /// What every window shows, for the keeper.
+    fn showing(&self, label: &str, ids: Option<Vec<String>>) -> Value {
+        let mut all = self.showing.lock().unwrap();
+        match ids { Some(ids) => { all.insert(label.into(), ids); } None => { all.remove(label); } }
+        let mut ids: Vec<&String> = all.values().flatten().collect();
+        ids.sort();
+        ids.dedup();
+        json!({ "ids": ids })
+    }
 }
 fn shell(app: &AppHandle) -> Arc<Shell> { app.state::<Arc<Shell>>().inner().clone() }
 fn text(v: Option<&Value>) -> &str { v.and_then(Value::as_str).unwrap_or("") }
@@ -88,7 +101,7 @@ pub fn run() {
     let app = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            left: left::Left::read(&at), helpers: helpers::Helpers::default(), talks: talks::Talks::default(), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
+            left: left::Left::read(&at), helpers: helpers::Helpers::default(), talks: talks::Talks::default(), showing: Mutex::default(), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -202,6 +215,9 @@ impl Shell {
                 *self.sessions.lock().unwrap() = all.into_iter().map(|s| (s.id.clone(), s)).collect();
                 *self.state.lock().unwrap() = ("ready", String::new());
                 self.windows.all(&self.sessions_event());
+                // a keeper that started again knows nothing of what windows show
+                let shown = self.showing("", None);
+                if shown["ids"].as_array().is_some_and(|l| !l.is_empty()) { self.keeper.send(&json!({ "t": "showing", "ids": shown["ids"] })) }
             }
             "keeper" => { *self.keeper_runs.lock().unwrap() = text(m.get("runs")).into(); return }
             "session" => {
@@ -412,6 +428,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             let session = text(m.get("id")).to_owned();
             if !ASKS.contains(&id.as_str()) { return no() }
             if id == "attach" { s.windows.own(&session, &label) }
+            let m = if id == "showing" { s.showing(&label, Some(m["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect())) } else { m };
             if id == "detach" && !s.windows.disown(&session, &label) { return Ok(Value::Null) }
             s.put_back(&id, &m).await?;
             let folder = (id == "create" && !m["server"].is_string()).then(|| text(m.get("cwd")).to_owned());

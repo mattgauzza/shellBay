@@ -19,12 +19,16 @@ const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => 
 /** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
 const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.'], ['codex', 'Codex', 'shellBay asks it to continue.'], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.']] as const
 
+const SLEEP: [number, string][] = [[0, 'Never'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour'], [240, 'After 4 hours']]
 export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport, onRenew, onError }: Props) {
   // null in a copy that is not installed
   const [start, setStart] = useState<boolean | null>(null), [menu, setMenu] = useState<boolean | null>(null), [back, setBack] = useState(restores), [chat, setChat] = useState(() => allAsChat()), [looked, setLooked] = useState('')
   // null until it is known. An older part of shellBay that still runs does not know it at all
   const [goesOn, setGoesOn] = useState<Record<string, boolean> | 'old' | null>(null), [age, setAge] = useState<{ version: string; old: boolean } | null>(null)
   useColors()
+  // null until the keeper says, and when it is too old to know
+  const [sleep, setSleep] = useState<number | null>(null)
+  useEffect(() => { if (!hidden) void bay.ask('sleep-after', {}).then((r) => setSleep(r.minutes), () => setSleep(null)) }, [hidden])
   const { agents } = useStore(), [auto, setAuto] = useState<boolean | null>(null), [updating, setUpdating] = useState(''), [looking, setLooking] = useState(false)
   useEffect(() => { if (hidden) return; void bay.agentAuto().then(setAuto, () => {}); void bay.agentUpdates().then((list) => { if (!list.length) lookAgents() }, () => {}) }, [hidden])
   const lookAgents = () => { setLooking(true); void bay.agentUpdates(true).finally(() => setLooking(false)) }
@@ -53,7 +57,11 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
       </section>
       <section>
         <h2>Agents</h2>
-        <div className="options"><Line name="Open agents as a chat" why="Shows messages and a box to type in instead of the terminal. Each session can still be switched."><Switch on={chat} set={(on) => { allAsChat(on); setChat(on) }} /></Line></div>
+        <div className="options"><Line name="Open agents as a chat" why="Shows messages and a box to type in instead of the terminal. Each session can still be switched."><Switch on={chat} set={(on) => { allAsChat(on); setChat(on) }} /></Line>
+          <Line name="Put chats to sleep" why="A Claude or Codex chat that does nothing, with nothing using what it started, stops using memory. It comes back on the same chat, with its servers, when you open it or send it something."><select aria-label="Put chats to sleep" value={sleep ?? ''} disabled={sleep === null} onChange={(e) => void bay.ask('sleep-after', { minutes: +e.target.value }).then((r) => setSleep(r.minutes), (e) => onError(e?.message ?? 'The setting was not saved'))}>
+            {sleep !== null && !SLEEP.some(([m]) => m === sleep) && <option value={sleep}>After {sleep} minutes</option>}
+            {SLEEP.map(([m, name]) => <option key={m} value={m}>{name}</option>)}
+          </select></Line></div>
       </section>
       <section>
         <h2>Agent colors</h2>

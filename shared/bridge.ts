@@ -114,7 +114,7 @@ export type OutsideTerminal = {
   load: Load | null; window: boolean; chat: string | null; working: boolean
 }
 export type Port = { port: number; host: string; /** Other devices can reach it. */ open: boolean }
-export type Program = { pid: number; began: string; at: number; runs: string; folder: string; root: string; ports: Port[]; memory: number; /** The chat and the session it was started from, when known. */ chat: string | null; session: string | null }
+export type Program = { pid: number; began: string; at: number; runs: string; folder: string; root: string; ports: Port[]; memory: number; /** Since when it has not used the processor or had anything connected to it. */ quiet: number | null; /** The chat and the session it was started from, when known. */ chat: string | null; session: string | null }
 /** An agent task at set times. Days count from Sunday. Dates and times are as this PC's clock has them. */
 export type Task = { id: string; title: string; command: string; account: string | null; cwd: string; prompt: string; every: 'once' | 'days' | 'hour'; days: number[]; from: string; time: string; wake: boolean }
 export type Scheduled = Task & { /** Null when it is no longer in Windows' schedule. */ on: boolean | null; next: string | null; runs: { at: number; session: string | null; /** Why it did not start. */ note: string }[] }
@@ -153,7 +153,7 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode'] as const
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after'] as const
 /** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]

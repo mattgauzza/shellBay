@@ -50,7 +50,7 @@ export function Programs({ all, onOpen, onChange, onError }: { all: Program[]; /
   return all.map((p) => (
     <div key={p.began + p.pid} className="program">
       <i className="dot running" />{onOpen ? <button className="name" title={`See what it prints\n${p.runs}\nin ${p.folder}`} onClick={() => onOpen(p)}>{p.runs}</button> : <b title={`${p.runs}\nin ${p.folder}`}>{p.runs}</b>}
-      <span>{[portText(p), `${size(p.memory)}`, `started ${ago(p.at) === 'now' ? 'just now' : `${ago(p.at)} ago`}`].filter(Boolean).join(', ')}</span>
+      <span>{[portText(p), p.quiet === null ? '' : Date.now() - p.quiet < 2 * EVERY_MS + 2000 ? 'active' : ago(p.quiet) === 'now' ? 'idle' : `idle for ${ago(p.quiet)}`, `${size(p.memory)}`, `started ${ago(p.at) === 'now' ? 'just now' : `${ago(p.at)} ago`}`].filter(Boolean).join(', ')}</span>
       {p.ports.some((x) => x.open) && <span>Other devices on your network can reach it</span>}
       <div>
         {sure === p.began ? <><button className="stop" onClick={() => void stop(p)}>Stop it now</button><button onClick={() => setSure(null)}>Keep it</button></> : <>

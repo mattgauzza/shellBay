@@ -19,6 +19,8 @@ pub fn read(home: &Path) -> (Vec<Session>, bool) {
         list(&before).unwrap_or_default()
     });
     for s in &mut all {
+        // a session put to sleep is still asleep, and wakes as it was
+        if s.status == Status::Asleep { continue }
         if s.ended_at.is_none() { s.interrupted = true; s.midway = s.status == Status::Working }
         s.ended_at.get_or_insert_with(now);
         s.status = Status::Ended;

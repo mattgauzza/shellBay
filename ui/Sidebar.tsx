@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type K
 import type { Helper, Hit, Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { agentName, statusText, whatRuns } from './store.ts'
+import { STATES } from './states.ts'
 import { SHORT, type Place } from './useProjects.ts'
 import { toldOf, toldOfPast, type Told } from './note.ts'
 import { idOf, Links, Talking, Under, type Pair } from './Tree.tsx'
@@ -80,8 +81,6 @@ export const ago = (at: number) => {
   return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h` : `${Math.floor(m / 1440)} d`
 }
 
-/** The parts of the list by state, and which states each one has. */
-const STATES: [string, (s: Session['status']) => boolean][] = [['Needs you', (s) => s === 'needs-you'], ['Working', (s) => s === 'working'], ['Running', (s) => s === 'running' || s === 'quiet'], ['Idle', (s) => s === 'idle' || s === 'done' || s === 'ended']]
 /** An empty shell somewhere is no news. One where something runs is. */
 const working = (g: Place) => g.windows.filter((t) => t.agent || t.runs)
 const OUT = <svg viewBox="0 0 16 16" aria-hidden><path d="M6.5 3.5h-3v9h9v-3M9 3h4v4M13 3 7.5 8.5" /></svg>

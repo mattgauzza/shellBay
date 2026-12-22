@@ -30,7 +30,7 @@ test('a server that was left running is listed with its port and can be stopped'
     await p.eval(`document.querySelector('[data-session]').click()`)
     await p.eval(`if(!document.querySelector('.files'))document.querySelector('[aria-label="Files"]').click()`)
     await press('.files .views button', 'Running')
-    await until('it in the panel', async () => /Running 1[\s\S]*node bay-test-server\.mjs\s+Port \d+, \d+ MB, started/.test(await of('.files')))
+    await until('it in the panel', async () => /Running 1[\s\S]*node bay-test-server\.mjs\s+Port \d+, (active|idle|idle for \d+ min), \d+ MB, started/.test(await of('.files')))
     assert.doesNotMatch(await of('.files'), /network/, 'only this PC can reach it')
     await p.shot(path.join(shots, 'programs-panel.png'))
     // a chat has one more of these

@@ -53,6 +53,14 @@ fn heard(m: &Value) -> Option<(String, String)> {
     Some((name.into(), said.split("</cross-session-message>").next()?.trim().chars().take(MOST_TEXT).collect()))
 }
 
+/// A message another chat sent through shellBay: who sent it, and its words without what shellBay put around them.
+fn letter(text: &str) -> Option<(String, String)> {
+    let (name, rest) = text.trim().strip_prefix("[Message from \"")?.split_once('"')?;
+    let (_, body) = rest.split_once("]\n\n")?;
+    let body = body.rsplit_once("\n\n[To answer, use shellBay").map_or(body, |b| b.0);
+    Some((name.into(), body.trim().chars().take(MOST_TEXT).collect()))
+}
+
 /// The log of one chat.
 pub fn log_of(agent: Agent, chat: &str, at: &Homes) -> Option<PathBuf> {
     match agent {
@@ -91,6 +99,7 @@ pub fn lines_of(agent: Agent, line: &str) -> Vec<Fact> {
 struct Said { at: i64, out: Vec<Fact> }
 impl Said {
     fn say(&mut self, who: Who, text: &str) {
+        if who == Who::You && let Some((from, text)) = letter(text) { let at = self.at; return self.out.push(Fact::Heard { from, text, at }) }
         let text: String = text.trim().chars().take(if who == Who::Ran { MOST_COMMAND } else { MOST_TEXT }).collect();
         if !text.is_empty() { self.out.push(Fact::Said { who, text, at: self.at }) }
     }
@@ -195,6 +204,10 @@ mod tests {
         assert_eq!(said(Agent::Claude, &format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","commandMode":"prompt","prompt":"{other}"}}}}"#)), ["The painter: Which build?"]);
         assert!(said(Agent::Claude, &format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","content":"{other}"}}]}}}}"#)).is_empty());
         assert!(said(Agent::Codex, "broken \"type\":\"message\"").is_empty());
+        // a message another chat sent through shellBay reads as from it, for either agent, without what shellBay put around it
+        let letter = r#"[Message from \"Reviewer\", a Codex chat in shellBay, working in M:\\x]\n\nRead LOOP.md\n\n[To answer, use shellBay's send_message tool with to: \"Reviewer\".]"#;
+        assert_eq!(said(Agent::Claude, &format!(r#"{{"type":"user","message":{{"content":"{letter}"}}}}"#)), ["Reviewer: Read LOOP.md"]);
+        assert_eq!(said(Agent::Codex, &format!(r#"{{"type":"response_item","payload":{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{letter}"}}]}}}}"#)), ["Reviewer: Read LOOP.md"]);
         // sent while it worked, with pictures: its words and its pictures, as for any message
         let queued = r#"{"type":"attachment","timestamp":"2026-12-22T16:47:56.485Z","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"[Image #106]  see this texture\n\n[Image #107]  ours is random"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"x"}}],"inlinedImagePaths":["C:\\a\\1.png","C:\\a\\2.png"]}}"#;
         let facts = lines_of(Agent::Claude, queued);

@@ -27,28 +27,23 @@ test('A chat with an engine streams its reply, holds or steers what is sent whil
       await send('hello')
       await until('its reply', async () => /Hello from the engine/.test(await page()))
 
-      // while it works, Claude holds a message until it is done, and Codex takes it at its next step
+      // while it works, both take a message at their next step
       await send('slow')
       await until('it working', () => p.eval(`return !!document.querySelector('.composer button[aria-label="Stop"]')`))
       await send('and this')
-      if (agent === 'Claude') {
-        await until('the message held', async () => /Goes by itself when Claude is done working/.test(await page()))
-        assert.ok(!/Send now/.test(await page()), 'Claude takes no message in the middle of its turn')
-        assert.ok(!/and this/.test(told()), 'it waits')
-        await click('Stop')
-        await until('it sent after the stop', () => /and this/.test(told()))
-      } else {
-        await until('the message sent', async () => /Sent\. Codex reads it at its next step\./.test(await page()))
-        await until('it steered', () => /turn\/steer[^\n]*and this/.test(told()))
-        await click('Stop')
-        await until('it stopped', () => p.eval(`return !document.querySelector('.composer button[aria-label="Stop"]')`))
-      }
+      await until('the message sent', async () => new RegExp(`Sent\\. ${agent} reads it at its next step\\.`).test(await page()))
+      assert.ok(!/Goes by itself when/.test(await page()), 'nothing waits for the turn to end')
+      if (agent === 'Claude') await until('it went to Claude in its turn', () => /SAID "and this"/.test(told()))
+      else await until('it steered', () => /turn\/steer[^\n]*and this/.test(told()))
+      await p.eval(`document.querySelector('.composer button[aria-label="Stop"]')?.click()`)
+      await until('it stopped', () => p.eval(`return !document.querySelector('.composer button[aria-label="Stop"]')`))
 
       // the step it runs shows in the Working line
       await send('ask')
       const ask = await until('its question', async () => (await p.eval(`return (await bay.ask('attach',{id:${q(s.id)}})).engine`)).findLast((e) => e.k === 'ask'))
       await p.eval(`await bay.answer(${q(s.id)},${q(ask.ask)},'once')`)
       await until('the step', async () => /Running a command:\s*npm test/.test(await page()))
+      await until('what it did so far', async () => /Ran 1 command so far/.test(await page()))
       await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), `engine-${agent.toLowerCase()}.png`))
       await until('the end of it', async () => /Tests pass/.test(await page()))
     }
@@ -155,6 +150,7 @@ test('An engine offers its own models, efforts and permission modes, and shows a
     await p.eval(`${button('Change the model')}.click()`)
     await until('the menu', async () => (await menu()).length)
     assert.deepEqual(await menu(), ['* Default', 'Sonnet', 'Low effort', 'High effort'])
+    assert.ok(await p.eval(`const m=document.querySelector('.engine-menu');return getComputedStyle(m).overflowY==='auto'&&parseFloat(m.style.maxHeight)>0&&parseFloat(m.style.maxHeight)<=m.parentElement.getBoundingClientRect().top`), 'no taller than the room above it, so a long list scrolls instead of going off screen')
     await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'engine-models.png'))
     await pick('Sonnet')
     await until('it set', () => sentTo().some((m) => m.request?.subtype === 'set_model' && m.request.model === 'sonnet'))
@@ -205,7 +201,9 @@ test('A chat opens in its terminal and comes back, on the same chat', async () =
     await send('hello')
     await until('its reply', async () => /Hello from the engine/.test(await p.text()))
 
-    await click('Open in terminal')
+    assert.equal(await p.eval(`return [...document.querySelectorAll('.composer footer button')].some(b=>/terminal/i.test(b.innerText))`), false, 'the chat footer stays short')
+    await until('the usage circle', () => p.eval(`return !!document.querySelector('.composer footer .limits, .composer footer [class*=limit]')`))
+    await p.eval(`const b=[...document.querySelectorAll('aside.files button')].find(b=>b.innerText.trim()==='Open in terminal');if(!b)throw new Error('not in the side panel');b.click()`)
     await until('its terminal', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;if(!b)return false;let t='';for(let i=0;i<b.length;i++)t+=b.getLine(i)?.translateToString()??'';return /Pretend claude terminal/.test(t)`))
     assert.equal(await p.eval(`return !!document.querySelector('.composer textarea')`), false, 'no chat over it')
 

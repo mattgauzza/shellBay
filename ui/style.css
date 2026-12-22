@@ -88,6 +88,8 @@ section h2 { font-size: 13px; font-weight: 600; color: var(--soft); overflow: hi
 .dot.done { border-color: var(--green) }
 .dot.quiet { border-color: var(--blue) }
 .dot.ended { border-color: var(--edge) }
+.dot.asleep { border-color: var(--soft); border-style: dashed }
+.option select { font: inherit; flex: none; height: 34px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 6px; background: var(--term); color: var(--text) }
 .narrow .strip { justify-content: center }
 .narrow .session { grid-template-columns: 10px; justify-content: center; min-height: 34px }
 .narrow hr { width: 20px; margin: 4px auto; border: 0; border-top: 1px solid var(--line) }
@@ -250,6 +252,8 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .files header b, .files header span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .files header b { font-weight: 600 }
 .files header span { color: var(--soft) }
+.files .to-terminal { align-self: flex-start; margin: -4px 0 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--text); white-space: nowrap }
+.files .to-terminal:hover:not(:disabled) { background: var(--on) }
 .files header .whole { white-space: normal; overflow-wrap: anywhere }
 .files header .icon { width: 26px; min-height: 26px }
 .changes { display: flex; align-items: center; justify-content: space-between; min-height: 52px; border: solid var(--line); border-width: 1px 0; font-weight: 600 }
@@ -450,6 +454,10 @@ mark { background: none; color: var(--amber); font-weight: 600 }
 .reading-view blockquote { margin-left: 0; padding-left: 14px; border-left: 2px solid var(--edge); color: var(--soft) }
 .steps { margin: 8px 0 14px; color: var(--soft); font-size: 14px }
 .steps summary { cursor: pointer }
+/* while a turn goes on: what it has done so far, under the Working line */
+.turn-steps { margin: 2px 0 10px 34px }
+.turn-steps[open] { max-height: 50vh; overflow-y: auto; overscroll-behavior: contain }
+.turn-steps figure.failed { border-color: var(--red) }
 .steps figure { margin: 8px 0 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden }
 .steps figcaption { padding: 7px 14px; font-size: 13px }
 .steps figcaption b { margin-right: 10px; font-weight: 600; color: var(--text) }
@@ -1133,7 +1141,7 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 /* an engine's model, effort and permission menus, above the chat's footer */
 .engine-menus { position: relative; display: flex; gap: 2px; min-width: 0 }
 .engine-menus .effort { margin-left: 6px; color: var(--soft) }
-.composer > footer .engine-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; min-width: 260px; max-width: 360px; padding: 6px; border: 1px solid var(--edge); border-radius: 12px; background: var(--side); box-shadow: 0 8px 24px rgb(0 0 0 / .28) }
+.composer > footer .engine-menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; min-width: 260px; max-width: 360px; padding: 6px; border: 1px solid var(--edge); border-radius: 12px; background: var(--side); box-shadow: 0 8px 24px rgb(0 0 0 / .28); overflow-y: auto; overscroll-behavior: contain }
 .composer > footer .engine-menu hr { margin: 6px 4px; border: 0; border-top: 1px solid var(--line) }
 .composer > footer .engine-menu p { margin: 4px 10px 2px; color: var(--soft); font-size: 12px }
 .composer > footer .engine-menu button { display: flex; align-items: baseline; gap: 10px; width: 100%; min-height: 0; padding: 6px 10px; border: 0; color: var(--text); overflow: visible; border-radius: 8px; background: none; text-align: left }

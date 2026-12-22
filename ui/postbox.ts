@@ -9,7 +9,7 @@ import { agentName, current } from './store.ts'
 import { partsOf } from './attach.ts'
 import { named } from './suggest.ts'
 
-/** A message to an agent that runs as an engine goes as data, with each file as its path. Codex reads one sent while it works at its next step. */
+/** A message to an agent that runs as an engine goes as data, with each file as its path. Claude and Codex read one sent while they work at their next step. */
 async function sayToEngine(s: Session, text: string, files: Attached[] = []): Promise<'queued' | 'stuck' | null> {
   const words = partsOf(text.replace(/\r\n?/g, '\n'), files, (p) => named(s.agent, p.replaceAll('\\', '/')), false).map((p) => ('text' in p ? p.text : '')).join('')
   const working = busyNow(s)

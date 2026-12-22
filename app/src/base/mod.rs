@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod asked;
 pub mod home;
 pub mod logs;

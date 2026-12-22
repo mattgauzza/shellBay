@@ -216,13 +216,14 @@ test('Copilot goes on by itself when its limit resets, unless the person types o
 })
 
 // Claude and Codex as engines, played by test/engine-fake.mjs
-async function engine(agent: 'claude' | 'codex', prompt?: string) {
+async function engine(agent: 'claude' | 'codex', prompt?: string, env: Record<string, string> = {}) {
   const home = newHome(), fake = path.join(import.meta.dirname, 'engine-fake.mjs'), file = path.join(home, `${agent}.cmd`)
   fs.writeFileSync(file, `@set "ENGINE_FAKE_LOG=${path.join(home, 'engine.log')}"\r\n@node "${fake}" ${agent} %*\r\n`)
-  const was = process.env.SHELLBAY_ENGINE
-  process.env.SHELLBAY_ENGINE = '1' // the keeper this starts runs chats as engines
+  const set = { SHELLBAY_ENGINE: '1', ...env } // the keeper this starts runs chats as engines
+  const was = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]))
+  Object.assign(process.env, set)
   const events: any[] = [], c = await client(home, (m) => { if (m.t === 'engine') events.push({ ...m.e, n: m.n }) })
-  if (was === undefined) delete process.env.SHELLBAY_ENGINE; else process.env.SHELLBAY_ENGINE = was
+  for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
   const s = await c.ask('create', { command: `& "${file}"`, cwd: home, ...(prompt && { prompt }) })
   const now = () => c.sessions.get(s.id)!
   await until('it to start', () => events.some((e) => e.k === 'now'))
@@ -350,5 +351,188 @@ test('a closed engine chat keeps still, and undo shows what it did meanwhile', a
   assert.equal(now().status, 'ended', 'closed, it does not change')
   await c.ask('undo', { id })
   assert.equal(now().status, 'done')
+  await c.quit()
+})
+
+// sessions that only sit there are put to sleep after a while, which SHELLBAY_SLEEP_MS makes short here
+const SOON = { SHELLBAY_SLEEP_MS: '1500' }
+const served = (told: () => string) => { const m = /SERVE (\d+) (\d+)/.exec(told())!; return { port: +m[1], pid: +m[2] } }
+/** The engines it started, not the quick looks at what the agent takes. */
+const pids = (told: () => string) => [...told().matchAll(/^ARGS .*--input-format.*\nPID (\d+)/gm)].map((m) => +m[1])
+
+test('an idle engine chat goes to sleep, and the server it started is kept to bring back', async () => {
+  const { home, c, now, say, told } = await engine('claude', undefined, SOON)
+  await say('serve')
+  await until('it to be done', () => now().status === 'done')
+  const server = served(told), agent = pids(told).at(-1)!
+  assert.ok(alive(server.pid), 'its server runs'); assert.ok(alive(agent), `its agent runs: ${told()}`)
+  await until('it to sleep', () => now().status === 'asleep', 15_000)
+  await until('its programs to end', () => !alive(server.pid) && !alive(agent))
+  assert.equal(now().open, true, 'still in the list')
+  assert.equal(now().failed, false)
+  const [kept] = now().slept!
+  assert.deepEqual(kept.ports, [server.port])
+  assert.equal(kept.folder.toLowerCase(), home.toLowerCase())
+  assert.match(kept.command, /server\.js/)
+  assert.ok(!fs.readFileSync(path.join(home, 'sessions.json'), 'utf8').includes('FAKE_NEEDS'), 'what it was given is not written down where it can be read')
+  assert.ok(!fs.readdirSync(path.join(home, 'slept')).some((f) => fs.readFileSync(path.join(home, 'slept', f), 'latin1').includes('FAKE_NEEDS')), 'it is kept locked')
+  assert.equal(now().slept!.length, 1, `a helper the agent keeps for itself is not something to bring back: ${JSON.stringify(now().slept)}`)
+  await c.quit()
+})
+
+test('a chat shown in a window stays awake, and so does one whose server is in use', async () => {
+  const { c, id, now, say } = await engine('claude', undefined, SOON)
+  await c.ask('showing', { ids: [id] })
+  await say('hello')
+  await until('it to be done', () => now().status === 'done')
+  await sleep(4000)
+  assert.equal(now().status, 'done', 'shown in a window')
+  const other = await engine('claude', undefined, SOON)
+  await other.say('serve')
+  await until('it to be done', () => other.now().status === 'done')
+  const { port } = served(other.told), net = await import('node:net')
+  const held = net.connect(port, '127.0.0.1')
+  await sleep(4000)
+  assert.notEqual(other.now().status, 'asleep', 'something is connected to its server')
+  held.destroy()
+  await until('it to sleep once nothing uses it', () => other.now().status === 'asleep', 15_000)
+  await c.ask('showing', { ids: [] })
+  await until('the first to sleep once no window shows it', () => now().status === 'asleep', 15_000)
+  await other.c.quit()
+  await c.quit()
+})
+
+const answers = async (port: number) => { try { return await (await fetch(`http://127.0.0.1:${port}/`)).text() } catch { return '' } }
+async function asleep() {
+  const e = await engine('claude', undefined, SOON)
+  await e.say('serve')
+  await until('it to be done', () => e.now().status === 'done')
+  const server = served(e.told), chat = e.now().chatId
+  await until('it to sleep', () => e.now().status === 'asleep', 15_000)
+  await until('its server to end', () => !alive(server.pid))
+  return { ...e, server, chat }
+}
+
+test('a sleeping chat wakes on the same chat when a window shows it, with its server back', async () => {
+  const { c, id, now, say, told, server, chat } = await asleep()
+  const before = pids(told).length
+  await c.ask('showing', { ids: [id] })
+  await until('it to wake', () => now().status !== 'asleep')
+  await until('its server to answer again', async () => (await answers(server.port)) === 'up')
+  await until('its agent to start again', () => pids(told).length === before + 1)
+  assert.match(told().split('\n').filter((l) => l.startsWith('ARGS') && l.includes('--input-format')).at(-1)!, new RegExp(`--resume ${chat}`))
+  assert.deepEqual(now().slept, [])
+  await say('hello')
+  await until('it to answer', () => now().status === 'done' && now().note === 'Hello from the engine.')
+  await c.quit()
+})
+
+test('a message to a sleeping chat wakes it once, and a server that cannot come back is said', async () => {
+  const { home, c, id, now, told, server } = await asleep()
+  const notes: string[] = [], watching = await client(home, (m) => { if (m.t === 'session' && m.session.id === id) notes.push(m.session.note) })
+  const net = await import('node:net'), taken = net.createServer().listen(server.port, '127.0.0.1')
+  await new Promise((r) => taken.once('listening', r))
+  const before = pids(told).length
+  await Promise.all([c.ask('showing', { ids: [id] }), c.ask('say', { id, text: 'hello' })])
+  await until('it to answer', () => now().status === 'done')
+  assert.equal(pids(told).length, before + 1, 'one agent')
+  assert.equal(told().split('\n').filter((l) => l.includes('"content":"hello"')).length, 1, 'the message once')
+  assert.ok(notes.some((n) => n.includes(`port ${server.port} is in use`)), notes.join(' | '))
+  taken.close()
+  watching.peer.close()
+  await c.quit()
+})
+
+test('a sleeping chat is still asleep after the keeper starts again, and wakes as it was', async () => {
+  const { home, c, id, server } = await asleep()
+  process.kill(keeperPid(home))
+  await new Promise<void>((r) => c.peer.onClose(r))
+  const was = process.env.SHELLBAY_ENGINE
+  process.env.SHELLBAY_ENGINE = '1'
+  const again = await client(home)
+  if (was === undefined) delete process.env.SHELLBAY_ENGINE; else process.env.SHELLBAY_ENGINE = was
+  assert.equal(again.sessions.get(id)!.status, 'asleep')
+  assert.equal(again.sessions.get(id)!.slept!.length, 1)
+  await again.ask('showing', { ids: [id] })
+  await until('its server to answer again', async () => (await answers(server.port)) === 'up')
+  await again.quit()
+})
+
+test('a chat in its terminal sleeps and wakes in its terminal, on the same chat', async () => {
+  const { c, id, now, told, say } = await engine('claude', undefined, { SHELLBAY_SLEEP_MS: '2500' })
+  await c.ask('showing', { ids: [id] })
+  await say('hello')
+  await until('it to be done', () => now().status === 'done')
+  const chat = now().chatId!
+  await c.ask('mode', { id, engine: false })
+  const terminal = await until('the terminal process', () => c.ask('process', { id }))
+  await c.ask('showing', { ids: [] })
+  await until('it to sleep', () => now().status === 'asleep', 15_000)
+  await until('its terminal to end', () => !alive(terminal))
+  assert.equal(now().engine, false)
+  const runs = () => told().split('\n').filter((l) => l.startsWith('ARGS') && l.includes(`--resume ${chat}`) && !l.includes('--input-format')).length
+  const before = runs()
+  await c.ask('showing', { ids: [id] })
+  await until('its terminal to start again on the same chat', () => runs() === before + 1)
+  await until('it to be awake', () => !['asleep', 'ended'].includes(now().status))
+  await c.quit()
+})
+
+test('after waking, a chat waits the whole time again before it sleeps', async () => {
+  const { c, id, now, say } = await asleep()
+  await c.ask('showing', { ids: [id] })
+  await until('it to wake', () => now().status !== 'asleep')
+  await c.ask('showing', { ids: [] })
+  await say('pause') // a turn longer than the time it sleeps after
+  await until('it to answer', () => now().status === 'done' && now().note === 'Hello from the engine.', 30_000)
+  await sleep(800)
+  assert.notEqual(now().status, 'asleep', 'it has only just finished')
+  await until('it to sleep again in its time', () => now().status === 'asleep', 15_000)
+  await c.quit()
+})
+
+test('closing a chat that woke ends the servers it brought back', async () => {
+  const { c, id, now, server } = await asleep()
+  await c.ask('showing', { ids: [id] })
+  await until('its server to answer again', async () => (await answers(server.port)) === 'up')
+  await c.ask('close', { id })
+  await until('the server to end once the close is final', async () => (await answers(server.port)) === '', 25_000)
+  assert.equal(now().status, 'ended')
+  await c.quit()
+})
+
+test('a server that stops right after it starts again is said', async () => {
+  const { home, c, id, now } = await asleep()
+  fs.writeFileSync(path.join(home, 'refuse'), '')
+  const notes: string[] = [], watching = await client(home, (m) => { if (m.t === 'session' && m.session.id === id) notes.push(m.session.note) })
+  await c.ask('showing', { ids: [id] })
+  await until('it to say so', () => notes.some((n) => /stopped right after it started/.test(n)), 20_000)
+  watching.peer.close()
+  await c.quit()
+})
+
+test('a sleeping chat closed and opened again, or moved to its terminal, brings its server back', async () => {
+  const { c, id, now, server } = await asleep()
+  assert.match(now().note, /Serving on/, 'it still says what it said last')
+  await c.ask('close', { id })
+  await until('it closed', () => now().open === false)
+  await c.ask('reopen', { id })
+  await until('its server to answer again', async () => (await answers(server.port)) === 'up')
+  await c.quit()
+  const other = await asleep()
+  await other.c.ask('mode', { id: other.id, engine: false })
+  await until('its server to answer again in its terminal', async () => (await answers(other.server.port)) === 'up')
+  assert.equal(other.now().engine, false)
+  await other.c.quit()
+})
+
+test('waking does not show a chat as interrupted, even for a moment', async () => {
+  const { home, c, id, now, server } = await asleep()
+  const seen: boolean[] = [], watching = await client(home, (m) => { if (m.t === 'session' && m.session.id === id) seen.push(m.session.interrupted) })
+  await c.ask('showing', { ids: [id] })
+  await until('its server to answer again', async () => (await answers(server.port)) === 'up')
+  await until('it to be awake', () => now().status !== 'asleep')
+  assert.ok(seen.length > 0 && !seen.includes(true), JSON.stringify(seen))
+  watching.peer.close()
   await c.quit()
 })

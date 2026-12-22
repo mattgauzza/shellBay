@@ -29,7 +29,7 @@ pub struct EngineLive {
     /// What a window that opens it later is shown. The latest choices and settings are kept apart, so they are never cut off.
     backlog: VecDeque<Event>, choices: Option<Event>, settings: Option<Event>,
     /// What was asked before it could take it.
-    queued: Vec<Ask>,
+    pub(super) queued: Vec<Ask>,
     /// What it has written in this turn.
     reply: String,
     /// When it ends after being closed, and its status before, for undo.
@@ -67,7 +67,7 @@ impl Keeper {
             Ok((proc, mut talk, chat, first)) => {
                 if self.quitting || self.session(id).is_none() { proc.kill() } else {
                     for l in talk.opening() { proc.send(&l) }
-                    let queued = first.map(|t| vec![Ask::Say(t)]).unwrap_or_default();
+                    let queued = first.into_iter().chain(self.told_early.remove(id).unwrap_or_default()).map(Ask::Say).collect();
                     self.engines.insert(id.into(), EngineLive { run, proc, talk, backlog: VecDeque::new(), choices: None, settings: None, queued, reply: String::new(), closing: None });
                     if chat.is_some() { self.change(id, true, |s| s.chat_id = chat) }
                     self.flush_queued(id);
@@ -159,7 +159,8 @@ impl Keeper {
             Event::TurnEnd { failed } => self.engine_status(id, true, Status::Done, |s| {
                 (s.note, s.failed) = match failed { Some(why) => (clean_line(&why, 200), true), None => (clean_line(&last_said(&reply), 200), false) };
             }),
-            Event::Limits { v } => self.change(id, false, |s| s.limits = Some(v)),
+            // the window reads limits as Claude's status line gives them
+            Event::Limits { v } => { let l = as_status_line(&v); if l.as_object().is_some_and(|o| !o.is_empty()) { self.change(id, false, |s| s.limits = Some(l)) } }
             _ => {}
         }
     }
@@ -176,6 +177,11 @@ impl Keeper {
     pub(super) fn engine_act(&mut self, what: &str, id: &str, m: &Value) -> Option<Answer> {
         if !matches!(what, "say" | "answer" | "set" | "stop" | "attach" | "seen") { return None }
         if what == "seen" { return self.engines.contains_key(id).then(|| { self.change(id, true, |s| if s.status == Status::Done { s.status = Status::Idle }); Ok(json!(self.session(id))) }) }
+        // a message to one that sleeps wakes it, and is what it is asked first
+        if what == "say" && let Some(t) = m["text"].as_str().filter(|t| !t.is_empty()) && self.session(id).is_some_and(|s| s.status == Status::Asleep) {
+            self.first.insert(id.into(), t.into());
+            return Some(self.wake(id, false).map(|_| Value::Null).inspect_err(|_| { self.first.remove(id); }))
+        }
         let Some(l) = self.engines.get(id) else {
             // an engine session that has ended has nothing to show, and cannot be talked to
             return match what { "attach" => self.session(id).filter(|s| s.engine).map(|_| Ok(json!({ "engine": [] }))), _ => Some(refuse("It is not running")) };
@@ -200,3 +206,30 @@ impl Keeper {
     }
 }
 
+/// Plan limits as Claude's status line gives them, which is what the window reads, from what an engine reports: each window's percent used and when it starts over, in seconds.
+pub fn as_status_line(v: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    let window = |used: Option<f64>, resets: &Value| used.map(|u| json!({ "used_percentage": u, "resets_at": resets }));
+    // Claude: each window as a fraction, or only the one it is nearest to
+    if let Some(w) = v["unifiedWindows"].as_object() {
+        for (k, x) in w { if let Some(l) = window(x["utilization"].as_f64().map(|u| (u * 1000.0).round() / 10.0), &x["resetsAt"]) { out.insert(k.clone(), l); } }
+    } else if let (Some(k), Some(l)) = (v["rateLimitType"].as_str(), window(v["utilization"].as_f64().map(|u| (u * 1000.0).round() / 10.0), &v["resetsAt"])) {
+        out.insert(k.into(), l);
+    }
+    // Codex: two windows in percent, named by how long they are, as its log or its app server says it
+    for x in [&v["primary"], &v["secondary"]] {
+        let Some(mins) = x["windowDurationMins"].as_i64().or(x["window_minutes"].as_i64()) else { continue };
+        let name = match mins { 300 => "five_hour".to_owned(), 10080 => "seven_day".to_owned(), m => format!("{m}_minutes") };
+        if let Some(l) = window(x["usedPercent"].as_f64().or(x["used_percent"].as_f64()), if x["resetsAt"].is_null() { &x["resets_at"] } else { &x["resetsAt"] }) { out.insert(name, l); }
+    }
+    Value::Object(out)
+}
+#[test]
+fn engine_limits_read_as_the_status_line_does() {
+    let claude = json!({ "status": "allowed", "rateLimitType": "seven_day", "utilization": 0.88, "unifiedWindows": { "five_hour": { "utilization": 0.29, "resetsAt": 1797977400, "status": "allowed" }, "seven_day": { "utilization": 0.88, "resetsAt": 1798020000 } } });
+    assert_eq!(as_status_line(&claude), json!({ "five_hour": { "used_percentage": 29.0, "resets_at": 1797977400 }, "seven_day": { "used_percentage": 88.0, "resets_at": 1798020000 } }));
+    let one = json!({ "status": "allowed", "rateLimitType": "five_hour", "utilization": 0.5, "resetsAt": 10 });
+    assert_eq!(as_status_line(&one), json!({ "five_hour": { "used_percentage": 50.0, "resets_at": 10 } }));
+    let codex = json!({ "primary": { "usedPercent": 7.0, "windowDurationMins": 10080, "resetsAt": 20 }, "secondary": { "used_percent": 40.0, "window_minutes": 300, "resets_at": 30 } });
+    assert_eq!(as_status_line(&codex), json!({ "seven_day": { "used_percentage": 7.0, "resets_at": 20 }, "five_hour": { "used_percentage": 40.0, "resets_at": 30 } }));
+}

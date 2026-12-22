@@ -57,6 +57,8 @@ impl Keeper {
 
     pub(super) fn act(&mut self, peer: u64, m: &Value) -> Answer {
         let (what, id) = (text(m, "t"), text(m, "id").to_owned());
+        // what is sent to a session is something it does, which keeps it awake
+        if matches!(what, "say" | "answer" | "set" | "stop" | "write") && !id.is_empty() { self.idle_since.insert(id.clone(), now()); }
         if let Some(a) = self.engine_act(what, &id, m) { return a }
         match what {
             "quit" => { self.quit(); return Ok(Value::Null) }
@@ -86,6 +88,19 @@ impl Keeper {
             "helper" => { if let Some((p, _)) = self.peers.remove(&peer) { self.helpers.insert(peer, p); } return Ok(Value::Null) }
             // what was sent to an agent while it worked
             "asked" => { let asked = request(text(m, "text")); if self.helpers.contains_key(&peer) && !asked.is_empty() { self.change(&id, true, |s| s.asked = asked) } return Ok(Value::Null) }
+            // what this window shows, which is in use: it does not go to sleep, and wakes when it is asleep
+            "showing" => {
+                let ids: std::collections::HashSet<String> = m["ids"].as_array().map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
+                for id in &ids { if let Err(e) = self.wake(id, false) { self.change(id, true, |s| s.note = e.0.clone()) } }
+                self.showing.insert(peer, ids);
+                return Ok(Value::Null)
+            }
+            "tell" => return self.tell_chat(m),
+            "chats" => return self.chats(text(m, "from")),
+            "sleep-after" => {
+                if let Some(n) = m["minutes"].as_i64() { super::sleep::set_minutes(&self.home, n).map_err(|e| Refused(e.to_string(), "refused"))?; self.sleep_setting = None }
+                return Ok(json!({ "minutes": super::sleep::minutes(&self.home) }))
+            }
             "detach" => { if let Some(p) = self.peers.get_mut(&peer) { p.1.remove(&id); } return Ok(Value::Null) }
             "write" => { self.write(&id, text(m, "data")); return Ok(Value::Null) }
             // what a session's screen shows now, for a window that does not show it, so a message can wait for it there too
@@ -122,6 +137,8 @@ impl Keeper {
             "seen" => self.signal(&id, Signal::Seen, now()),
             "mode" => return self.mode(&id, m["engine"] == true, size(m)),
             "forget" => {
+                self.end_restored(&id);
+                super::sleep::given(&self.home, &id);
                 if let Some(l) = self.live.remove(&id) { l.pty.kill(); self.reports.forget(&id) }
                 self.end_engine(&id);
                 self.sessions.retain(|s| s.id != id);
@@ -135,7 +152,7 @@ impl Keeper {
         self.shown(&id)
     }
     fn shown(&self, id: &str) -> Answer { Ok(json!(self.session(id))) }
-    fn runs(&self, id: &str) -> bool { self.live.contains_key(id) || self.engines.contains_key(id) || self.starting.contains_key(id) }
+    pub(super) fn runs(&self, id: &str) -> bool { self.live.contains_key(id) || self.engines.contains_key(id) || self.starting.contains_key(id) }
 
     /// Moves a chat between running as an engine and running in its terminal, on the same chat.
     fn mode(&mut self, id: &str, engine: bool, size: Size) -> Answer {
@@ -229,6 +246,7 @@ impl Keeper {
 
     fn reopen(&mut self, s: &Session, m: &Value) -> Answer {
         let id = &s.id;
+        if s.status == Status::Asleep { self.wake(id, m["take"] == true)?; return self.shown(id) }
         if self.runs(id) { return if s.open { self.shown(id) } else { self.undo(s, m) } }
         if s.remote.is_some() { self.change(id, false, |s| if let Some(r) = &mut s.remote { r.lost = false }) } else if text(m, "cwd").is_empty() { self.place(&s.cwd)?; } else {
             let Place { cwd, project, root } = self.place(text(m, "cwd"))?;
@@ -242,7 +260,7 @@ impl Keeper {
     }
 
     /// Makes sure nothing else has this chat open. With "take", another Claude was ended already, unless it is busy. Its terminal window stays open.
-    fn claim(&self, id: &str, agent: Agent, chat: &str, take: bool) -> Result<(), Refused> {
+    pub(super) fn claim(&self, id: &str, agent: Agent, chat: &str, take: bool) -> Result<(), Refused> {
         if self.sessions.iter().any(|x| x.id != id && x.chat_id.as_deref() == Some(chat) && self.runs(&x.id)) { return refuse("This chat is already open in shellBay") }
         let Some(other) = (agent == Agent::Claude).then(claudes).and_then(|l| l.into_iter().find(|c| c.chat == chat)) else { return Ok(()) };
         if other.busy { return Err(Refused("This chat is working in another terminal. Wait for it to finish, then try again.".into(), "busy-elsewhere")) }

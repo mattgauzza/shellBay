@@ -11,6 +11,7 @@ import { Skeleton } from './Skeleton.tsx'
 import { isAgent } from './store.ts'
 import type { Files } from './useFiles.ts'
 import { Usage, type Busy } from './Usage.tsx'
+import { toTerminal, working as isWorking } from './toTerminal.ts'
 
 /** A long list starts with this many. */
 const FEW = 6
@@ -62,8 +63,10 @@ function useWidth(onClose: () => void) {
 }
 
 /** What the session on screen is working with. */
-export function FilesPanel({ session, account, files: { view, isNew, markOpened, waiting }, busy, programs, onPrograms, onProgram, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError }: { session: Session; /** Who a Claude chat is signed in as. Empty when that is not known. */ account: string; files: Files; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; onProgram(p: Program): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
+export function FilesPanel({ session, account, files: { view, isNew, markOpened, waiting }, busy, programs, onPrograms, onProgram, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError, onTerminal }: { /** It shows the chat's own terminal. */ onTerminal(): void;  session: Session; /** Who a Claude chat is signed in as. Empty when that is not known. */ account: string; files: Files; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; onProgram(p: Program): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
   const { id } = session, [menu, setMenu] = useState<MenuAt | null>(null)
+  const [moving, setMoving] = useState(false)
+  const terminal = () => { setMoving(true); toTerminal(session).then(onTerminal, (e: Error) => onError(e.message)).finally(() => setMoving(false)) }
   useEffect(() => setMenu(null), [id])
   const { width, panel, edge } = useWidth(onClose)
   const ask = (f: FileRow) => (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); const b = e.currentTarget.getBoundingClientRect(), byKey = !e.clientX && !e.clientY; setMenu({ f, x: byKey ? b.left + 20 : e.clientX, y: byKey ? b.bottom : e.clientY }) }
@@ -99,6 +102,7 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
         <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view ? view.branch && <span>Branch: {view.branch}</span> : <span>&nbsp;</span>}{account && <span className="whole" title={session.account ? `Your "${session.account}" Claude account` : 'Your default Claude account'}>Claude account: {account}</span>}</div>
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
+      {session.engine && session.endedAt === null && <button className="to-terminal" title="Show this chat in the agent's own terminal. It goes on with the same chat" disabled={moving} onClick={terminal}>{isWorking(session) ? 'Stop and open in terminal' : 'Open in terminal'}</button>}
       <div className="views" role="group" aria-label="Show">{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(session.agent === 'claude' || session.agent === 'codex' ? [['tools', 'Tools']] : []), ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</div>
       {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'tools' && (session.agent === 'claude' || session.agent === 'codex') ? <Tools session={session} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
         {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}

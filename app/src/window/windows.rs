@@ -148,6 +148,8 @@ impl Windows {
             (p.own, i.owner.extract_if(|_, l| l == label).map(|(s, _)| s).collect::<Vec<_>>())
         };
         for id in sessions { shell.keeper.send(&json!({ "t": "detach", "id": id })) }
+        let shown = shell.showing(label, None);
+        shell.keeper.send(&json!({ "t": "showing", "ids": shown["ids"] }));
         if own.is_some() { self.say_apart() }
     }
     pub fn close(&self, own: &str) {

@@ -11,6 +11,9 @@ mod reports;
 mod resume;
 mod saved;
 mod screen;
+mod sleep;
+mod tell;
+pub mod tools;
 mod shell;
 pub mod status;
 mod tunnels;
@@ -55,6 +58,8 @@ enum Msg {
     Saved(bool),
     /// The history cannot run, and why.
     NoHistory(String),
+    /// Something to say in a session, such as a program that did not start again when it woke.
+    Note(String, String),
 }
 
 /// An agent that ends sooner could not start, and one that ends right after a key was told to. In milliseconds.
@@ -93,6 +98,21 @@ struct Keeper {
     looking: HashMap<String, Vec<(u64, Value)>>, looked: Option<actions::Looked>,
     /// What a new session's agent is asked first, until it starts.
     first: HashMap<String, String>,
+    /// Whether what sessions started does anything, and when sleeping sessions were last looked at.
+    activity: crate::base::activity::Activity,
+    sleep_look: Instant,
+    /// When connections were last looked at, which is more often than the rest, as a short request between looks is use too.
+    conn_look: Instant,
+    /// How long sessions sit before they sleep, and when that was read. None until it is read again.
+    sleep_setting: Option<(Option<i64>, Instant)>,
+    /// The sessions each window shows now, which do not go to sleep.
+    showing: HashMap<u64, HashSet<String>>,
+    /// The programs started again for a session when it woke, with when they began.
+    restored: HashMap<String, Vec<(u32, u64)>>,
+    /// Messages from other chats for one whose engine is still starting, handed to it once it has.
+    told_early: HashMap<String, Vec<String>>,
+    /// When each session last did anything or was asked anything: it sleeps only after it has been still this long.
+    idle_since: HashMap<String, i64>,
     /// The last screen of sessions that ended but are still in the list, so an error stays readable.
     last: HashMap<String, (String, Size)>,
     held: Vec<(u64, String)>, runs: u64, save_failed: bool, quitting: bool,
@@ -139,7 +159,7 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.engines.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -187,10 +207,12 @@ impl Keeper {
         let before = s.clone();
         f(s);
         if s.status != before.status { s.quiet_since = if s.status == Status::Quiet { quiet } else { None } }
+        if s.status != before.status || s.asked != before.asked { self.idle_since.insert(id.into(), now()); }
         // looking at what is done is no news, and a server that prints now and then is not either
         let news = s.status != before.status && !matches!((before.status, s.status), (Status::Done, Status::Idle) | (Status::Running, Status::Quiet) | (Status::Quiet, Status::Running));
         // shellBay or Windows ending a session is no news, nor is it coming back afterwards, until the person sends something in it or it needs them
-        let news = news && (!self.waking.contains(id) || s.status == Status::NeedsYou) && !(s.status == Status::Ended && s.interrupted && !before.interrupted);
+        // and going to sleep is not either
+        let news = news && (!self.waking.contains(id) || s.status == Status::NeedsYou) && !(s.status == Status::Ended && s.interrupted && !before.interrupted) && s.status != Status::Asleep;
         if news || s.asked != before.asked { s.moved_at = now() }
         if *s == before { return }
         let m = json!({ "t": "session", "session": s });
@@ -210,12 +232,13 @@ impl Keeper {
                 if let Some(why) = &self.no_history { p.send(&json!({ "t": "history", "ok": false, "text": why })) }
                 self.peers.insert(p.id, (p, HashSet::new()));
             }
-            Msg::Pipe(Heard::Left(id)) => { self.peers.remove(&id); self.helpers.remove(&id); }
+            Msg::Pipe(Heard::Left(id)) => { self.peers.remove(&id); self.helpers.remove(&id); self.showing.remove(&id); }
             Msg::Pipe(Heard::Said(id, m)) => self.answer(id, m),
             Msg::Signal(id, s) => self.signal(&id, s, now()),
             Msg::Started { id, run, made } => self.started(&id, run, made),
             Msg::Output { id, run, text } => self.output(&id, run, text),
             Msg::Over { id, run, code } => self.over(&id, run, code),
+            Msg::Note(id, text) => self.change(&id, true, |s| s.note = text),
             Msg::EngineStarted { id, run, made } => self.engine_started(&id, run, made),
             Msg::EngineLine { id, run, line } => self.engine_line(&id, run, &line),
             Msg::EngineOver { id, run, code, last } => self.engine_over(&id, run, code, last),
@@ -280,9 +303,17 @@ impl Keeper {
         });
     }
 
+    /// Starts a session's agent, and first what it kept when it went to sleep. What could not start again is said.
     fn start(&mut self, id: &str, size: Size, resume: bool) {
+        let said = self.bring_back(id);
+        self.start_now(id, size, resume);
+        if !said.is_empty() { self.change(id, true, |s| s.note = said.join(" ")) }
+    }
+    fn start_now(&mut self, id: &str, size: Size, resume: bool) {
         self.last.remove(id);
-        if self.session(id).is_some_and(|s| s.interrupted) { self.waking.insert(id.into()); } else { self.waking.remove(id); }
+        self.idle_since.insert(id.into(), now());
+        // coming back after a restart or from sleep is no news
+        if self.session(id).is_some_and(|s| s.interrupted || s.status == Status::Asleep) { self.waking.insert(id.into()); } else { self.waking.remove(id); }
         self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, resumes_at: None, engine_ok: launch::uses_engine(s), ..s.clone() });
         let Some(s) = self.session(id).cloned() else { return };
         if s.engine && s.remote.is_none() { return self.start_engine(s, resume) }
@@ -419,12 +450,14 @@ impl Keeper {
     fn watch(&mut self) {
         let at = now();
         self.tunnels.tick();
-        for l in self.engines.values_mut() { if l.closing.is_some_and(|(t, _)| Instant::now() >= t) { l.closing = None; l.proc.kill() } }
+        self.sleep_tick();
+        let mut closed = vec![];
+        for (id, l) in self.engines.iter_mut() { if l.closing.is_some_and(|(t, _)| Instant::now() >= t) { l.closing = None; l.proc.kill(); closed.push(id.clone()) } }
         for id in self.live.keys().cloned().collect::<Vec<_>>() {
             let Some((agent, weak)) = self.session(&id).map(|s| (s.agent, s.weak)) else { continue };
             let Some(l) = self.live.get_mut(&id) else { continue };
             if !agent.chats() && at - l.kept > KEEP && l.last_output > l.kept { l.kept = at; std::thread::spawn(keeping(&self.home, &id, &mut l.screen)); }
-            if l.closing.is_some_and(|t| Instant::now() >= t) { l.closing = None; l.pty.kill() }
+            if l.closing.is_some_and(|t| Instant::now() >= t) { l.closing = None; l.pty.kill(); closed.push(id.clone()) }
             let (output, mut then) = ((l.last_output > l.state.output_at).then_some(l.last_output), vec![]);
             let seen = if agent.chats() && (!l.heard || l.state.prompt.is_some() || l.stop_at > 0) { l.screen.visible() } else { String::new() };
             if !l.heard && agent.chats() {
@@ -452,5 +485,7 @@ impl Keeper {
             self.signal(&id, Signal::Tick, at);
             self.go_on(&id, at);
         }
+        // what a session's wake started again ends with it
+        for id in closed { self.end_restored(&id) }
     }
 }

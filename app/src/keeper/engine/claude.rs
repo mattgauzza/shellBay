@@ -57,7 +57,11 @@ impl Claude {
             "control_response" => {
                 let r = &m["response"];
                 let what = self.sent.remove(&s(&r["request_id"])).unwrap_or(Sent::Other);
-                if r["subtype"] != "success" { return (out, vec![]) }
+                if r["subtype"] != "success" {
+                    // what the menus show goes back to what it kept, and why is said
+                    if matches!(what, Sent::Model(_) | Sent::Mode(_) | Sent::Effort(_)) { out.extend([Event::Refused { why: s(&r["error"]) }, self.now()]) }
+                    return (out, vec![])
+                }
                 let body = &r["response"];
                 match what {
                     Sent::Init => {
@@ -229,6 +233,15 @@ mod tests {
         let (e, _) = c.heard(&json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "permissionMode": "manual" }).to_string());
         assert_eq!(e, [Event::Now { model: "claude-sonnet-5-5".into(), effort: String::new(), mode: "manual".into() }]);
         assert!(c.heard(&json!({ "type": "system", "subtype": "init", "model": "claude-sonnet-5-5", "permissionMode": "manual" }).to_string()).0.is_empty(), "nothing when nothing changed");
+    }
+    #[test]
+    fn a_mode_it_refuses_is_said_and_the_menu_shows_the_mode_it_kept() {
+        let (mut c, _) = fed();
+        let was = match c.now() { Event::Now { mode, .. } => mode, _ => unreachable!() };
+        let (_, lines) = c.ask(Ask::Set { model: None, effort: None, mode: Some("bypassPermissions".into()) });
+        let id: Value = serde_json::from_str(&lines[0]).unwrap();
+        let (e, _) = c.heard(&json!({ "type": "control_response", "response": { "subtype": "error", "request_id": id["request_id"], "error": "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions" } }).to_string());
+        assert_eq!(e, [Event::Refused { why: "Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions".into() }, Event::Now { model: c.model.clone(), effort: c.effort.clone(), mode: was }]);
     }
     fn delta(text: &str) -> String { json!({ "type": "stream_event", "event": { "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } } }).to_string() }
     fn block() -> String { json!({ "type": "stream_event", "event": { "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } } }).to_string() }

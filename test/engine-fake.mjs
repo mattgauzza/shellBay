@@ -1,8 +1,10 @@
 // A pretend Claude or Codex engine for the tests. Its first argument says which.
 // Every line it is sent is added to the file ENGINE_FAKE_LOG names, when there is one.
-// What it does depends on the message: "hello" replies, "ask" asks to run npm test first, "die" exits with code 3 mid-turn, "slow" works for 60 s.
+// What it does depends on the message: "hello" replies, "ask" asks to run npm test first, "die" exits with code 3 mid-turn, "slow" works for 60 s, "serve" starts a web server of its own and leaves it running.
 import fs from 'node:fs'
 import readline from 'node:readline'
+import net from 'node:net'
+import { spawn } from 'node:child_process'
 
 if (process.env.ENGINE_FAKE_LOG) fs.appendFileSync(process.env.ENGINE_FAKE_LOG, `ARGS ${process.argv.slice(2).join(' ')}\nPID ${process.pid}\n`)
 if (process.argv.includes('--help')) { console.log('  --permission-mode <mode>   Permission mode to use\n                             (choices: "manual", "acceptEdits", "plan")'); process.exit(0) }
@@ -25,11 +27,23 @@ async function claude(m) {
     return ok()
   }
   if (m.type !== 'user') return
+  if (process.env.ENGINE_FAKE_LOG) fs.appendFileSync(process.env.ENGINE_FAKE_LOG, `SAID ${JSON.stringify(String(m.message.content))}\n`)
   const text = String(m.message.content), say = (t) => out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: t } } })
   // its limits come just before the end of a turn, as the real one's do
-  const end = (error) => (out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }), out({ type: 'result', subtype: error ? 'error_during_execution' : 'success', is_error: !!error, result: error ?? 'done' }))
+  const end = (error) => (out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.29, unifiedWindows: { five_hour: { utilization: 0.29, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 0.12, resetsAt: Math.floor(Date.now() / 1000) + 86400, status: 'allowed' } } } }), out({ type: 'result', subtype: error ? 'error_during_execution' : 'success', is_error: !!error, result: error ?? 'done' }))
   out({ type: 'system', subtype: 'init', model: model ?? 'claude-fake-5', permissionMode: 'manual' })
   if (text.includes('quit')) { say('Starting.'); process.stderr.write('Error: the account has no credit left\n'); await sleep(200); process.exit(0) }
+  if (text.includes('pause')) { await sleep(3000); say('Hello from the engine.'); return end() }
+  if (text.includes('serve')) {
+    // a server started from a shell, as an agent runs one, which needs what that shell gave it. It will not start where a file named "refuse" is
+    const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)) }) })
+    fs.writeFileSync('server.js', `const fs=require('fs'),port=+process.argv[2];if(process.env.FAKE_NEEDS!=='yes'||fs.existsSync('refuse'))process.exit(1);require('http').createServer((q,r)=>r.end('up')).listen(port,'127.0.0.1',()=>{if(process.env.ENGINE_FAKE_LOG)fs.appendFileSync(process.env.ENGINE_FAKE_LOG,'SERVE '+port+' '+process.pid+'\\n')})`)
+    spawn('cmd.exe', ['/d', '/c', `node server.js ${port}`], { stdio: 'ignore', windowsHide: true, env: { ...process.env, FAKE_NEEDS: 'yes' } })
+    // and a helper of its own that listens too, which is not something it was asked to run
+    spawn(process.execPath, ['-e', `require('net').createServer().listen(0,'127.0.0.1',function(){require('fs').appendFileSync(process.env.ENGINE_FAKE_LOG,'HELPER '+this.address().port+'\\n')});setInterval(()=>{},1e6)`], { stdio: 'ignore', windowsHide: true })
+    while (!/^SERVE /m.test(fs.readFileSync(process.env.ENGINE_FAKE_LOG, 'utf8')) || !/^HELPER /m.test(fs.readFileSync(process.env.ENGINE_FAKE_LOG, 'utf8'))) await sleep(50)
+    say(`Serving on ${port}.`); return end()
+  }
   if (text.includes('die')) { say('Starting.'); await sleep(200); process.exit(3) }
   if (text.includes('fail')) return out({ type: 'result', subtype: 'success', is_error: true, result: 'Usage limit reached' })
   if (text.includes('question')) {
