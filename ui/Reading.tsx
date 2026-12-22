@@ -44,7 +44,10 @@ type Props = {
   /** Goes back to before one of your messages. */
   onRewind?(r: Rewind): void
   /** What comes after the last message, and what stays under the page. */
-  tail?: ReactNode; foot?: ReactNode
+  /** What comes after the chat. As a function it is given the to-do list to put in sight, so it can go right above what the agent is doing. */
+  tail?: ReactNode | ((plan: ReactNode) => ReactNode); foot?: ReactNode
+  /** The agent is at work: its to-do list, while not all done, stays in sight above what it is doing. */
+  pinPlan?: boolean
 }
 /** Going back to before a message: its text, the agent's answer before it (null at the start of the chat), and the changes made after it, the earliest first. */
 export type Rewind = { text: string; before: number | null; changes: { file: string; change: Change; key: string }[] }
@@ -109,7 +112,7 @@ function gathered(said: Said[]): (Said | Said[])[] {
 }
 
 /** A chat as a page to read. Nothing in it runs, and nothing is loaded from the internet. */
-export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, onFork, onQuote, onUndo, onRewind, tail, foot }: Props) {
+export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, onFork, onQuote, onUndo, onRewind, tail, foot, pinPlan = false }: Props) {
   const { undone, add: addUndone } = useUndone(helper ? `${chatId} ${helper}` : chatId)
   const [last, setLast] = useState<Page | null>(null), [earlier, setEarlier] = useState<Page[]>([]), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [away, setAway] = useState(false)
   const { pins, turn, has } = usePins(helper ? `${chatId} ${helper}` : chatId), { reading, read } = useVoice()
@@ -186,6 +189,9 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
   const all = gathered([...before.flatMap((p) => p.said), ...(last?.said ?? [])]), none = !!last && !last.said.length && !before.length
   // only the latest to-do list is shown, since each one replaces the one before
   const lastTodo = all.findLastIndex((x) => !Array.isArray(x) && x.who === 'todo')
+  const plan = lastTodo < 0 ? null : (all[lastTodo] as Said), pinned = !!plan && pinPlan && (plan.items ?? []).some((t) => t.state !== 'completed')
+  // a list made before your last message may not fit it anymore
+  const stale = pinned && all.slice(lastTodo + 1).some((x) => !Array.isArray(x) && x.who === 'you')
   const undo = onUndo && ((x: Said) => onUndo(x.text, x.change!).then((wrong) => { if (!wrong) addUndone([keyOf(x)]) }))
   const rewind = onRewind && ((i: number) => {
     const flat = all.flatMap((x, n) => (Array.isArray(x) ? x : [x]).map((y) => [y, n] as const))
@@ -220,13 +226,14 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
           {first > 0 && <button disabled={busy} onClick={() => void more()}>{busy ? 'Reading' : 'Show earlier'}</button>}
           {(none || (fresh && !last)) && !tail && <p>Nothing was said yet.</p>}
           {all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} onFile={onFile} onAll={(id) => bay.history('printed', { agent, chatId, helper, id })} /> : x.change ? <ChangeCard key={i} said={x} undone={undone.has(keyOf(x))} onUndo={undo && (() => undo(x))} onFile={onFile} />
-            : x.who === 'qa' ? <Answered key={i} said={x} /> : x.who === 'error' ? <p key={i} className="failed"><b>Error from {agentName({ agent })}</b>{x.text}</p> : x.who === 'cmd' ? <div key={i} className="went">{x.text}{x.printed && <pre>{x.printed}</pre>}</div> : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
+            : x.who === 'qa' ? <Answered key={i} said={x} /> : x.who === 'error' ? <p key={i} className="failed"><b>Error from {agentName({ agent })}</b>{x.text}</p> : x.who === 'cmd' ? <div key={i} className="went">{x.text}{x.printed && <pre>{x.printed}</pre>}</div> : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo && !pinned ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
             <details key={i} className="from"><summary>Message from <b>{x.from || 'another agent'}</b></summary>{written(x.text)}</details>
           ) : (
             <article key={i} className={x.who} aria-label={x.who === 'you' ? (helper ? 'Its task' : 'You') : x.who === 'plan' ? 'Plan' : agentName({ agent })}>
               {helper && x.who === 'you' && <h3>Its task</h3>}
               {x.who === 'plan' && <h3>Plan</h3>}
-              {x.pictures && x.pictures.some((_, n) => !placed(x.text).has(n)) && <div className="sent-pictures">{x.pictures.map((f, n) => !placed(x.text).has(n) && <Picture key={n} file={f} onFile={onFile} />)}</div>}
+              {/* its pictures together at the top. Where each was put, its tag stays in the words */}
+              {!!x.pictures?.length && <div className="sent-pictures">{x.pictures.map((f, n) => <Picture key={n} file={f} onFile={onFile} />)}</div>}
               {x.who === 'you' ? x.text && <Yours text={x.text} pictures={x.pictures} onFile={onFile} /> : written(x.text)}
               {x.who === 'you' && x.printed && <pre className="ran-here">{x.printed}</pre>}
               <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
@@ -237,7 +244,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
                 {onSide && i === all.length - 1 && <button aria-label="Side chat" title="Ask in a side chat. It opens a copy of this chat, and this one stays as it is" onClick={onSide}>{SIDE}</button>}{x.at > 0 && <time>{stamp.format(x.at)}</time>}</footer>
             </article>
           ))}
-          {tail}
+          {typeof tail === 'function' ? tail(pinned ? <Todo said={plan!} stale={stale} /> : null) : <>{pinned && <Todo said={plan!} stale={stale} />}{tail}</>}
         </div>
       </div>
       {/* just above the message box, however tall what is typed makes it */}
@@ -253,7 +260,7 @@ const MARK = /\s*\[Image #(\d+)\]\s*/
 export const placed = (text: string) => new Set([...text.matchAll(new RegExp(MARK, 'g'))].map((m) => Number(m[1]) - 1))
 function Yours({ text, pictures = [], onFile }: { text: string; pictures?: string[]; onFile?(f: string): void }) {
   const { said, quotes } = quotesIn(text), bits = said.split(MARK)
-  return <>{said && <div className="asis">{bits.map((b, i) => (i % 2 ? pictures[Number(b) - 1] && <Picture key={i} file={pictures[Number(b) - 1]} onFile={onFile} /> : b))}</div>}{quotes.map((q) => <blockquote key={q.tag} className="quoted"><b>{q.tag}</b><span>{q.text}</span></blockquote>)}</>
+  return <>{said && <div className="asis">{bits.map((b, i) => (i % 2 ? <span key={i} className="tag picture-tag" title={pictures[Number(b) - 1] ? `Picture ${b}, shown at the top of the message` : undefined}>Image {b}</span> : b))}</div>}{quotes.map((q) => <blockquote key={q.tag} className="quoted"><b>{q.tag}</b><span>{q.text}</span></blockquote>)}</>
 }
 
 /** What a command had printed when it ended. */

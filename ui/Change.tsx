@@ -33,11 +33,11 @@ export function Summarized({ said, written }: { said: Said; written(t: string): 
 }
 
 /** A to-do list the agent keeps while it works. */
-export function Todo({ said }: { said: Said }) {
+export function Todo({ said, stale = false }: { said: Said; stale?: boolean }) {
   const items = said.items ?? [], done = items.filter((t) => t.state === 'completed').length
   return (
     <section className="todo" aria-label="To-do list">
-      <h3>To-do list <span>{done} of {items.length} done</span></h3>
+      <h3>{stale ? 'To-do list from before your last message' : 'To-do list'} <span>{done} of {items.length} done</span></h3>
       <ul>{items.map((t, i) => <li key={i} className={t.state}><i aria-hidden />{t.text}<span className="vh">{t.state === 'completed' ? ', done' : t.state === 'in_progress' ? ', working on it' : ''}</span></li>)}</ul>
     </section>
   )

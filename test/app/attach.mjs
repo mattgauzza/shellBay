@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { endKeeper, launch, newHome, until } from './drive.mjs'
+import { endKeeper, launch, newHome, sleep, until } from './drive.mjs'
 
 const shots = process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots')
 const ID = '00000003-0000-4000-8000-000000000000'
@@ -55,16 +55,25 @@ test('Pictures and files that are pasted or dropped stand as tags, and go to the
     assert.match(text, /^\[Image #1\] this one \[Image #2\]\s*\[Image #3\] compare them$/)
     assert.equal(csv, undefined, 'the file whose tag was taken out is not sent')
     assert.equal(await field(), '')
-    // the message shows its pictures, each once
-    // each where it was put, inside the message, while it is sent and once it is saved
-    const order = () => p.eval(`const a=[...document.querySelectorAll('article.you')].at(-1);return [a.querySelectorAll('.sent-pictures .picture').length,[...a.querySelector('.asis').childNodes].map((n)=>n.nodeType===3?n.textContent.trim():n.classList?.contains('picture')?'picture':'?').filter(Boolean).join(' | ')]`)
-    await until('its pictures in place', async () => JSON.stringify(await order()) === JSON.stringify([0, 'picture | this one | picture | picture | compare them']), 15000)
+    // the message keeps each picture's tag where it was put, and shows the pictures together at its top, each once, while it is sent and once it is saved
+    const order = () => p.eval(`const a=[...document.querySelectorAll('article.you')].at(-1);const g=a.querySelector('.sent-pictures');return [g?g.querySelectorAll('.picture').length:0,!!g&&!!(g.compareDocumentPosition(a.querySelector('.asis'))&Node.DOCUMENT_POSITION_FOLLOWING),a.querySelectorAll('.asis .picture').length,[...a.querySelector('.asis').childNodes].map((n)=>n.nodeType===3?n.textContent.trim():n.classList?.contains('tag')?n.textContent.trim():'?').filter(Boolean).join(' | ')]`)
+    const want = [3, true, 0, 'Image 1 | this one | Image 2 | Image 3 | compare them']
+    await until('its pictures at the top', async () => JSON.stringify(await order()) === JSON.stringify(want), 15000).catch(async (e) => { throw new Error(e.message + ' ' + JSON.stringify(await order())) })
     await until('the saved message', () => p.eval(`return !document.querySelector('article.you footer.held')`), 15000)
-    assert.deepEqual(await order(), [0, 'picture | this one | picture | picture | compare them'])
+    assert.deepEqual(await order(), want)
     await p.shot(path.join(shots, 'attach-sent.png'))
     // while it is typed into the agent it says so, not that it waits
     await until('only the saved message', () => p.eval(`return [...document.querySelectorAll('article.you')].filter((a)=>/compare them/.test(a.innerText)).length===1`), 15000)
     assert.equal(await p.eval(`return window.sawWait`), false, 'it never said it waits while it was being sent')
+    // a message that is only a picture shows once, not once while sent and again once saved
+    const before = await p.eval(`return document.querySelectorAll('article.you').length`)
+    await give('paste', [['only.png', 'image/png', 'only picture']])
+    await until('its tag', async () => /\[image 1\]/.test(await field()), 9000)
+    await p.key('Enter')
+    await until('it to go', () => /only picture|\[picture /.test(fs.readFileSync(told, 'utf8').split('compare them').at(-1)), 15000)
+    await until('one message with the picture', () => p.eval(`return document.querySelectorAll('article.you').length===${before}+1&&!document.querySelector('article.you footer')?.classList.contains('stays')`), 15000).catch(async (e) => { throw new Error(e.message + ' ' + await p.eval(`return document.querySelectorAll('article.you').length+' was '+${before}`)) })
+    await sleep(1500)
+    assert.equal(await p.eval(`return document.querySelectorAll('article.you').length`), before + 1, 'still once: ' + await p.eval(`return JSON.stringify([...document.querySelectorAll('article.you')].slice(-3).map((a)=>[a.innerText.slice(0,80),a.querySelector('footer')?.className??'',a.querySelectorAll('.picture').length]))`) + ' told: ' + fs.readFileSync(told, 'utf8').split('compare them').at(-1))
     p.close()
   } catch (e) { e.message += '\n' + fs.readFileSync(told, 'utf8'); throw e } finally { app.killTree(); await endKeeper(home) }
 })

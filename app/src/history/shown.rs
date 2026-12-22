@@ -101,6 +101,16 @@ pub fn add(agent: Agent, line: &str, out: &mut Vec<Value>, from: usize, files: &
         Agent::Copilot => {
             let (d, i) = (&m["data"], files.first().copied());
             let a = &d["arguments"];
+            // its to-do list is a checklist: "- [x] done" and "- [ ] still to do". It does not say which one it is on
+            if s(&d["toolName"]) == "update_todo" {
+                let items: Vec<Value> = s(&a["todos"]).lines().filter_map(|l| {
+                    let l = l.trim_start().strip_prefix("- [")?;
+                    let (mark, text) = l.split_once(']')?;
+                    Some(json!({ "text": text.trim(), "state": if mark.trim().eq_ignore_ascii_case("x") { "completed" } else { "pending" } }))
+                }).collect();
+                if !items.is_empty() { out.push(json!({ "who": "todo", "text": "", "at": at, "items": items })) }
+                return;
+            }
             let change = match s(&d["toolName"]) {
                 "edit" | "str_replace" => edits(&[&json!({ "old_string": a["old_str"], "new_string": a["new_str"] })]),
                 "create" if short(s(&a["file_text"])) => Some(json!({ "whole": a["file_text"], "created": true })),
@@ -215,5 +225,15 @@ mod tests {
             r#"{"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":"{\"plan\":[{\"step\":\"Look\",\"status\":\"completed\"}]}"}}"#,
         ]);
         assert_eq!((&codex[0]["who"], &codex[1]["who"], &codex[1]["items"][0]["text"]), (&json!("mark"), &json!("todo"), &json!("Look")));
+    }
+
+    #[test]
+    fn copilots_checklist_is_a_to_do_list_too() {
+        let l = read(Agent::Copilot, &[
+            r#"{"type":"tool.execution_start","data":{"toolName":"update_todo","arguments":{"todos":"- [x] Make the route\n- [ ] Run the checks\n- [ ] Commit `feat: cat`"}},"timestamp":"2026-01-31T03:44:46.879Z"}"#,
+        ]);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0]["who"], "todo");
+        assert_eq!(l[0]["items"], json!([{ "text": "Make the route", "state": "completed" }, { "text": "Run the checks", "state": "pending" }, { "text": "Commit `feat: cat`", "state": "pending" }]));
     }
 }

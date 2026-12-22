@@ -58,11 +58,16 @@ const modelName = (m: string) => { const c = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}
 function since(at: number) { const s = Math.max(0, Math.floor((Date.now() - at) / 1000)), m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : m ? `${m} min` : `${s} s` }
 
 /** How each of Claude's steps reads while it runs. */
+const PENCIL = <svg viewBox="0 0 16 16" aria-hidden><path d="M10.500 2.500l3 3-8 8H2.500v-3z M9 4l3 3" /></svg>
+const BIN = <svg viewBox="0 0 16 16" aria-hidden><path d="M2.500 4.500h11 M6 4.500V3h4v1.500 M4 4.500l.700 9h6.600l.700-9 M6.700 7v4.500 M9.300 7v4.500" /></svg>
 const RUNS: Record<string, string> = { Bash: 'Running a command', PowerShell: 'Running a command', Read: 'Reading', Edit: 'Editing', MultiEdit: 'Editing', Write: 'Writing', Grep: 'Searching', Glob: 'Looking for files', WebFetch: 'Reading a web page', WebSearch: 'Searching the web', Task: 'Asking a helper agent', Agent: 'Asking a helper agent', TodoWrite: 'Updating the to-do list' }
 function Working({ from, helping, doing }: { from: number | null; helping?: Helping; doing?: Doing | null }) {
   const [, again] = useState(0)
   useEffect(() => { const t = setInterval(() => again((n) => n + 1), 1000); return () => clearInterval(t) }, [])
-  return <p className="at-work" role="status"><svg className="lap" viewBox="6 0 35 20" aria-hidden="true"><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /></svg>Working{from !== null && <time>{since(from)}</time>}{doing?.thinking && <span className="doing-what">Thinking</span>}{doing?.tokens && <span className="doing-what">{doing.tokens}</span>}<Helpers h={helping} />{doing?.step && <span className="doing-step"><i className="spin" /><span className="what">{RUNS[doing.step.tool] ?? doing.step.tool}{doing.step.about && ':'}</span>{doing.step.about && <><code>{doing.step.about}</code></>}</span>}</p>
+  // how long the step it runs has been running, from when it was first seen
+  const stepKey = doing?.step ? `${doing.step.tool} ${doing.step.about}` : null, stepAt = useRef<{ key: string | null; at: number }>({ key: null, at: 0 })
+  if (stepAt.current.key !== stepKey) stepAt.current = { key: stepKey, at: Date.now() }
+  return <p className="at-work" role="status"><svg className="lap" viewBox="6 0 35 20" aria-hidden="true"><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /></svg>Working{from !== null && <time>{since(from)}</time>}{doing?.thinking && <span className="doing-what">Thinking</span>}{doing?.tokens && <span className="doing-what">{doing.tokens}</span>}<Helpers h={helping} />{doing?.step && <span className="doing-step"><i className="spin" /><span className="what">{RUNS[doing.step.tool] ?? doing.step.tool}{doing.step.about && ':'}</span>{doing.step.about && <><code>{doing.step.about}</code></>}<time className="took">{since(stepAt.current.at)}</time></span>}</p>
 }
 
 /** The agents it started that are still at work, and a way to see them. */
@@ -150,7 +155,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
 
   const can = (!!draft.trim() || pictures > 0) && (!next || holds) && !busy && !lost && !now.question && !odd && (!ended || !!onWake)
   const post = (text: string, files: Attached[] = []) => { setWrong(''); if (modeWaits(s.agent, text, s.status)) setModeLater(true); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting', files }]); if (ended && !starting) { wakingUp(s.id); onWake!() } }
-  const send = () => { if (can) { post(draft.trim(), stillIn(draft, files)); setDraft(''); setFiles([]); setAt(0) } }
+  const send = () => { if (can) { recall.current = null; post(draft.trim(), stillIn(draft, files)); setDraft(''); setFiles([]); setAt(0) } }
   const goes = useRef<number | null>(null)
   const swap = (text: string, from: number, to: number) => {
     const end = from + text.length
@@ -190,6 +195,22 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
       const c = cutTag(draft, field.current!.selectionStart, files, e.key === 'Backspace')
       if (c) { e.preventDefault(); setDraft(c.text); setFiles(c.files); filesNow.current = c.files; setAt(c.at); goes.current = c.at; return }
     }
+    // arrow up on the first line brings back what you sent before, newest first. Arrow down on the last line goes forward again, and past the newest to what you were typing
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && field.current!.selectionStart === field.current!.selectionEnd) {
+      const list = [...past.current, ...sent.filter((m) => m.state !== 'command').map((m) => m.text.trim())].filter((t, i, l) => t && t !== l[i - 1]), c = field.current!.selectionStart
+      if (e.key === 'ArrowUp' && !draft.slice(0, c).includes('\n') && list.length) {
+        const r = recall.current ?? { i: list.length, kept: draft }
+        if (r.i > 0) { e.preventDefault(); r.i--; recall.current = r; setDraft(list[r.i]); setAt(0); goes.current = 0 }
+        return
+      }
+      if (e.key === 'ArrowDown' && recall.current && !draft.slice(c).includes('\n')) {
+        e.preventDefault(); const r = recall.current; r.i++
+        const t = r.i >= list.length ? r.kept : list[r.i]
+        if (r.i >= list.length) recall.current = null
+        setDraft(t); setAt(t.length); goes.current = t.length
+        return
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); send() }
     else if (e.key === 'Escape' && working && listens) { e.preventDefault(); halt(s) }
   }
@@ -201,10 +222,19 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     inLine(async () => { const l = await bay.copiedFiles().catch(() => []), same = l.length === got.length && got.every((f) => l.some((p) => p.split(/[\\/]/).pop() === f.name)); return same ? l : Promise.all(got.map(keepOne)) })
   }
   // the chat has it by now, in the words that were sent or joined with others
+  // what you sent in this chat, oldest first, for arrow up and down in the message box
+  const past = useRef<string[]>([]), recall = useRef<{ i: number; kept: string } | null>(null)
   const settle = (said: Said[]) => setSent((l) => {
+    past.current = said.filter((x) => x.who === 'you' && x.text.trim()).map((x) => x.text.replace(/\s*\[Image #\d+\]\s*/g, ' ').trim()).filter(Boolean)
     const yours = said.filter((x) => x.who === 'you'), ran = said.filter((x) => x.who === 'cmd')
+    // the chat keeps each picture as a line of yours with no words, the message itself or right after it
+    const picturesOf = (y: Said) => { let n = 0; for (let i = said.indexOf(y); i >= 0 && i < said.length && (said[i] === y || (said[i].who === 'you' && said[i].picture && !said[i].text.trim())); i++) if (said[i].picture) n++; return n }
     // a command the chat has written down with what it printed shows from there
-    const left = l.filter((m) => !(m.state === 'command' && ran.some((c) => c.at >= m.at - 10_000 && c.text.split(/\s/)[0] === m.text.split(/\s/)[0]))).filter((m) => m.state !== 'sent' || !yours.some((y) => { const w = wordsOf(m.text); return y.at >= m.at - 10_000 && ((w.length ? w.every((x) => whole(y.text).includes(plain(x))) : y.at >= m.at) || (!working && y.at >= m.at)) }))
+    const left = l.filter((m) => !(m.state === 'command' && ran.some((c) => c.at >= m.at - 10_000 && c.text.split(/\s/)[0] === m.text.split(/\s/)[0]))).filter((m) => m.state !== 'sent' || !yours.some((y) => {
+      const w = wordsOf(m.text), pics = (m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)).length
+      // a message with no words, only pictures, is known by how many pictures it has. Its time in the chat can be a moment before shellBay's
+      return y.at >= m.at - 10_000 && ((w.length ? w.every((x) => whole(y.text).includes(plain(x))) : pics ? picturesOf(y) === pics : y.at >= m.at) || (!working && y.at >= m.at))
+    }))
     return left.length === l.length ? l : left
   })
   // files dropped anywhere on the chat
@@ -222,10 +252,11 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
   return (
-    <Reading agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setSaidLast(l.findLast((x) => x.who === 'agent')?.text ?? ''); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onQuote={ended && !onWake ? undefined : quote} onUndo={(file, change) => bay.undoChange(s.id, file, change).then(() => null, (e: Error) => { onError(e.message); return e.message })} onRewind={onRewind} onFile={(f) => bay.openFile(s.id, f)}
-      tail={<>
-        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you"><div className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text.replace(/^\n|\n$/g, '') : p.file.quote !== undefined ? <b key={i} className="tag quote" title={p.file.quote}>{p.file.tag}</b> : p.file.picture ? <Picture key={i} file={p.file.path} onFile={(x) => bay.openFile(s.id, x)} /> : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</div>{m.files?.filter((f) => f.quote !== undefined).map((f) => <blockquote key={f.tag} className="quoted"><b>{f.tag}</b><span>{f.quote}</span></blockquote>)}{m.files?.some((f) => f.picture && !m.text.includes(f.tag)) && <div className="sent-pictures">{m.files.filter((f) => f.picture && !m.text.includes(f.tag)).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && (busy && m === sent.find((x) => x.state === 'waiting') ? <footer className="stays going">Sending</footer> : holds && !m.now ? <footer className="stays held">Waits until {name} is done working, then goes by itself.<button className="link" title={`Send it now. ${name} reads it when its current step is done`} onClick={() => setSent((l) => l.map((x) => (x === m ? { ...x, now: true } : x)))}>Send now</button><button className="link" title="Put it back in the message box to change it" onClick={() => edit(m)}>Edit</button><button className="link" title="Do not send it" onClick={() => drop(m)}>Remove</button></footer> : <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>)}</article>)}
+    <Reading pinPlan={working} agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setSaidLast(l.findLast((x) => x.who === 'agent')?.text ?? ''); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onQuote={ended && !onWake ? undefined : quote} onUndo={(file, change) => bay.undoChange(s.id, file, change).then(() => null, (e: Error) => { onError(e.message); return e.message })} onRewind={onRewind} onFile={(f) => bay.openFile(s.id, f)}
+      tail={(plan) => <>
+        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you">{(() => { const pics = (m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)); return pics.length ? <div className="sent-pictures">{pics.map((f) => <Picture key={f.tag} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div> : null })()}<div className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text.replace(/^\n|\n$/g, '') : p.file.quote !== undefined ? <b key={i} className="tag quote" title={p.file.quote}>{p.file.tag}</b> : p.file.picture ? <span key={i} className="tag picture-tag">Image {(m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)).indexOf(p.file) + 1}</span> : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</div>{m.files?.filter((f) => f.quote !== undefined).map((f) => <blockquote key={f.tag} className="quoted"><b>{f.tag}</b><span>{f.quote}</span></blockquote>)}{m.files?.some((f) => f.picture && !m.text.includes(f.tag)) && <div className="sent-pictures">{m.files.filter((f) => f.picture && !m.text.includes(f.tag)).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && (busy && m === sent.find((x) => x.state === 'waiting') ? <footer className="stays going">Sending</footer> : holds && !m.now ? <footer className="stays held">Goes by itself when {name} is done working.<span className="acts"><button className="link" title={`Send it now. ${name} reads it when its current step is done`} onClick={() => setSent((l) => l.map((x) => (x === m ? { ...x, now: true } : x)))}>Send now</button><button className="icon-act" aria-label="Edit" title="Edit: put it back in the message box to change it" onClick={() => edit(m)}>{PENCIL}</button><button className="icon-act" aria-label="Remove" title="Remove: do not send it" onClick={() => drop(m)}>{BIN}</button></span></footer> : <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>)}</article>)}
         {s.failed && s.status === 'needs-you' && !working && !now.question && <p className="failed" role="alert"><b>{name} stopped because of an error</b>{s.note}</p>}
+        {plan}
         {working && now.draft && !whole(saidLast).startsWith(whole(now.draft).slice(0, 60)) && <article className="agent draft" aria-label="What it is writing"><p>{now.draft}</p></article>}
         {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working ? <Working from={workingSince(told, s.movedAt, began.current)} helping={helping} doing={now.doing} /> : helping && helping.working > 0 && <p className="at-work" role="status">Its own turn is done. <Helpers h={helping} /></p>}
       </>}
@@ -238,7 +269,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
           <button className="icon" aria-label="Add" title="Add files, commands and more" aria-expanded={!!hints.menu} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu ? null : 'add'); field.current?.focus() }}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v10M3 8h10" /></svg></button>
           <div className="typed">
           <div className="marks" ref={marks} aria-hidden>{tagged(draft, files).map((x, i) => 'text' in x ? x.text : <mark key={i}><i>[</i>{x.file.tag.slice(1, -1)}<i>]</i></mark>)}{'\u200b'}</div>
-          <textarea ref={field} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
+          <textarea ref={field} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { recall.current = null; setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
           </div>
           {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={() => halt(s)}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
             : <button className="icon go" aria-label="Send" title="Send (Enter)" disabled={!can} onClick={send}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.500M4 7.500l4-4 4 4" /></svg></button>}
