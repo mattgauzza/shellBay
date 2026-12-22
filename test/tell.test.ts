@@ -28,8 +28,9 @@ async function two() {
 test('a chat sends another a message by its name, which arrives saying who sent it, and the two show as talking', async () => {
   const { c, a, b, told } = await two()
   await c.ask('tell', { from: a, to: 'painter', text: 'Read the FOR CODEX part of LOOP.md' })
-  await until('the message to arrive', () => told().includes('Read the FOR CODEX part of LOOP.md'))
-  const said = told().split('\n').filter((l) => l.startsWith('SAID ')).map((l) => JSON.parse(l.slice(5))).find((t: string) => t.includes('LOOP.md'))
+  // a line can be read while it is still being written, so only whole ones count
+  const saidLines = () => told().split('\n').filter((l) => l.startsWith('SAID ')).flatMap((l) => { try { return [JSON.parse(l.slice(5)) as string] } catch { return [] } })
+  const said = await until('the message to arrive', () => saidLines().find((t) => t.includes('LOOP.md')))
   assert.match(said, /^\[Message from "Reviewer"/, 'it says who sent it')
   assert.match(said, /send_message/, 'and how to answer')
   await until('the list to know', () => c.sessions.get(b)?.heard?.some((h: any) => h.from === a))

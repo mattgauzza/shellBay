@@ -372,7 +372,9 @@ test('an idle engine chat goes to sleep, and the server it started is kept to br
   assert.equal(now().failed, false)
   const [kept] = now().slept!
   assert.deepEqual(kept.ports, [server.port])
-  assert.equal(kept.folder.toLowerCase(), home.toLowerCase())
+  // Windows can give one folder its short name or its long one
+  const long = (f: string) => fs.realpathSync.native(f).toLowerCase()
+  assert.equal(long(kept.folder), long(home))
   assert.match(kept.command, /server\.js/)
   assert.ok(!fs.readFileSync(path.join(home, 'sessions.json'), 'utf8').includes('FAKE_NEEDS'), 'what it was given is not written down where it can be read')
   assert.ok(!fs.readdirSync(path.join(home, 'slept')).some((f) => fs.readFileSync(path.join(home, 'slept', f), 'latin1').includes('FAKE_NEEDS')), 'it is kept locked')
