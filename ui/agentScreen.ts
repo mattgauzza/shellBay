@@ -118,6 +118,7 @@ export function printedAfter(lines: string[], command: string): string {
 export type Doing = { thinking: boolean; tokens: string | null; step: { tool: string; about: string } | null }
 const STATUS = /^\s*[✻✶✳✢✽·*∗⏺◐◓◑◒]\s+([A-Z][a-z]+(?:\s[a-z]+)?)…\s*(?:\((.*)\))?/
 const STEP = /^\s*[●⏺]\s+([A-Z][A-Za-z]+)\((.*?)\)?\s*$/
+const DARK_STEP = /^ {2}([A-Z][A-Za-z]+)\((.*?)\)?\s*$/
 const CODEX_STATUS = /^\s*•\s+([A-Z][a-z]+)\s+\(\d[^•)]*•\s*esc to interrupt\)\s*(?:·\s*(.*))?$/
 function codexDoing(rows: string[]): Doing | null {
   const at = rows.findLastIndex((t) => CODEX_STATUS.test(t))
@@ -152,7 +153,8 @@ export function doingOf(agent: Session['agent'], s: Screen): Doing | null {
   // the last step it started, unless what it gave back is under it already
   let step: Doing['step'] = null
   for (let i = at - 1; i >= 0 && i >= at - 40; i--) {
-    const m = STEP.exec(rows[i])
+    // a running step blinks its dot. Dark, it is the same line with two spaces where the dot was, and a blank line above it like any block
+    const m = STEP.exec(rows[i]) ?? (i > 0 && !rows[i - 1].trim() ? DARK_STEP.exec(rows[i]) : null)
     if (!m) continue
     const under = rows.slice(i + 1, at).filter((t) => /^\s*⎿/.test(t))
     if (under.every((t) => /(Running|Waiting|Reading|Searching|Fetching)…/.test(t))) step = { tool: m[1], about: m[2].trim() }

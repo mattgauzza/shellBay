@@ -19,6 +19,10 @@ test('what Claude is doing right now is read from its status line and the step i
   assert.deepEqual(doingOf('claude', done), { thinking: true, tokens: '1.2k tokens', step: null }, 'a step with its result is done')
   const running = screen(['● Bash(grep -rn "grain" src/)', '  ⎿  Running…', '', '✻ Brewing… (1m 3s · ↑ 4.1k tokens · esc to interrupt)', ...box])
   assert.deepEqual(doingOf('claude', running), { thinking: false, tokens: '4.1k tokens', step: { tool: 'Bash', about: 'grep -rn "grain" src/' } })
+  // a running step blinks its dot: while it is dark the step is still running
+  const dark = screen(['● Checking the cart.', '', '  Bash(python - <<\'EOF\')', '', '✻ Brewing… (56s · ↓ 2.8k tokens · esc to interrupt)', ...box])
+  assert.deepEqual(doingOf('claude', dark), { thinking: false, tokens: '2.8k tokens', step: { tool: 'Bash', about: "python - <<'EOF'" } }, 'the dot is dark')
+  assert.deepEqual(doingOf('claude', screen(['● The total is off because', '  rounding happens first (see', '  Round(x)', '', '✻ Brewing… (5s · esc to interrupt)', ...box])), { thinking: false, tokens: null, step: null }, 'words under a message are not a step')
   const reading = screen(['● Read(src/renderer/paint/engine.ts)', '', '· Thinking…', ...box])
   assert.deepEqual(doingOf('claude', reading), { thinking: true, tokens: null, step: { tool: 'Read', about: 'src/renderer/paint/engine.ts' } })
   assert.equal(doingOf('claude', screen(['● All done.', '', '✻ Churned for 3m 35s · done 9:20 PM', ...box])), null, 'nothing when it is done')

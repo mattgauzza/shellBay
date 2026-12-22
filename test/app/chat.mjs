@@ -140,7 +140,7 @@ test('A chat is written in like a message, and a question is answered with a cli
     await p.eval(`const a=[...document.querySelectorAll('.reading-view article.agent')].at(-1),r=document.createRange();r.selectNodeContents(a.querySelector('p'));getSelection().removeAllRanges();getSelection().addRange(r)`)
     await until('the quote button', () => p.eval(`return !!document.querySelector('.quote-it')`))
     await p.shot(path.join(shots, 'chat-quote.png'))
-    await p.eval(`document.querySelector('.quote-it').click()`)
+    await p.eval(`[...document.querySelectorAll('.quote-it button')].find((b)=>b.innerText.trim()==='Quote').click()`)
     await until('the tag in the box', async () => (await field()) === '[quote 1] ')
     await put('is [quote 1] right?'); await p.key('Enter')
     await until('the whole quote sent', () => got().includes('is [quote 1] right?\\n\\n[quote 1] is from your earlier reply:\\n\\"\\"\\"\\nDone with what next'))

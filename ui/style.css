@@ -944,8 +944,15 @@ dialog.renew .buttons { display: flex; justify-content: flex-end; gap: 8px }
 .reading-view article.you pre.ran-here { margin: 8px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--term); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere }
 .reading-view article.you button.tag { font: inherit; padding: 0 }
 .reading-view { position: relative }
-.reading-view .quote-it.below { transform: translate(-50%, 0) }
-.reading-view .quote-it { position: absolute; z-index: 5; transform: translate(-50%, -100%); padding: 4px 12px; border-radius: 6px; box-shadow: 0 2px 8px rgb(0 0 0 / .25) }
+/* Copy and Quote, where the picking ended */
+.reading-view .quote-it { position: absolute; z-index: 5; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--edge); border-radius: 8px; background: var(--term); box-shadow: 0 8px 24px rgb(8 14 18 / .5); user-select: none; animation: quote-in .12s ease-out }
+.reading-view .quote-it { transform: translateY(-50%) }
+.reading-view .quote-it.under { transform: none }
+.reading-view .quote-it button { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--text); font-size: 13px; white-space: nowrap }
+.reading-view .quote-it button:hover { background: var(--side) }
+.reading-view .quote-it svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; color: var(--soft) }
+@keyframes quote-in { from { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .reading-view .quote-it { animation: none } }
 .reading-view article.you .tag.quote { font-weight: 600 }
 .reading-view blockquote.quoted { margin: 6px 0 0; padding: 8px 12px; border-left: 3px solid var(--edge); background: var(--page); color: var(--soft); border-radius: 0 6px 6px 0; font-size: .92em; max-height: 9.5em; overflow-y: auto; white-space: pre-wrap }
 .reading-view blockquote.quoted b { display: block; font-weight: 600; margin-bottom: 2px }
@@ -1077,10 +1084,13 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .weblink { white-space: nowrap }
 .weblink > a { white-space: normal }
 .copyable:hover .copy-link, .copyable .copy-link:focus-visible, .copyable .copy-link.done { opacity: 1 }
-.weblink .copy-link, .copyable .copy-link { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-left: 3px; padding: 0; vertical-align: -5px; border: 0; border-radius: 5px; background: none; color: var(--soft); opacity: 0 }
+/* the copy button floats over what follows, so a link or code keeps no gap after it */
+.weblink, .copyable { position: relative }
+.weblink .copy-link, .copyable .copy-link { position: absolute; left: 100%; top: 50%; z-index: 2; display: grid; place-items: center; width: 22px; height: 22px; margin: -11px 0 0 0; padding: 0; border: 0; border-radius: 5px; background: var(--term); color: var(--soft); opacity: 0; pointer-events: none }
+.weblink:hover .copy-link, .copyable:hover .copy-link, .copy-link:focus-visible, .copy-link.done { pointer-events: auto }
 .weblink:hover .copy-link, .weblink .copy-link:focus-visible, .weblink .copy-link.done { opacity: 1 }
 .weblink .copy-link:hover, .copyable .copy-link:hover { background: var(--side); color: var(--text) }
-.weblink .copy-link svg, .copyable .copy-link svg { width: 15px; height: 15px }
+.weblink .copy-link svg, .copyable .copy-link svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round }
 /* a picture in your message shows where you put it */
 .reading-view article.you > .asis > .picture { display: block; margin: 8px 0; max-width: 100% }
 .reading-view article.you > .asis > .picture:first-child { margin-top: 2px }

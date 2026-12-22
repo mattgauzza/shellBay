@@ -77,6 +77,7 @@ function CopyLink({ href, what = 'link' }: { href: string; what?: string }) {
 /** A short code in an answer, such as a sign-in code, a command or a name, is copied without selecting it. */
 const copyable = (t: string) => t.trim().length > 0 && t.length <= 200 && !t.includes('\n')
 const TICK = pic(<path d="M3.5 8.5l3 3 6-7" />)
+const QUOTE = pic(<path d="M2.500 4h4v4c0 2.200-1.200 3.500-3.500 4M9.500 4h4v4c0 2.200-1.200 3.500-3.500 4" />)
 const COPY = pic(<><rect x="5.500" y="5.500" width="8" height="8" rx="1.500" /><path d="M10.500 5.500v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" /></>)
 const PIN = pic(<path d="M5.500 2.500h5M6.500 2.500v4L4 9.500h8l-2.500-3v-4M8 9.500v4.500" />)
 const VOICE = pic(<path d="M2.500 6v4h2.500l3.500 3V3L5 6zM11 6a3 3 0 0 1 0 4M13 4a6 6 0 0 1 0 8" />)
@@ -155,7 +156,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     return () => o.disconnect()
   }, [])
   // words picked in an answer can be quoted
-  const held = useRef(false), [picked, setPicked] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null), view = useRef<HTMLDivElement>(null)
+  const held = useRef(false), [picked, setPicked] = useState<{ text: string; words: string; x: number; y: number; under: boolean } | null>(null), view = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!onQuote) return
     // while the mouse is held to pick words, the button waits until it is let go
@@ -166,12 +167,13 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
       const sel = getSelection(), text = sel && !sel.isCollapsed ? sel.toString().trim() : ''
       const node = sel?.anchorNode, inAnswer = node && (node.nodeType === 1 ? (node as Element) : node.parentElement)?.closest('.reading-view article.agent, .reading-view section.change')
       if (!text || !inAnswer || !view.current?.contains(inAnswer) || !sel!.rangeCount) { setPicked(null); return }
-      const r = sel!.getRangeAt(0).getBoundingClientRect(), box = view.current.getBoundingClientRect()
+      const range = sel!.getRangeAt(0), box = view.current.getBoundingClientRect()
+      // the buttons come right after where the picking ended, over what follows it. At the right edge they go under that line instead
+      const r = [...range.getClientRects()].filter((x) => x.width > 0).at(-1) ?? range.getBoundingClientRect()
       // a part of a change says which file it is in
       const file = (inAnswer as HTMLElement).dataset.file
-      // above the words when there is room, else under them: never on them
-      const below = r.top - box.top < 44
-      setPicked({ text: file ? `In ${file}:\n${text}` : text, x: Math.min(Math.max(r.left + r.width / 2 - box.left, 40), box.width - 40), y: below ? r.bottom - box.top + 6 : r.top - box.top - 6, below })
+      const under = r.right - box.left + 4 + 160 > box.width
+      setPicked({ text: file ? `In ${file}:\n${text}` : text, words: text, x: under ? Math.max(8, box.width - 168) : r.right - box.left + 4, y: under ? r.bottom - box.top + 4 : r.top + r.height / 2 - box.top, under })
     }
     document.addEventListener('selectionchange', look)
     document.addEventListener('mousedown', down, true)
@@ -200,7 +202,10 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
   const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{t}</Markdown>
   return (
     <div className="reading-view" ref={view} onKeyDownCapture={(e) => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); if (!finding) fromHere.current = document.activeElement as HTMLElement | null; setFinding((n) => n + 1) } }}>
-      {picked && onQuote && <button className={`quote-it main ${picked.below ? 'below' : ''}`} style={{ left: picked.x, top: picked.y }} onMouseDown={(e) => e.preventDefault()} onClick={() => { onQuote(picked.text); getSelection()?.removeAllRanges(); setPicked(null) }}>Quote</button>}
+      {picked && onQuote && <div className={`quote-it ${picked.under ? 'under' : ''}`} style={{ left: picked.x, top: picked.y }} onMouseDown={(e) => e.preventDefault()}>
+        <button title="Copy the words you picked" onClick={() => { bay.copy(picked.words); getSelection()?.removeAllRanges(); setPicked(null) }}>{COPY}Copy</button>
+        <button title="Put the words you picked in your message, as a quote" onClick={() => { onQuote(picked.text); getSelection()?.removeAllRanges(); setPicked(null) }}>{QUOTE}Quote</button>
+      </div>}
       {finding > 0 && <Find within={pages} again={`${all.length} ${last?.said.length ?? 0} ${earlier.length}`} asked={finding} more={first > 0} onClose={() => { setFinding(0); fromHere.current?.focus() }} />}
       {!bare && <header><b>{title}</b>{children}</header>}
       {pins.length > 0 && (
