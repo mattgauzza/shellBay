@@ -29,7 +29,14 @@ pub fn time(text: &str) -> i64 {
 /// What a person sent while Claude was working, which its log keeps in another form.
 pub fn queued(m: &Value) -> String {
     let a = &m["attachment"];
-    if m["type"] == "attachment" && a["type"] == "queued_command" && a["commandMode"] == "prompt" { typed(a["prompt"].as_str().unwrap_or("")) } else { String::new() }
+    if m["type"] != "attachment" || a["type"] != "queued_command" || a["commandMode"] != "prompt" { return String::new() }
+    // with pictures it is kept as parts: its words, then the pictures
+    match &a["prompt"] { Value::String(t) => typed(t), p => typed(&list(p).iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n")) }
+}
+/// The pictures sent with what a person sent while Claude was working.
+fn queued_pictures(m: &Value) -> Vec<String> {
+    if queued(m).is_empty() { return vec![] }
+    list(&m["attachment"]["inlinedImagePaths"]).iter().filter_map(|p| p.as_str().map(str::to_owned)).collect()
 }
 
 const OTHER: &str = "<cross-session-message ";
@@ -94,6 +101,7 @@ fn claude(m: &Value, o: &mut Said) {
     let kind = s(&m["type"]);
     for (k, name, own) in [("ai-title", "aiTitle", false), ("custom-title", "customTitle", true)] { if kind == k && !s(&m[name]).is_empty() { o.out.push(Fact::Title { text: s(&m[name]).into(), own }) } }
     o.say(Who::You, &queued(m));
+    for path in queued_pictures(m) { let at = o.at; o.out.push(Fact::Picture { path, at }) }
     if let Some((from, text)) = heard(m) { let at = o.at; return o.out.push(Fact::Heard { from, text, at }) }
     // Claude says where a pasted picture came from in a line of its own after the message
     if kind == "user" && m["isMeta"] == true {
@@ -187,6 +195,11 @@ mod tests {
         assert_eq!(said(Agent::Claude, &format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","commandMode":"prompt","prompt":"{other}"}}}}"#)), ["The painter: Which build?"]);
         assert!(said(Agent::Claude, &format!(r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","content":"{other}"}}]}}}}"#)).is_empty());
         assert!(said(Agent::Codex, "broken \"type\":\"message\"").is_empty());
+        // sent while it worked, with pictures: its words and its pictures, as for any message
+        let queued = r#"{"type":"attachment","timestamp":"2026-12-22T16:47:56.485Z","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"[Image #106]  see this texture\n\n[Image #107]  ours is random"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"x"}}],"inlinedImagePaths":["C:\\a\\1.png","C:\\a\\2.png"]}}"#;
+        let facts = lines_of(Agent::Claude, queued);
+        assert!(facts.iter().any(|f| matches!(f, Fact::Said { who: Who::You, text, .. } if text.contains("see this texture") && text.contains("ours is random"))), "its words");
+        assert_eq!(facts.iter().filter_map(|f| match f { Fact::Picture { path, .. } => Some(path.as_str()), _ => None }).collect::<Vec<_>>(), ["C:\\a\\1.png", "C:\\a\\2.png"], "its pictures");
         // pictures that were sent, as each agent writes them down
         // Claude puts what was pasted between tags
         assert_eq!(said(Agent::Claude, r#"{"type":"user","message":{"content":"\n\n<pasted_content id=\"3aa0\">\nOne wrong call\n\nInsomnia\n</pasted_content id=\"3aa0\">\n"}}"#), ["You One wrong call\n\nInsomnia"]);

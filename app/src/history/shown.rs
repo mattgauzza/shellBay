@@ -236,4 +236,18 @@ mod tests {
         assert_eq!(l[0]["who"], "todo");
         assert_eq!(l[0]["items"], json!([{ "text": "Make the route", "state": "completed" }, { "text": "Run the checks", "state": "pending" }, { "text": "Commit `feat: cat`", "state": "pending" }]));
     }
+
+    #[test]
+    fn a_message_claude_took_back_on_escape_is_not_shown() {
+        // Escape before Claude answered puts the message back in its box. The next one hangs from the same place, so the first was never part of the chat
+        let l = read(Agent::Claude, &[
+            r#"{"type":"user","uuid":"a","parentUuid":"r","timestamp":"2026-12-22T13:40:00Z","message":{"content":"first"}}"#,
+            r#"{"type":"assistant","uuid":"b","parentUuid":"a","timestamp":"2026-12-22T13:41:00Z","message":{"content":[{"type":"text","text":"Done."}]}}"#,
+            r#"{"type":"user","uuid":"c","parentUuid":"b","timestamp":"2026-12-22T13:44:42Z","message":{"content":"engine now is worse, too smooth"}}"#,
+            r#"{"type":"attachment","uuid":"h","parentUuid":"c","attachment":{"type":"hook_success"}}"#,
+            r#"{"type":"user","uuid":"d","parentUuid":"b","timestamp":"2026-12-22T13:47:23Z","message":{"content":"streaky was worse"}}"#,
+        ]);
+        let yours: Vec<&str> = l.iter().filter(|x| x["who"] == "you").filter_map(|x| x["text"].as_str()).collect();
+        assert_eq!(yours, ["first", "streaky was worse"]);
+    }
 }

@@ -6,12 +6,24 @@ import { look, lookFar, say } from './say.ts'
 import { shown } from './Terminal.tsx'
 import { commandsOf } from './commands.ts'
 import { agentName, current } from './store.ts'
+import { partsOf } from './attach.ts'
+import { named } from './suggest.ts'
+
+/** A message to an agent that runs as an engine goes as data, with each file as its path. Codex reads one sent while it works at its next step. */
+async function sayToEngine(s: Session, text: string, files: Attached[] = []): Promise<'queued' | 'stuck' | null> {
+  const words = partsOf(text.replace(/\r\n?/g, '\n'), files, (p) => named(s.agent, p.replaceAll('\\', '/')), false).map((p) => ('text' in p ? p.text : '')).join('')
+  const working = busyNow(s)
+  try { await bay.say(s.id, words) } catch { return 'stuck' }
+  return working ? 'queued' : null
+}
 
 /** "waiting" goes out when the agent is ready. A command is never in the chat itself, so it only says that it was sent. */
 export type Sent = { text: string; at: number; state: 'waiting' | 'sent' | 'command'; /** What a command answered. */ printed?: string; /** In line behind what the agent does now. */ queued?: boolean; files?: Attached[]; /** Goes out while the agent works, instead of waiting until it is done. */ now?: boolean }
 /** A message that could not go, to be put back in the box with why. */
 export type Returned = { text: string; files: Attached[]; why: string }
 
+/** The last messages shellBay typed into each agent's box, which the agent can put back there. */
+const typedLately = new Map<string, string[]>()
 const boxes = new Map<string, Sent[]>(), busy = new Set<string>(), returned = new Map<string, Returned[]>(), heard = new Set<() => void>()
 let version = 0
 const changed = () => { version++; heard.forEach((f) => f()) }
@@ -48,7 +60,8 @@ const busyNow = (s: Session) => s.endedAt === null && (s.status === 'working' ||
 async function send(s: Session, m: Sent) {
   busy.add(s.id); changed()
   try {
-    const r = await say(s, m.text, m.files), no = r === 'queued' ? null : r, queued = r === 'queued'
+    const r = s.engine ? await sayToEngine(s, m.text, m.files) : await say(s, m.text, m.files, typedLately.get(s.id)), no = r === 'queued' ? null : r, queued = r === 'queued'
+    if (!no) typedLately.set(s.id, [...(typedLately.get(s.id) ?? []), m.text].slice(-5))
     setSent(s.id, (l) => l.flatMap((x) => (x !== m ? x : no ? [] : { ...x, at: Date.now(), queued, state: isCommand(s, x.text) ? 'command' as const : 'sent' as const })))
     if (no) {
       const name = agentName(s)
@@ -88,6 +101,7 @@ setInterval(async () => {
       const first = l.find((x) => x.state === 'waiting')
       if (!first || (!first.now && busyNow(s))) continue
       const m = together(s, l, first)
+      if (s.engine) { void send(s, m); continue }
       // the keeper has the screen of a session this window does not show
       if (shown?.session.id !== id) await lookFar(id)
       if (look(s).box !== null) void send(s, m)

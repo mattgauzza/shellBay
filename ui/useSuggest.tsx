@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Offer } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { commandsOf } from './commands.ts'
+import { useEngine } from './engine.ts'
 import { noteOf, type Told } from './note.ts'
 import { asking, fitting, named } from './suggest.ts'
 
@@ -70,12 +71,15 @@ export function useSuggest({ s, draft, at, ready, mode, model, effort, others, p
     return () => { off = true; clearTimeout(t) }
   }, [typed, s.id])
 
+  const engine = useEngine(s.engine ? s.id : null).choices
   const all = useMemo(() => {
+    // as an engine it takes what it says it takes: Claude names its commands and skills, Codex's skills are its own
+    if (s.engine) return s.agent === 'claude' ? { commands: [...(engine?.commands ?? [])].sort((a, b) => a.name.localeCompare(b.name)), skills: [] as Offer[] } : { commands: [] as Offer[], skills: (offers ?? []).filter((o) => !Object.hasOwn(commandsOf(s.agent), o.name) && !o.name.startsWith('_')) }
     const known = commandsOf(s.agent), said = new Map((offers ?? []).map((o) => [o.name, o]))
     const commands: Offer[] = [...Object.entries(known).map(([name, about]) => ({ name, about, hint: said.get(name)?.hint ?? '' })), ...(s.agent === 'copilot' ? (offers ?? []).filter((o) => o.hint !== 'skill') : [])].sort((a, b) => a.name.localeCompare(b.name))
     const skills = (offers ?? []).filter((o) => !Object.hasOwn(known, o.name) && (s.agent !== 'copilot' || o.hint === 'skill') && !o.name.startsWith('_'))
     return { commands, skills }
-  }, [offers, s.agent])
+  }, [offers, s.agent, s.engine, engine])
 
   const list = ((): Pick[] | null => {
     const quick = (group?: string): Pick[] => !ready ? [] : [

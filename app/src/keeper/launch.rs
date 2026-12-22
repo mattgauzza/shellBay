@@ -1,14 +1,14 @@
 use super::shell::powershell;
-use crate::{base::{text::is_chat_id, types::{Agent, Remote}}, re};
+use crate::{base::{text::is_chat_id, types::{Agent, Remote, Session}}, re};
 use fancy_regex::Regex;
-use std::{collections::BTreeMap, env, path::PathBuf};
+use std::{collections::{BTreeMap, HashMap}, env, os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}, sync::{Mutex, OnceLock}};
 
 pub type Env = BTreeMap<String, String>;
 
 /// What one session's agent needs in order to report to shellBay.
 #[derive(Default)]
 pub struct Hooks { /** What to ask it first. */ pub request: Option<String>, pub claude_settings: Option<String>, pub copilot_plugin: Option<String> }
-pub struct Plan { pub file: PathBuf, pub args: Vec<String>, pub env: Vec<(&'static str, String)>, pub chat: Option<String> }
+pub struct Plan { pub file: PathBuf, pub args: Vec<String>, pub env: Vec<(&'static str, String)>, pub chat: Option<String>, /** For an engine that takes its model with the chat rather than the command. */ pub model: Option<String> }
 
 // Codex reports through its window title and terminal alerts, which needs no trust question.
 // TOML single quotes, so nothing here depends on how a shell treats double quotes.
@@ -110,7 +110,7 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
     if chat.is_some_and(|c| !is_chat_id(c)) { return Err("That is not a valid chat ID".into()) }
     if resume && chat.is_none() { return Err("There is no chat ID to continue".into()) }
     let (file, strings) = (powershell(), |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-    if agent == Agent::Shell { return Ok(Plan { file, args: strings(&["-NoLogo", "-NoExit"]), env: vec![], chat: None }) }
+    if agent == Agent::Shell { return Ok(Plan { file, args: strings(&["-NoLogo", "-NoExit"]), env: vec![], chat: None, model: None }) }
     // Continuing by ID replaces whatever chat the command named. A new session keeps it, and reports its ID once it runs.
     let named = own_chat(agent);
     let names = !resume && named.is_match(command).unwrap_or(false);
@@ -141,8 +141,14 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
         if agent == Agent::Copilot { extra.push("--interactive".into()) }
         extra.push(one_line(&r));
     }
+    let script = script(agent, &command, &extra, &mut env)?;
+    Ok(Plan { file, args: strings(&["-NoLogo", "-Command", &script]), env, chat: id, model: None })
+}
+
+/// The PowerShell script that runs the user's command with shellBay's own arguments after it.
+fn script(agent: Agent, command: &str, extra: &[String], env: &mut Vec<(&'static str, String)>) -> Result<String, String> {
     // An agent that updates itself is gone for some seconds. Only a plain name is put in the script
-    let program = words(&command, '`').0.first().copied().unwrap_or_default().to_owned();
+    let program = words(command, '`').0.first().copied().unwrap_or_default().to_owned();
     let wait = if agent.chats() && re!(r"^[A-Za-z0-9_.\\-]+$").is_match(&program).unwrap_or(false) {
         format!("if (-not (Get-Command '{program}' -ErrorAction Ignore)) {{ Write-Host '{program} is not there right now. It may be updating itself, so shellBay keeps trying again for a minute.'; for ($shellbay = 0; $shellbay -lt 60 -and -not (Get-Command '{program}' -ErrorAction Ignore); $shellbay++) {{ Start-Sleep 1 }} }}\n")
     } else { String::new() };
@@ -151,7 +157,92 @@ pub fn plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool, hooks
         env.push(("SHELLBAY_ARGS", serde_json::to_string(&extra).map_err(|e| e.to_string())?));
         format!("{wait}[string[]]$shellbay = ConvertFrom-Json $env:SHELLBAY_ARGS; Remove-Item Env:SHELLBAY_ARGS\n{command} @shellbay\nexit $LASTEXITCODE")
     };
-    Ok(Plan { file, args: strings(&["-NoLogo", "-Command", &script]), env, chat: id })
+    Ok(script)
+}
+
+/// The permission modes Claude offers, from its own help. Kept for each command, because reading them takes a second.
+pub fn claude_modes(s: &Session) -> Vec<String> {
+    static KNOWN: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(m) = known.lock().ok().and_then(|k| k.get(&s.command).cloned()) { return m }
+    let found = (|| {
+        let mut env = vec![];
+        let script = script(Agent::Claude, &without_request(Agent::Claude, &s.command, '`'), &["--help".into()], &mut env)?;
+        let env = env_for(s, env)?;
+        let out = Command::new(powershell()).args(["-NoLogo", "-Command", &script]).current_dir(&s.cwd).env_clear().envs(&env).stdin(Stdio::null()).creation_flags(crate::base::home::NO_WINDOW).output().map_err(|e| e.to_string())?;
+        Ok::<_, String>(modes_in(&String::from_utf8_lossy(&out.stdout)))
+    })().unwrap_or_default();
+    if !found.is_empty() && let Ok(mut k) = known.lock() { k.insert(s.command.clone(), found.clone()); }
+    found
+}
+/// The choices its help lists for --permission-mode.
+pub fn modes_in(help: &str) -> Vec<String> {
+    let Some(rest) = help.find("--permission-mode").map(|at| &help[at..]) else { return vec![] };
+    let Some(from) = rest.find("(choices:") else { return vec![] };
+    let list = &rest[from..from + rest[from..].find(')').unwrap_or(rest.len() - from)];
+    re!(r#""([^"]+)""#).captures_iter(list).filter_map(|c| c.ok().map(|c| c[1].to_owned())).collect()
+}
+
+/// What an agent's program starts with: the user's environment, the Claude account it runs under, and what shellBay adds.
+pub fn env_for(s: &Session, extra: Vec<(&'static str, String)>) -> Result<Env, String> {
+    let mut env = fresh_env();
+    if let Some(name) = &s.account {
+        let dir = crate::base::home::homes().of_account(name).cloned().ok_or_else(|| format!("The Claude account \"{name}\" is not on this PC anymore"))?;
+        env.insert("CLAUDE_CONFIG_DIR".into(), dir.display().to_string());
+    }
+    env.extend(extra.into_iter().chain([("SHELLBAY_SESSION", s.id.clone()), ("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
+    Ok(env)
+}
+
+/// Claude and Codex as engines: shellBay sends them data and reads data back, with no terminal.
+pub const CLAUDE_ENGINE: [&str; 11] = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
+/// Engine mode is new. SHELLBAY_ENGINE turns it on (1) or off (0) whatever the default is.
+const ENGINE_DEFAULT: bool = true;
+pub fn engine_on() -> bool { match env::var("SHELLBAY_ENGINE").as_deref() { Ok("1") => true, Ok("0") => false, _ => ENGINE_DEFAULT } }
+/// Only a Claude or Codex on this PC can run as an engine.
+pub fn can_use_engine(s: &Session) -> bool { matches!(s.agent, Agent::Claude | Agent::Codex) && s.remote.is_none() }
+pub fn uses_engine(s: &Session) -> bool { can_use_engine(s) && engine_on() }
+
+/// How a chat's agent is started as an engine. The user's own options stay, without a first request or a chat it named.
+pub fn engine_plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool) -> Result<Plan, String> {
+    if chat.is_some_and(|c| !is_chat_id(c)) { return Err("That is not a valid chat ID".into()) }
+    if resume && chat.is_none() { return Err("There is no chat ID to continue".into()) }
+    let command = without_request(agent, command, '`');
+    let (mut id, mut env, mut model) = (chat.map(str::to_owned), vec![], None);
+    let (run, extra) = match agent {
+        Agent::Claude => {
+            let mut e: Vec<String> = CLAUDE_ENGINE.iter().map(|s| s.to_string()).collect();
+            e.extend([if resume { "--resume" } else { "--session-id" }.into(), id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone()]);
+            (command, e)
+        }
+        Agent::Codex => {
+            // its model goes with the chat it starts, and most options belong to its window, not its server.
+            // Its config overrides stay as they were typed, before app-server, which takes them too. app-server refuses --profile.
+            let (w, _) = words(&command, '`');
+            let start = if w.first() == Some(&"&") { 2 } else { 1 }.min(w.len());
+            model = w.iter().enumerate().find_map(|(i, x)| if *x == "-m" || *x == "--model" { w.get(i + 1).map(|v| v.to_string()) } else { x.strip_prefix("--model=").map(str::to_owned) });
+            let mut run = w[..start].to_vec();
+            let mut i = start;
+            while i < w.len() {
+                if matches!(w[i], "-c" | "--config") && i + 1 < w.len() { run.extend([w[i], w[i + 1]]); i += 2; continue }
+                if w[i].starts_with("--config=") { run.push(w[i]) }
+                i += 1;
+            }
+            (run.join(" "), vec!["app-server".to_string()])
+        }
+        _ => return Err("Only Claude and Codex run as an engine".into()),
+    };
+    let script = script(agent, &run, &extra, &mut env)?;
+    Ok(Plan { file: powershell(), args: vec!["-NoLogo".into(), "-Command".into(), script], env, chat: id.filter(|_| agent == Agent::Claude), model })
+}
+
+/// The permission mode a Codex command starts with, when it skips its sandbox.
+pub fn codex_start_mode(command: &str) -> Option<String> {
+    if agent_of(command) != Agent::Codex { return None }
+    let command = without_request(Agent::Codex, command, '`');
+    let (w, _) = words(&command, '`');
+    let full = w.iter().enumerate().any(|(i, x)| matches!(*x, "--yolo" | "--dangerously-bypass-approvals-and-sandbox" | "--sandbox=danger-full-access") || (matches!(*x, "-s" | "--sandbox") && w.get(i + 1) == Some(&"danger-full-access")));
+    full.then(|| ":danger-full-access".to_owned())
 }
 
 /// Windows' own ssh. SHELLBAY_SSH is for the tests.
@@ -186,7 +277,7 @@ pub fn remote(r: &Remote, command: &str, resume: bool, forward: &[String]) -> Re
     args.extend(forward.iter().cloned());
     args.extend(["--".into(), r.host.clone()]);
     args.extend(line);
-    Ok(Plan { file: ssh()?, args, env: vec![], chat })
+    Ok(Plan { file: ssh()?, args, env: vec![], chat, model: None })
 }
 
 /// The environment a newly opened terminal would get, even if shellBay has been running for weeks.
@@ -292,6 +383,62 @@ mod tests {
         assert_eq!((e["PATH"].as_str(), e["X"].as_str(), e.contains_key("USERNAME")), (r"C:\a;C:\b;C:\old", "2", false));
         assert!(nested("claude_code_x") && nested("CODEX_SANDBOX") && !nested("CODEX_HOME"));
     }
+}
+
+#[cfg(test)]
+fn shellbay_args(p: &Plan) -> Vec<String> { p.env.iter().find(|(k, _)| *k == "SHELLBAY_ARGS").map(|(_, v)| serde_json::from_str(v).unwrap()).unwrap_or_default() }
+#[test]
+fn claude_runs_as_an_engine_with_its_own_flags() {
+    let p = engine_plan(Agent::Claude, "claude --model haiku --effort high", Some("00000001-0000-4000-8000-000000000000"), true).unwrap();
+    let a = shellbay_args(&p);
+    assert_eq!(a[..12], ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio", "--resume"]);
+    assert_eq!(a[12], "00000001-0000-4000-8000-000000000000");
+    assert!(p.args.last().unwrap().contains("claude --model haiku --effort high @shellbay"));
+    let new = engine_plan(Agent::Claude, "claude", None, false).unwrap();
+    assert!(shellbay_args(&new).contains(&"--session-id".to_string()) && new.chat.is_some());
+}
+#[test]
+fn codex_runs_as_its_app_server() {
+    let p = engine_plan(Agent::Codex, "codex -m gpt-6.3-astra", None, false).unwrap();
+    assert_eq!(shellbay_args(&p), ["app-server"]);
+    assert_eq!(p.model.as_deref(), Some("gpt-6.3-astra"));
+    assert!(p.args.last().unwrap().contains("codex @shellbay"), "its model goes with the thread, not the command");
+}
+#[test]
+fn codex_keeps_its_config_options_as_an_engine() {
+    let p = engine_plan(Agent::Codex, "codex -m gpt-6.3-astra -c a='b c' --config=k=v --profile work -s danger-full-access --config x.y=1 'write the tests'", None, false).unwrap();
+    assert_eq!(shellbay_args(&p), ["app-server"]);
+    let script = p.args.last().unwrap();
+    assert!(script.contains("\ncodex -c a='b c' --config=k=v --config x.y=1 @shellbay\n"), "the config options stay as the person typed them, before app-server: {script}");
+    assert!(!script.contains("--profile") && !script.contains("-s "), "app-server refuses --profile, and its sandbox goes with the chat");
+    assert_eq!(p.model.as_deref(), Some("gpt-6.3-astra"));
+}
+#[test]
+fn a_codex_that_skips_its_sandbox_starts_with_full_access() {
+    for c in ["codex --yolo", "codex --dangerously-bypass-approvals-and-sandbox", "codex -s danger-full-access", "codex --sandbox danger-full-access", "codex --sandbox=danger-full-access", r#"& "C:\x\codex.cmd" -m o --yolo"#] { assert_eq!(codex_start_mode(c).as_deref(), Some(":danger-full-access"), "{c}") }
+    for c in ["codex", "codex -s workspace-write", "codex 'use --yolo here'", "claude --yolo"] { assert_eq!(codex_start_mode(c), None, "{c}") }
+}
+#[test]
+fn only_local_claude_and_codex_use_the_engine() {
+    use crate::base::types::{Remote, Session};
+    let s = |agent, remote| Session { agent, remote, ..Session::default() };
+    assert!(can_use_engine(&s(Agent::Claude, None)) && can_use_engine(&s(Agent::Codex, None)));
+    assert!(!can_use_engine(&s(Agent::Copilot, None)) && !can_use_engine(&s(Agent::Command, None)) && !can_use_engine(&s(Agent::Claude, Some(Remote::default()))));
+}
+
+#[test]
+fn claudes_permission_modes_are_read_from_its_help() {
+    let help = "  --permission-mode <mode>              Permission mode to use for the session\n                                        (choices: \"acceptEdits\", \"auto\",\n                                        \"bypassPermissions\", \"manual\",\n                                        \"dontAsk\", \"plan\")\n  --permission-prompts <target>         Who answers (choices: \"host\")";
+    assert_eq!(modes_in(help), ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"]);
+    assert!(modes_in("no such option").is_empty());
+}
+
+#[test]
+fn an_engine_starts_under_its_account() {
+    let s = Session { id: "s1".into(), agent: Agent::Claude, ..Session::default() };
+    assert_eq!(env_for(&s, vec![]).unwrap()["SHELLBAY_SESSION"], "s1");
+    let gone = Session { account: Some("no-such-account-here".into()), ..s };
+    assert!(env_for(&gone, vec![]).unwrap_err().contains("not on this PC anymore"), "an account that is gone stops it rather than using the usual one");
 }
 
 #[test]

@@ -1,0 +1,224 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { endKeeper, engines, launch, newHome, until } from './drive.mjs'
+
+test('A chat with an engine streams its reply, holds or steers what is sent while it works, and shows its step', async () => {
+  const home = newHome(), { claude, codex, log } = engines(home)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    const page = () => p.eval(`const v=document.querySelector('.reading-view'),m=v?.querySelector('.composer .marks');return v?(m?v.innerText.replace(m.innerText,''):v.innerText):''`)
+    const click = (label) => p.eval(`const b=[...document.querySelectorAll('.composer button')].find(b=>b.getAttribute('aria-label')===${q(label)});if(!b)throw new Error('no button '+${q(label)});b.click()`)
+    const send = async (text) => {
+      await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${q(text)});t.dispatchEvent(new Event('input',{bubbles:true}));t.focus()`)
+      await p.key('Enter')
+    }
+    const told = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''
+    await until('the window', async () => /Start a session/.test(await p.text()))
+
+    for (const [agent, command] of [['Claude', claude], ['Codex', codex]]) {
+      const s = await p.eval(`return await bay.ask('create',{command:${q(command)},cwd:${q(home)}})`)
+      await p.eval(`document.querySelector('[data-session=${q(s.id)}]').click()`)
+      await until(`the ${agent} chat`, () => p.eval(`return !!document.querySelector('.composer textarea:not([disabled])')`))
+
+      // what it writes shows as it comes
+      await send('hello')
+      await until('its reply', async () => /Hello from the engine/.test(await page()))
+
+      // while it works, Claude holds a message until it is done, and Codex takes it at its next step
+      await send('slow')
+      await until('it working', () => p.eval(`return !!document.querySelector('.composer button[aria-label="Stop"]')`))
+      await send('and this')
+      if (agent === 'Claude') {
+        await until('the message held', async () => /Goes by itself when Claude is done working/.test(await page()))
+        assert.ok(!/Send now/.test(await page()), 'Claude takes no message in the middle of its turn')
+        assert.ok(!/and this/.test(told()), 'it waits')
+        await click('Stop')
+        await until('it sent after the stop', () => /and this/.test(told()))
+      } else {
+        await until('the message sent', async () => /Sent\. Codex reads it at its next step\./.test(await page()))
+        await until('it steered', () => /turn\/steer[^\n]*and this/.test(told()))
+        await click('Stop')
+        await until('it stopped', () => p.eval(`return !document.querySelector('.composer button[aria-label="Stop"]')`))
+      }
+
+      // the step it runs shows in the Working line
+      await send('ask')
+      const ask = await until('its question', async () => (await p.eval(`return (await bay.ask('attach',{id:${q(s.id)}})).engine`)).findLast((e) => e.k === 'ask'))
+      await p.eval(`await bay.answer(${q(s.id)},${q(ask.ask)},'once')`)
+      await until('the step', async () => /Running a command:\s*npm test/.test(await page()))
+      await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), `engine-${agent.toLowerCase()}.png`))
+      await until('the end of it', async () => /Tests pass/.test(await page()))
+    }
+  } finally { app.killTree(); await endKeeper(home) }
+})
+
+test('An engine asks with a card: it can be allowed, denied, or answered in another window', async () => {
+  const home = newHome(), { claude, log } = engines(home)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    const card = () => p.eval(`return document.querySelector('.approval')?.innerText ?? ''`)
+    const send = async (text) => {
+      await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${q(text)});t.dispatchEvent(new Event('input',{bubbles:true}));t.focus()`)
+      await p.key('Enter')
+    }
+    const told = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+    await p.eval(`document.querySelector('[data-session=${q(s.id)}]').click()`)
+    await until('the chat', () => p.eval(`return !!document.querySelector('.composer textarea:not([disabled])')`))
+
+    await send('ask')
+    await until('the card', async () => /Claude asks to run a command[\s\S]*npm test/.test(await card()))
+    assert.deepEqual(await p.eval(`return [...document.querySelectorAll('.approval button')].map(b=>b.innerText.replace(/\\s+/g,' ').trim())`), ['1 Allow', '2 Always allow', '3 Deny'])
+    await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'engine-approval.png'))
+    await p.eval(`[...document.querySelectorAll('.approval button')].find(b=>/Allow$/.test(b.innerText.trim())).click()`)
+    await until('the card gone', async () => !(await card()))
+    await until('the reply', async () => /Tests pass/.test(await p.text()))
+
+    // answered elsewhere, as another window would
+    await send('ask')
+    await until('the card again', async () => /npm test/.test(await card()))
+    const ask = (await p.eval(`return (await bay.ask('attach',{id:${q(s.id)}})).engine`)).findLast((e) => e.k === 'ask')
+    await p.eval(`await bay.answer(${q(s.id)},${q(ask.ask)},'once')`)
+    await until('the card gone again', async () => !(await card()))
+    await until('that turn done', () => p.eval(`return !document.querySelector('.composer button[aria-label="Stop"]')`))
+
+    // key 3 denies, but only from this chat: an empty field elsewhere in the window keeps its keys
+    await send('ask')
+    await until('a third card', async () => /npm test/.test(await card()))
+    await p.eval(`const i=document.createElement('input');i.id='elsewhere';document.querySelector('nav, aside').appendChild(i);i.focus()`)
+    await p.key('1')
+    await new Promise((r) => setTimeout(r, 800))
+    assert.ok(await card(), 'a key typed elsewhere does not answer it')
+    await p.eval(`document.getElementById('elsewhere').remove()`)
+    // its questions are answered by picking, or in its own words, or not at all
+    const pickIn = (q, label) => p.eval(`[...document.querySelectorAll('.questions fieldset')].find(f=>f.querySelector('legend').innerText.includes(${JSON.stringify(q)})).querySelectorAll('[role=radio],[role=checkbox]').forEach(b=>{if(b.querySelector('b').innerText===${JSON.stringify(label)})b.click()})`)
+    const sendAnswers = () => p.eval(`[...document.querySelectorAll('.questions button')].find(b=>b.innerText.trim()==='Send answers').click()`)
+    await p.eval(`document.activeElement?.blur()`)
+    await p.key('3')
+    await until('it denied', () => /"behavior":"deny","message":"Denied in shellBay"/.test(told()))
+    await until('no card', async () => !(await card()))
+    await until('that turn over', () => p.eval(`return !document.querySelector('.composer button[aria-label="Stop"]')`))
+
+    await send('question')
+    await until('its questions', async () => /Claude asks you[\s\S]*Which colour do you prefer\?[\s\S]*Which sizes\?/.test(await card()))
+    assert.equal(await p.eval(`return [...document.querySelectorAll('.questions button')].find(b=>b.innerText.trim()==='Send answers').disabled`), true, 'every question needs an answer first')
+    await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'engine-questions.png'))
+    await pickIn('colour', 'Blue'); await pickIn('sizes', 'Small'); await pickIn('sizes', 'Large')
+    await sendAnswers()
+    await until('its answer', async () => /You chose Blue and Small, Large\./.test(await p.text()))
+    await until('that turn over too', () => p.eval(`return !document.querySelector('.composer button[aria-label="Stop"]')`))
+
+    await send('question')
+    await until('its questions again', async () => /Which colour/.test(await card()))
+    await p.eval(`const i=[...document.querySelectorAll('.questions fieldset')][0].querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'Green');i.dispatchEvent(new Event('input',{bubbles:true}))`)
+    await pickIn('sizes', 'Small')
+    await sendAnswers()
+    await until('its own words', async () => /You chose Green and Small\./.test(await p.text()))
+    await until('that turn over again', () => p.eval(`return !document.querySelector('.composer button[aria-label="Stop"]')`))
+
+    await send('question')
+    await until('its questions a third time', async () => /Which colour/.test(await card()))
+    await p.eval(`[...document.querySelectorAll('.questions button')].find(b=>b.innerText.trim()==='Skip').click()`)
+    await until('skipped', async () => /You did not answer\./.test(await p.text()))
+  } finally { app.killTree(); await endKeeper(home) }
+})
+
+test('An engine offers its own models, efforts and permission modes, and shows a choice once it takes it', async () => {
+  const home = newHome(), { claude, codex, log } = engines(home)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    const send = async (text) => {
+      await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${q(text)});t.dispatchEvent(new Event('input',{bubbles:true}));t.focus()`)
+      await p.key('Enter')
+    }
+    const told = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''
+    const button = (title) => `[...document.querySelectorAll('.composer footer button')].find(b=>b.title.startsWith(${q(title)}))`
+    const menu = () => p.eval(`return [...document.querySelectorAll('.engine-menu [role=menuitemradio]')].map(b=>(b.getAttribute('aria-checked')==='true'?'* ':'')+b.querySelector('span').firstChild.textContent)`)
+    const label = (title) => p.eval(`return ${button(title)}?.innerText.trim()??''`)
+    // what the agents were sent, whatever order its keys are written in
+    const sentTo = () => told().split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
+    const pick = (name) => p.eval(`[...document.querySelectorAll('.engine-menu [role=menuitemradio]')].find(b=>b.querySelector('span').firstChild.textContent===${q(name)}).click()`)
+    await until('the window', async () => /Start a session/.test(await p.text()))
+
+    // Claude: it says its model when it starts work. Its modes come from its help
+    const a = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+    await p.eval(`document.querySelector('[data-session=${q(a.id)}]').click()`)
+    await until('the chat', () => p.eval(`return !!document.querySelector('.composer textarea:not([disabled])')`))
+    await send('hello')
+    await until('its model', async () => /^Default/.test(await label('Change the model')))
+    await p.eval(`${button('Change the model')}.click()`)
+    await until('the menu', async () => (await menu()).length)
+    assert.deepEqual(await menu(), ['* Default', 'Sonnet', 'Low effort', 'High effort'])
+    await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'engine-models.png'))
+    await pick('Sonnet')
+    await until('it set', () => sentTo().some((m) => m.request?.subtype === 'set_model' && m.request.model === 'sonnet'))
+    await until('the new label', async () => /^Sonnet/.test(await label('Change the model')))
+    await p.eval(`${button('Change the model')}.click()`)
+    await until('the menu again', async () => (await menu()).length)
+    assert.deepEqual(await menu(), ['Default', '* Sonnet', 'Low effort'], 'only what this model offers')
+    await p.key('Escape')
+    await p.eval(`${button('Change what Claude')}.click()`)
+    await until('its modes', async () => (await menu()).length)
+    assert.deepEqual(await menu(), ['* Manual', 'Accept edits', 'Plan'])
+    await p.key('Escape')
+    // after "/" it offers what it takes as an engine, not what its terminal takes
+    await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'/');t.dispatchEvent(new Event('input',{bubbles:true}));t.focus();t.setSelectionRange(1,1)`)
+    await until('its commands', async () => (await p.eval(`return [...document.querySelectorAll('.suggest [role=option]')].map(o=>o.querySelector('b').innerText)`)).includes('/review'))
+    const offered = await p.eval(`return [...document.querySelectorAll('.suggest [role=option]')].map(o=>o.querySelector('b').innerText)`)
+    assert.ok(offered.includes('/compact') && !offered.includes('/model') && !offered.includes('/config'), offered.join())
+    await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+
+    // Codex takes a new model with its next turn
+    const b = await p.eval(`return await bay.ask('create',{command:${q(codex)},cwd:${q(home)}})`)
+    await p.eval(`document.querySelector('[data-session=${q(b.id)}]').click()`)
+    await until('the Codex chat', async () => /^GPT Fake/.test(await label('Change the model')))
+    await p.eval(`${button('Change the model')}.click()`)
+    await until('its menu', async () => (await menu()).length)
+    assert.deepEqual(await menu(), ['* GPT Fake', 'GPT Fake 2', 'Low effort', '* Medium effort'])
+    await pick('GPT Fake 2')
+    await until('the label', async () => /^GPT Fake 2/.test(await label('Change the model')))
+    await send('hello')
+    await until('it went with the turn', () => sentTo().some((m) => m.method === 'turn/start' && m.params?.model === 'gpt-fake-2'))
+  } finally { app.killTree(); await endKeeper(home) }
+})
+
+test('A chat opens in its terminal and comes back, on the same chat', async () => {
+  const home = newHome(), { claude } = engines(home)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    const send = async (text) => {
+      await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${q(text)});t.dispatchEvent(new Event('input',{bubbles:true}));t.focus()`)
+      await p.key('Enter')
+    }
+    const click = (text) => p.eval(`const b=[...document.querySelectorAll('button')].find(b=>b.innerText.trim()===${q(text)});if(!b)throw new Error('no button '+${q(text)});b.click()`)
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+    await p.eval(`document.querySelector('[data-session=${q(s.id)}]').click()`)
+    await until('the chat', () => p.eval(`return !!document.querySelector('.composer textarea:not([disabled])')`))
+    await send('hello')
+    await until('its reply', async () => /Hello from the engine/.test(await p.text()))
+
+    await click('Open in terminal')
+    await until('its terminal', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;if(!b)return false;let t='';for(let i=0;i<b.length;i++)t+=b.getLine(i)?.translateToString()??'';return /Pretend claude terminal/.test(t)`))
+    assert.equal(await p.eval(`return !!document.querySelector('.composer textarea')`), false, 'no chat over it')
+
+    await click('Back to chat')
+    await until('the chat again', () => p.eval(`return !!document.querySelector('.composer textarea:not([disabled])')`))
+    await until('what was said before', async () => /hello/.test(await p.eval(`return document.querySelector('.reading-view')?.innerText??''`)))
+    // the engine started again is heard, and what it asks shows
+    await send('ask')
+    await until('its card', async () => /npm test/.test(await p.eval(`return document.querySelector('.approval')?.innerText ?? ''`)))
+    // an error ends the turn where it can be read
+    await p.eval(`[...document.querySelectorAll('.approval button')].find(b=>/Allow$/.test(b.innerText.trim())).click()`)
+    await until('the turn done', async () => /Tests pass/.test(await p.text()))
+    await send('fail')
+    await until('the error', async () => /Claude stopped because of an error\s*Usage limit reached/.test(await p.text()))
+  } finally { app.killTree(); await endKeeper(home) }
+})

@@ -1,6 +1,8 @@
 //! The part that owns the terminals. One thread holds everything and takes one thing at a time, so nothing here needs a lock.
 mod actions;
 pub mod elsewhere;
+pub mod engine;
+mod engines;
 mod helper;
 pub mod launch;
 pub mod line;
@@ -40,6 +42,10 @@ enum Msg {
     Started { id: String, run: u64, made: Result<(Pty, Option<String>), String> },
     Output { id: String, run: u64, text: String },
     Over { id: String, run: u64, code: i64 },
+    /// An engine was started, with its chat and what it is asked first.
+    EngineStarted { id: String, run: u64, made: Result<(engine::Proc, engines::Talk, Option<String>, Option<String>), String> },
+    EngineLine { id: String, run: u64, line: String },
+    EngineOver { id: String, run: u64, code: i64, last: String },
     Asked(String, String),
     /// When the usage limit that stopped a session ends.
     Limit(String, i64),
@@ -81,6 +87,8 @@ struct Keeper {
     /// shellBay's own helpers. They hear what windows hear, but do not keep the keeper alive.
     helpers: HashMap<u64, Peer>, no_history: Option<String>,
     sessions: Vec<Session>, live: HashMap<String, Live>, starting: HashMap<String, Starting>,
+    /// Sessions whose agent runs as an engine, without a terminal.
+    engines: HashMap<String, engines::EngineLive>,
     /// Sessions whose folder is being looked at, with what was asked meanwhile, and what was found for the request being answered.
     looking: HashMap<String, Vec<(u64, Value)>>, looked: Option<actions::Looked>,
     /// What a new session's agent is asked first, until it starts.
@@ -131,9 +139,9 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
-    while !(k.quitting && k.live.is_empty() && k.starting.is_empty()) {
+    while !(k.quitting && k.live.is_empty() && k.engines.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
         let wait = if k.held.is_empty() { (ticked + TICK).saturating_duration_since(Instant::now()) } else { Duration::from_millis(10) };
         match inbox.recv_timeout(wait) {
@@ -149,7 +157,7 @@ pub fn run() {
         if std::mem::take(&mut k.tunnels.changed) { k.tell(&json!({ "t": "tunnels", "tunnels": k.tunnels.list() })) }
         k.let_go();
         if ticked.elapsed() >= TICK { ticked = Instant::now(); k.safely(Keeper::watch) }
-        if !k.peers.is_empty() || !k.live.is_empty() || !k.starting.is_empty() || k.tunnels.active() { alone = Instant::now() } else if alone.elapsed() > ALONE { break }
+        if !k.peers.is_empty() || !k.live.is_empty() || !k.engines.is_empty() || !k.starting.is_empty() || k.tunnels.active() { alone = Instant::now() } else if alone.elapsed() > ALONE { break }
     }
     k.save();
     drop(k);
@@ -192,7 +200,7 @@ impl Keeper {
 
     fn take(&mut self, m: Msg) {
         // a program can print, or even end, before it is said to have started
-        if let Msg::Output { id, run, .. } | Msg::Over { id, run, .. } = &m && let Some(s) = self.starting.get_mut(id).filter(|s| s.run == *run) { return s.early.push(m) }
+        if let Msg::Output { id, run, .. } | Msg::Over { id, run, .. } | Msg::EngineLine { id, run, .. } | Msg::EngineOver { id, run, .. } = &m && let Some(s) = self.starting.get_mut(id).filter(|s| s.run == *run) { return s.early.push(m) }
         match m {
             Msg::Pipe(Heard::Joined(p)) => {
                 p.send(&json!({ "t": "keeper", "runs": std::env::current_exe().unwrap_or_default() }));
@@ -208,6 +216,9 @@ impl Keeper {
             Msg::Started { id, run, made } => self.started(&id, run, made),
             Msg::Output { id, run, text } => self.output(&id, run, text),
             Msg::Over { id, run, code } => self.over(&id, run, code),
+            Msg::EngineStarted { id, run, made } => self.engine_started(&id, run, made),
+            Msg::EngineLine { id, run, line } => self.engine_line(&id, run, &line),
+            Msg::EngineOver { id, run, code, last } => self.engine_over(&id, run, code, last),
             Msg::Looked { peer, m, found } => {
                 self.looked = Some(found);
                 self.reply(peer, &m);
@@ -225,7 +236,7 @@ impl Keeper {
     fn answer(&mut self, peer: u64, m: Value) {
         if let Some(w) = m["id"].as_str().and_then(|id| self.looking.get_mut(id)) { return w.push((peer, m)) }
         // something that needs the terminal waits until there is one
-        if let (Some("attach" | "forget" | "write"), Some(s)) = (m["t"].as_str(), m["id"].as_str().and_then(|id| self.starting.get_mut(id))) { return s.waiting.push((peer, m)) }
+        if let (Some("attach" | "forget" | "write" | "say" | "answer" | "set" | "stop"), Some(s)) = (m["t"].as_str(), m["id"].as_str().and_then(|id| self.starting.get_mut(id))) { return s.waiting.push((peer, m)) }
         if !self.look_first(peer, &m) { self.reply(peer, &m) }
     }
     fn reply(&mut self, peer: u64, m: &Value) {
@@ -272,8 +283,9 @@ impl Keeper {
     fn start(&mut self, id: &str, size: Size, resume: bool) {
         self.last.remove(id);
         if self.session(id).is_some_and(|s| s.interrupted) { self.waking.insert(id.into()); } else { self.waking.remove(id); }
-        self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, resumes_at: None, ..s.clone() });
+        self.change(id, true, |s| *s = Session { status: status::first(s.agent), note: String::new(), started: resume, open: true, closed_at: None, ended_at: None, exit_code: None, interrupted: false, midway: false, url: None, weak: false, resumes_at: None, engine_ok: launch::uses_engine(s), ..s.clone() });
         let Some(s) = self.session(id).cloned() else { return };
+        if s.engine && s.remote.is_none() { return self.start_engine(s, resume) }
         let mut hooks = self.reports.files_for(s.agent, id, resume::choices(&self.home).get("claude").and_then(Value::as_bool));
         if let (Ok(h), Some(r)) = (&mut hooks, self.first.remove(id)) { h.request = Some(r) }
         self.runs += 1;
@@ -288,12 +300,7 @@ impl Keeper {
                     None => launch::plan(s.agent, &s.command, s.chat_id.as_deref().filter(|_| resume), resume, hooks.map_err(|e| e.to_string())?)?,
                 };
                 let cwd = if s.remote.is_some() { home::user_folder().display().to_string() } else { s.cwd.clone() };
-                let mut env = launch::fresh_env();
-                if let Some(name) = &s.account {
-                    let dir = home::homes().of_account(name).cloned().ok_or_else(|| format!("The Claude account \"{name}\" is not on this PC anymore"))?;
-                    env.insert("CLAUDE_CONFIG_DIR".into(), dir.display().to_string());
-                }
-                env.extend(p.env.into_iter().chain([("SHELLBAY_SESSION", s.id.clone()), ("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
+                let env = launch::env_for(&s, p.env)?;
                 let (a, b, x, y) = (me.clone(), me.clone(), s.id.clone(), s.id.clone());
                 let pty = Pty::start(&p.file, &p.args, &cwd, &env, size, move |text| { let _ = a.send(Msg::Output { id: x.clone(), run, text }); }, move |code| { let _ = b.send(Msg::Over { id: y, run, code }); }).map_err(|e| e.to_string())?;
                 Ok((pty, p.chat))
@@ -412,6 +419,7 @@ impl Keeper {
     fn watch(&mut self) {
         let at = now();
         self.tunnels.tick();
+        for l in self.engines.values_mut() { if l.closing.is_some_and(|(t, _)| Instant::now() >= t) { l.closing = None; l.proc.kill() } }
         for id in self.live.keys().cloned().collect::<Vec<_>>() {
             let Some((agent, weak)) = self.session(&id).map(|s| (s.agent, s.weak)) else { continue };
             let Some(l) = self.live.get_mut(&id) else { continue };

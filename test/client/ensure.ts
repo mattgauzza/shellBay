@@ -13,6 +13,6 @@ export async function ensureKeeper(home: string): Promise<Peer> {
     if (Date.now() - started < 4000) continue
     started = Date.now()
     fs.mkdirSync(home, { recursive: true })
-    spawn(EXE, ['--start-keeper'], { cwd: home, detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SHELLBAY_HOME: home } }).on('error', () => {}).unref()
+    spawn(EXE, ['--start-keeper'], { cwd: home, detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_ENGINE: process.env.SHELLBAY_ENGINE ?? '0' } }).on('error', () => {}).unref()
   }
 }

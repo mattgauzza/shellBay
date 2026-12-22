@@ -1,3 +1,4 @@
+import { Crab } from './Crab.tsx'
 import { modeWaits, type Doing } from './agentScreen.ts'
 import { FILE, whereAre } from './where.ts'
 import { useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
@@ -7,9 +8,12 @@ import type { Session } from '../shared/types.ts'
 import { AgentPage } from './AgentPage.tsx'
 import type { Question } from './agentScreen.ts'
 import { Picture, Reading, type Rewind } from './Reading.tsx'
-import { answer, answerMany, answerText, halt, onlyPictures, printedBy, say, ticked, turnMode, useScreen } from './say.ts'
+import { answer, answerMany, answerText, halt, onlyPictures, printedBy, say, ticked, turnMode, useScreen, type Look } from './say.ts'
+import { stillLive, useEngine, type Engine } from './engine.ts'
+import { Approval, Questions } from './Approval.tsx'
+import { EngineMenus } from './EngineMenus.tsx'
 import { attach, attachQuote, stillIn, tagged, wordsOf, type Attached, cutTag } from './attach.ts'
-import { agentName } from './store.ts'
+import { agentName, current } from './store.ts'
 import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
 import { ChangeCard } from './Change.tsx'
@@ -19,6 +23,9 @@ import { hasReturned, takeReturned, usePostbox, wakingUp, type Sent } from './po
 import { takeFocus } from './Terminal.tsx'
 import { useUsed } from './Usage.tsx'
 import { EFFORTS, MODES, useSuggest, type Other } from './useSuggest.tsx'
+
+/** An engine session's state, as the chat reads a terminal's screen: it always takes a message while it runs. */
+const engineLook = (e: Engine, ended: boolean): Look => ({ box: ended ? null : '', question: null, any: true, mode: null, page: null, suggestion: null, doing: e.step ? { thinking: false, tokens: null, step: { tool: e.step.tool, about: e.step.about } } : null, draft: e.reply || null, plan: null })
 
 /** What was typed and not sent, and what the chat does not show yet. Kept while another session is on screen. */
 type Draft = { draft: string; files?: Attached[] }
@@ -67,7 +74,7 @@ function Working({ from, helping, doing }: { from: number | null; helping?: Help
   // how long the step it runs has been running, from when it was first seen
   const stepKey = doing?.step ? `${doing.step.tool} ${doing.step.about}` : null, stepAt = useRef<{ key: string | null; at: number }>({ key: null, at: 0 })
   if (stepAt.current.key !== stepKey) stepAt.current = { key: stepKey, at: Date.now() }
-  return <p className="at-work" role="status"><svg className="lap" viewBox="6 0 35 20" aria-hidden="true"><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /></svg>Working{from !== null && <time>{since(from)}</time>}{doing?.thinking && <span className="doing-what">Thinking</span>}{doing?.tokens && <span className="doing-what">{doing.tokens}</span>}<Helpers h={helping} />{doing?.step && <span className="doing-step"><i className="spin" /><span className="what">{RUNS[doing.step.tool] ?? doing.step.tool}{doing.step.about && ':'}</span>{doing.step.about && <><code>{doing.step.about}</code></>}<time className="took">{since(stepAt.current.at)}</time></span>}</p>
+  return <p className="at-work" role="status"><svg className="lap" viewBox="6 0 35 20" aria-hidden="true"><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /><path d="M-4 12.500C3 10.500 7 10 11 12.500C15.500 15.500 18 18.500 24 18C30 17.500 31 13 36 11.500C40 10.300 43 11.500 50 12.500" /></svg>Working{from !== null && <time>{since(from)}</time>}{doing?.thinking && <span className="doing-what">Thinking</span>}{doing?.tokens && <span className="doing-what">{doing.tokens}</span>}<Helpers h={helping} />{doing?.step && <span className="doing-step"><Crab /><span className="what">{RUNS[doing.step.tool] ?? doing.step.tool}{doing.step.about && ':'}</span>{doing.step.about && <><code>{doing.step.about}</code></>}<time className="took">{since(stepAt.current.at)}</time></span>}</p>
 }
 
 /** The agents it started that are still at work, and a way to see them. */
@@ -101,7 +108,7 @@ type Props = { session: Session; branch: string | null; /** It was asked to cont
 /** A chat as messages with a box to type in. The agent still runs in its terminal, which is behind this page. */
 export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, onSide, onFork, onReview, helping, onUsage, others, onRewind, onError }: Props) {
   const was = kept.get(s.id), [draft, setDraft] = useState(was?.draft ?? ''), [wrong, setWrong] = useState(''), [odd, setOdd] = useState(false), [at, setAt] = useState(draft.length)
-  const ended = s.endedAt !== null, name = agentName(s), now = useScreen(s, ended), used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), marks = useRef<HTMLDivElement>(null), alive = useRef(true)
+  const ended = s.endedAt !== null, name = agentName(s), engine = useEngine(s.engine ? s.id : null), screen = useScreen(s, ended || !!s.engine), now = s.engine ? engineLook(engine, ended) : screen, used = useUsed(s), field = useRef<HTMLTextAreaElement>(null), marks = useRef<HTMLDivElement>(null), alive = useRef(true)
   // a new mode chosen while Codex works, which it takes from the next message
   const [modeLater, setModeLater] = useState(false)
   useEffect(() => { if (s.status !== 'working' && s.status !== 'needs-you') setModeLater(false) }, [s.status])
@@ -153,8 +160,21 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   const drop = (m: Sent) => setSent((l) => l.filter((x) => x !== m))
   const edit = (m: Sent) => { drop(m); setDraft((d) => (d.trim() ? `${m.text}\n${d}` : m.text)); setFiles((l) => [...l, ...(m.files ?? []).filter((a) => !l.some((x) => x.tag === a.tag))]); field.current?.focus() }
 
-  const can = (!!draft.trim() || pictures > 0) && (!next || holds) && !busy && !lost && !now.question && !odd && (!ended || !!onWake)
-  const post = (text: string, files: Attached[] = []) => { setWrong(''); if (modeWaits(s.agent, text, s.status)) setModeLater(true); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting', files }]); if (ended && !starting) { wakingUp(s.id); onWake!() } }
+  const approving = s.engine && !ended ? engine.asks[0] ?? null : null
+  const can = (!!draft.trim() || pictures > 0) && (!next || holds) && !busy && !lost && !now.question && !approving && !odd && (!ended || !!onWake)
+  // Codex takes a message while it works, at its next step. Claude's waits until it is done
+  const stop = () => { if (s.engine) void bay.stop(s.id); else halt(s) }
+  // its terminal, on the same chat. What it does now is stopped first, because the terminal starts it again
+  const [moving, setMoving] = useState(false)
+  const toTerminal = async () => {
+    setMoving(true)
+    try {
+      if (working) { await bay.stop(s.id); for (const end = Date.now() + 15_000; Date.now() < end && current().sessions.find((x) => x.id === s.id)?.status === 'working'; ) await new Promise((r) => setTimeout(r, 150)) }
+      await bay.ask('mode', { id: s.id, engine: false })
+      onTerminal()
+    } catch (e) { onError((e as Error).message) } finally { if (alive.current) setMoving(false) }
+  }
+  const post = (text: string, files: Attached[] = []) => { setWrong(''); if (!s.engine && modeWaits(s.agent, text, s.status)) setModeLater(true); setSent((l) => [...l.filter((m) => m.state !== 'command'), { text, at: Date.now(), state: 'waiting', files, ...(s.engine && s.agent === 'codex' && { now: true }) }]); if (ended && !starting) { wakingUp(s.id); onWake!() } }
   const send = () => { if (can) { recall.current = null; post(draft.trim(), stillIn(draft, files)); setDraft(''); setFiles([]); setAt(0) } }
   const goes = useRef<number | null>(null)
   const swap = (text: string, from: number, to: number) => {
@@ -212,7 +232,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
       }
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); send() }
-    else if (e.key === 'Escape' && working && listens) { e.preventDefault(); halt(s) }
+    else if (e.key === 'Escape' && working && listens) { e.preventDefault(); stop() }
   }
   const paste = (e: ClipboardEvent) => {
     const got = [...e.clipboardData.files]
@@ -247,18 +267,19 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     addEventListener('dragover', over); addEventListener('dragleave', left); addEventListener('drop', drop)
     return () => { removeEventListener('dragover', over); removeEventListener('dragleave', left); removeEventListener('drop', drop) }
   }, [])
-  const hint = dropping ? 'Drop to add it to your message' : lost ? 'Connecting to your sessions again' : now.question ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : now.suggestion && listens && !working ? `${now.suggestion}   (Tab to use it)` : `Message ${name}, or type / for commands and @ for files`
+  const hint = dropping ? 'Drop to add it to your message' : lost ? 'Connecting to your sessions again' : now.question || approving ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : now.suggestion && listens && !working ? `${now.suggestion}   (Tab to use it)` : `Message ${name}, or type / for commands and @ for files`
   // a copy has nothing of its own until something is said in it
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
   const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
   return (
     <Reading pinPlan={working} agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setSaidLast(l.findLast((x) => x.who === 'agent')?.text ?? ''); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onQuote={ended && !onWake ? undefined : quote} onUndo={(file, change) => bay.undoChange(s.id, file, change).then(() => null, (e: Error) => { onError(e.message); return e.message })} onRewind={onRewind} onFile={(f) => bay.openFile(s.id, f)}
       tail={(plan) => <>
-        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you">{(() => { const pics = (m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)); return pics.length ? <div className="sent-pictures">{pics.map((f) => <Picture key={f.tag} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div> : null })()}<div className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text.replace(/^\n|\n$/g, '') : p.file.quote !== undefined ? <b key={i} className="tag quote" title={p.file.quote}>{p.file.tag}</b> : p.file.picture ? <span key={i} className="tag picture-tag">Image {(m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)).indexOf(p.file) + 1}</span> : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</div>{m.files?.filter((f) => f.quote !== undefined).map((f) => <blockquote key={f.tag} className="quoted"><b>{f.tag}</b><span>{f.quote}</span></blockquote>)}{m.files?.some((f) => f.picture && !m.text.includes(f.tag)) && <div className="sent-pictures">{m.files.filter((f) => f.picture && !m.text.includes(f.tag)).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">In line. {name} reads it when this step is done</footer>}{m.state === 'waiting' && (busy && m === sent.find((x) => x.state === 'waiting') ? <footer className="stays going">Sending</footer> : holds && !m.now ? <footer className="stays held">Goes by itself when {name} is done working.<span className="acts"><button className="link" title={`Send it now. ${name} reads it when its current step is done`} onClick={() => setSent((l) => l.map((x) => (x === m ? { ...x, now: true } : x)))}>Send now</button><button className="icon-act" aria-label="Edit" title="Edit: put it back in the message box to change it" onClick={() => edit(m)}>{PENCIL}</button><button className="icon-act" aria-label="Remove" title="Remove: do not send it" onClick={() => drop(m)}>{BIN}</button></span></footer> : <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>)}</article>)}
-        {s.failed && s.status === 'needs-you' && !working && !now.question && <p className="failed" role="alert"><b>{name} stopped because of an error</b>{s.note}</p>}
+        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you">{(() => { const pics = (m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)); return pics.length ? <div className="sent-pictures">{pics.map((f) => <Picture key={f.tag} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div> : null })()}<div className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text.replace(/^\n|\n$/g, '') : p.file.quote !== undefined ? <b key={i} className="tag quote" title={p.file.quote}>{p.file.tag}</b> : p.file.picture ? <span key={i} className="tag picture-tag">Image {(m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)).indexOf(p.file) + 1}</span> : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</div>{m.files?.filter((f) => f.quote !== undefined).map((f) => <blockquote key={f.tag} className="quoted"><b>{f.tag}</b><span>{f.quote}</span></blockquote>)}{m.files?.some((f) => f.picture && !m.text.includes(f.tag)) && <div className="sent-pictures">{m.files.filter((f) => f.picture && !m.text.includes(f.tag)).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">{s.engine ? `Sent. ${name} reads it at its next step.` : `In line. ${name} reads it when this step is done`}</footer>}{m.state === 'waiting' && (busy && m === sent.find((x) => x.state === 'waiting') ? <footer className="stays going">Sending</footer> : holds && !m.now ? <footer className="stays held">Goes by itself when {name} is done working.<span className="acts">{!s.engine && <button className="link" title={`Send it now. ${name} reads it when its current step is done`} onClick={() => setSent((l) => l.map((x) => (x === m ? { ...x, now: true } : x)))}>Send now</button>}<button className="icon-act" aria-label="Edit" title="Edit: put it back in the message box to change it" onClick={() => edit(m)}>{PENCIL}</button><button className="icon-act" aria-label="Remove" title="Remove: do not send it" onClick={() => drop(m)}>{BIN}</button></span></footer> : <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>)}</article>)}
+        {s.failed && (s.status === 'needs-you' || (s.engine && (s.status === 'done' || s.status === 'idle' || s.status === 'ended'))) && !working && !now.question && <p className="failed" role="alert"><b>{name} stopped because of an error</b>{s.note}</p>}
         {plan}
-        {working && now.draft && !whole(saidLast).startsWith(whole(now.draft).slice(0, 60)) && <article className="agent draft" aria-label="What it is writing"><p>{now.draft}</p></article>}
-        {now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working ? <Working from={workingSince(told, s.movedAt, began.current)} helping={helping} doing={now.doing} /> : helping && helping.working > 0 && <p className="at-work" role="status">Its own turn is done. <Helpers h={helping} /></p>}
+        {(working || s.engine) && now.draft && (s.engine ? stillLive(now.draft, saidLast) : !whole(saidLast).startsWith(whole(now.draft).slice(0, 60))) && <article className="agent draft" aria-label="What it is writing"><p>{now.draft}</p></article>}
+        {approving?.tool === 'AskUserQuestion' ? <Questions key={approving.ask} card={approving} name={name} onAnswer={(answers) => void bay.answer(s.id, approving.ask, answers ? 'once' : 'deny', answers ?? undefined).catch((e: Error) => onError(e.message))} />
+        : approving ? <Approval key={approving.ask} card={approving} name={name} onAnswer={(allow) => void bay.answer(s.id, approving.ask, allow).catch((e: Error) => onError(e.message))} /> : now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working ? <Working from={workingSince(told, s.movedAt, began.current)} helping={helping} doing={now.doing} /> : helping && helping.working > 0 && <p className="at-work" role="status">Its own turn is done. <Helpers h={helping} /></p>}
       </>}
       foot={<div className={`composer ${dropping ? 'dropping' : ''}`}>
         {hints.list && <Suggestions list={hints.list} mark={Math.min(hints.mark, Math.max(0, hints.list.length - 1))} wait={hints.wait} onMark={hints.setMark} onTake={(p) => { hints.take(p); field.current?.focus() }} onAway={hints.shut} />}
@@ -271,19 +292,22 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
           <div className="marks" ref={marks} aria-hidden>{tagged(draft, files).map((x, i) => 'text' in x ? x.text : <mark key={i}><i>[</i>{x.file.tag.slice(1, -1)}<i>]</i></mark>)}{'\u200b'}</div>
           <textarea ref={field} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { recall.current = null; setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
           </div>
-          {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={() => halt(s)}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
+          {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={stop}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
             : <button className="icon go" aria-label="Send" title="Send (Enter)" disabled={!can} onClick={send}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.500M4 7.500l4-4 4 4" /></svg></button>}
         </div>
         <footer>
           <button title={`Open ${s.cwd} in File Explorer`} onClick={() => bay.openFolder(s.cwd)}><svg viewBox="0 0 16 16" aria-hidden><path d="M2 4.500a1 1 0 0 1 1-1h3l1.500 1.500H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" /></svg>{last(s.cwd)}</button>
           {branch && <button title={onReview ? 'See what changed in this project' : 'Branch'} disabled={!onReview} onClick={onReview}><svg viewBox="0 0 16 16" aria-hidden><circle cx="4.500" cy="3.500" r="1.500" /><circle cx="4.500" cy="12.500" r="1.500" /><circle cx="11.500" cy="5" r="1.500" /><path d="M4.500 5v6M11.500 6.500c0 3-7 2-7 4.500" /></svg>{branch}</button>}
           <i />
+          {s.engine ? <EngineMenus s={s} engine={engine} disabled={ended} modelName={modelName} /> : <>
           {used?.model && <button title="Change the model" disabled={!free} onClick={() => post('/model')}>{modelName(used.model)}</button>}
           {s.agent === 'claude' && now.mode && MODES[now.mode] && <button title="Change the permission mode" disabled={!free} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu === 'modes' ? null : 'modes'); field.current?.focus() }}>{MODES[now.mode][0]}</button>}
           {s.agent === 'codex' && <button title="Change what Codex may do without asking. Its choices show here" disabled={!free} onClick={() => post('/permissions')}>Permissions</button>}
           {used?.effort && (s.agent === 'claude' || s.agent === 'codex') && <button title={s.agent === 'claude' ? 'Change how hard Claude thinks' : 'Change the model and how hard it thinks'} disabled={!free} onMouseDown={(e) => e.preventDefault()} onClick={() => { if (s.agent === 'claude') { hints.open(hints.menu === 'effort' ? null : 'effort'); field.current?.focus() } else post('/model') }}>{EFFORTS[used.effort]?.[0] ?? `${used.effort} effort`}</button>}
+          </>}
+          {s.engine && !ended && <button title="Show this chat in the agent's own terminal. It goes on with the same chat" disabled={moving || lost} onClick={() => void toTerminal()}>{working ? 'Stop and open in terminal' : 'Open in terminal'}</button>}
           <Limits limits={limitsOf(s.agent, s.limits ?? null, used?.limits ?? null, now.plan)} who={name} onAll={onUsage} />
-          {full !== null && <button title="See what fills the chat's context" disabled={!free} onClick={() => post('/context')}>{full}% full</button>}
+          {full !== null && !s.engine && <button title="See what fills the chat's context" disabled={!free} onClick={() => post('/context')}>{full}% full</button>}
         </footer>
       </div>} />
   )

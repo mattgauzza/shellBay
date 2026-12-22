@@ -50,9 +50,31 @@ export type Session = {
   resumesAt?: number | null
   /** True when permission prompts cannot be detected. */
   weak: boolean
+  /** Its agent runs as an engine that shellBay talks to in data, not in a terminal. */
+  engine?: boolean
+  /** It can run as an engine here, so its terminal can go back to being a chat. */
+  engineOk?: boolean
 }
 
 export type Size = { cols: number; rows: number }
 
 /** What one session's agent needs in order to report to shellBay. */
 export type HookFiles = { claudeSettings?: string; copilotPlugin?: string; env?: Record<string, string> }
+
+/** What an agent that runs as an engine says, as the keeper sends it. */
+export type EngineChoice = { id: string; name: string; efforts: string[]; /** The model it stands for, as the agent reports it while it works. */ resolved: string; about: string }
+export type EngineEvent =
+  | { k: 'text'; d: string }
+  | { k: 'step'; n: string; tool: string; about: string }
+  | { k: 'stepEnd'; n: string; out: string; failed: boolean }
+  | { k: 'file'; path: string; diff: string }
+  | { k: 'ask'; ask: string; tool: string; about: string; input: unknown; always: boolean }
+  | { k: 'asked'; ask: string }
+  | { k: 'turn' }
+  | { k: 'turnEnd'; failed: string | null }
+  | { k: 'choices'; models: EngineChoice[]; modes: string[]; /** The commands and skills it takes after "/" as an engine. */ commands: { name: string; about: string; hint: string }[] }
+  | { k: 'now'; model: string; effort: string; mode: string }
+  | { k: 'limits'; v: unknown }
+  | { k: 'plan'; items: unknown }
+  | { k: 'exit'; code: number }
+export type Allow = 'once' | 'always' | 'deny'

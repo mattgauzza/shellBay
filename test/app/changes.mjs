@@ -73,6 +73,8 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     assert.deepEqual(await p.eval(`const t=document.querySelector('.reading-view .todo'),w=document.querySelector('.at-work'),you=[...document.querySelectorAll('.reading-view article.you')].at(-1);return [!!t&&!!(t.compareDocumentPosition(w)&Node.DOCUMENT_POSITION_FOLLOWING),!!t&&!!(you.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING),t?.querySelector('h3')?.innerText.replace(/\\s+/g,' ').trim()]`), [true, true, 'To-do list from before your last message 1 of 2 done'])
     // a long command is cut short, and what it does stays on one line beside it
     assert.ok(await p.eval(`const s=document.querySelector('.at-work .doing-step'),c=s.querySelector('code');c.textContent='empirical memory query --match "a long search that goes on and on" '.repeat(6);const h=[...s.childNodes].find((n)=>n.nodeType===1&&n.tagName!=='CODE'&&n.tagName!=='I')??null;await new Promise((r)=>setTimeout(r,30));const r=document.createRange();r.setStart(s,1);r.setEnd(s,1);const lines=h?h.getClientRects().length:new Set([...s.childNodes].filter((n)=>n.nodeType===3).flatMap((n)=>{const q=document.createRange();q.selectNodeContents(n);return [...q.getClientRects()].map((x)=>Math.round(x.top))})).size;return lines===1&&c.scrollWidth>c.clientWidth`), 'what it does stays on one line')
+    // the crab keeps its track beside a long command, not squeezed
+    assert.equal(await p.eval(`const r=document.querySelector('.at-work .doing-step .crab').getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height)`), '48x15')
     await p.shot(path.join(shots, 'chat-doing.png'))
     await send('and the tax')
     await until('it waiting', async () => /and the tax\s*Goes by itself when Claude is done working\.\s*Send now/.test(await page()))
@@ -128,6 +130,14 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     await until('the box empty', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return ![...Array(12)].some((_,y)=>/half typed/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
     await until('the message back in the field', async () => /the real one/.test(await field()))
     await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+
+    // after Escape, Claude puts a message that was still waiting back in its box. It is one of yours, so it goes with the next one
+    await p.eval(`window.shellbayTerminal.paste('and the tax')`)
+    await until('your message back in its box', () => p.eval(`const b=window.shellbayTerminal.buffer.active;return [...Array(12)].some((_,y)=>/> and the tax/.test(b.getLine(b.baseY+y)?.translateToString()??''))`))
+    await send('streaky was worse')
+    await until('both sent as one', () => got().includes(JSON.stringify('and the tax\n\nstreaky was worse')))
+    assert.doesNotMatch(await page(), /box already has text/)
+    await until('it done', () => p.eval(`return !document.querySelector('.at-work')`), 6000)
 
     // an edit it asks to make shows whole before it is allowed
     await send('edit ask')

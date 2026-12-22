@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 
 // Ending a PowerShell from the Microsoft Store while it starts can end every other one on this PC, so tests run a copy.
 process.env.SHELLBAY_POWERSHELL ??= path.join(os.tmpdir(), 'shellbay-powershell')
+// chats run in their terminal in these tests, unless a test asks for engines
+process.env.SHELLBAY_ENGINE ??= '0'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export const newHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-test-'))
@@ -45,7 +47,8 @@ async function attach(target) {
 
 export const EXE = process.env.SHELLBAY_EXE ?? path.join(root, 'app/target/debug/shellbay.exe')
 export async function launch(home, exe = EXE) {
-  const port = await freePort(), env = { ...process.env, SHELLBAY_HOME: home, SHELLBAY_QUIET: '1', SHELLBAY_SHELLS: process.env.SHELLBAY_SHELLS ?? '0', SHELLBAY_HISTORY: process.env.SHELLBAY_HISTORY ?? '0', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding ${process.env.BROWSER_ARGS ?? ''}` }
+  // the tests of chats in a terminal run them there. engines() turns engines on
+  const port = await freePort(), env = { ...process.env, SHELLBAY_HOME: home, SHELLBAY_ENGINE: process.env.SHELLBAY_ENGINE ?? '0', SHELLBAY_QUIET: '1', SHELLBAY_SHELLS: process.env.SHELLBAY_SHELLS ?? '0', SHELLBAY_HISTORY: process.env.SHELLBAY_HISTORY ?? '0', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding ${process.env.BROWSER_ARGS ?? ''}` }
   const log = fs.openSync(path.join(home, 'app-test.log'), 'a')
   const p = spawn(exe, [], { env, stdio: ['ignore', log, log] })
   const pages = async () => (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => [])).filter((t) => t.type === 'page')
@@ -59,4 +62,13 @@ export async function endKeeper(home) {
   process.env.SHELLBAY_HOME = home
   const peer = await connect(home).catch(() => null)
   if (peer) { peer.send({ t: 'quit' }); await new Promise((r) => peer.onClose(r)) }
+}
+
+/** Puts the pretend Claude and Codex engines in a home, and makes the app it starts run chats as engines. Returns the commands that start them, and the file where they write what they are sent. */
+export function engines(home) {
+  const bin = path.join(home, 'bin'), log = path.join(home, 'engine.log'), fake = path.join(root, 'test/engine-fake.mjs')
+  fs.mkdirSync(bin, { recursive: true })
+  for (const agent of ['claude', 'codex']) fs.writeFileSync(path.join(bin, `${agent}.cmd`), `@set "ENGINE_FAKE_LOG=${log}"\r\n@node "${fake}" ${agent} %*\r\n`)
+  process.env.SHELLBAY_ENGINE = '1'
+  return { claude: `& '${path.join(bin, 'claude.cmd')}'`, codex: `& '${path.join(bin, 'codex.cmd')}'`, log }
 }

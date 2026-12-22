@@ -84,6 +84,10 @@ pub struct Session {
     pub resumes_at: Option<i64>,
     /// True when permission prompts cannot be detected.
     pub weak: bool,
+    /// Its agent runs as an engine that shellBay talks to in data, not in a terminal.
+    pub engine: bool,
+    /// It can run as an engine here, so a session in its terminal can go back to being one.
+    pub engine_ok: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]

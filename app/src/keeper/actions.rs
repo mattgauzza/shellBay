@@ -57,13 +57,14 @@ impl Keeper {
 
     pub(super) fn act(&mut self, peer: u64, m: &Value) -> Answer {
         let (what, id) = (text(m, "t"), text(m, "id").to_owned());
+        if let Some(a) = self.engine_act(what, &id, m) { return a }
         match what {
             "quit" => { self.quit(); return Ok(Value::Null) }
             // a newer version takes over once nothing would be cut off
-            "retire" => { let free = self.live.is_empty() && self.starting.is_empty() && !self.tunnels.would_stay_off(); if free { self.quit() } return Ok(json!(free)) }
+            "retire" => { let free = self.live.is_empty() && self.engines.is_empty() && self.starting.is_empty() && !self.tunnels.would_stay_off(); if free { self.quit() } return Ok(json!(free)) }
             // a task is named apart, so that an older keeper, which would leave out what to ask, refuses it
             "create" | "task" => return self.create(m),
-            "process" => return Ok(json!(self.live.get(&id).map(|l| l.pty.pid))),
+            "process" => return Ok(json!(self.live.get(&id).map(|l| l.pty.pid).or_else(|| self.engines.get(&id).map(|l| l.proc.pid)))),
             "output" => return Ok(json!(saved::screen(&self.home, &id).map(|s| s.text))),
             "resumes" => {
                 if let Some(on) = m["on"].as_bool() {
@@ -90,7 +91,7 @@ impl Keeper {
             // what a session's screen shows now, for a window that does not show it, so a message can wait for it there too
             "screen" => { self.flush(); return Ok(self.live.get_mut(&id).map_or(Value::Null, |l| l.screen.read())) }
             "resize" => { self.resize(&id, m); return Ok(Value::Null) }
-            "reopen" | "close" | "undo" | "rename" | "move" | "leave" | "seen" | "forget" | "attach" => {}
+            "reopen" | "close" | "undo" | "rename" | "move" | "leave" | "seen" | "forget" | "attach" | "mode" => {}
             _ => return refuse(&format!("The keeper does not know \"{}\"", clean_line(what, 40))),
         }
         let Some(s) = self.session(&id).cloned() else { return refuse("That session is no longer here") };
@@ -99,6 +100,8 @@ impl Keeper {
             "undo" => return self.undo(&s, m),
             "close" => {
                 self.last.remove(&id);
+                let was = self.session(&id).map(|s| s.status).unwrap_or_default();
+                if let Some(l) = self.engines.get_mut(&id) { l.closing.get_or_insert((Instant::now() + UNDO, was)); }
                 self.change(&id, true, |s| { s.open = false; s.closed_at = Some(now()); s.status = Status::Ended });
                 if let Some(l) = self.live.get_mut(&id) { l.closing.get_or_insert_with(|| Instant::now() + UNDO); }
             }
@@ -117,8 +120,10 @@ impl Keeper {
             // it will not be opened again together with the others
             "leave" => self.change(&id, true, |s| s.interrupted = false),
             "seen" => self.signal(&id, Signal::Seen, now()),
+            "mode" => return self.mode(&id, m["engine"] == true, size(m)),
             "forget" => {
                 if let Some(l) = self.live.remove(&id) { l.pty.kill(); self.reports.forget(&id) }
+                self.end_engine(&id);
                 self.sessions.retain(|s| s.id != id);
                 self.last.remove(&id);
                 saved::drop_screen(&self.home, &id);
@@ -130,7 +135,22 @@ impl Keeper {
         self.shown(&id)
     }
     fn shown(&self, id: &str) -> Answer { Ok(json!(self.session(id))) }
-    fn runs(&self, id: &str) -> bool { self.live.contains_key(id) || self.starting.contains_key(id) }
+    fn runs(&self, id: &str) -> bool { self.live.contains_key(id) || self.engines.contains_key(id) || self.starting.contains_key(id) }
+
+    /// Moves a chat between running as an engine and running in its terminal, on the same chat.
+    fn mode(&mut self, id: &str, engine: bool, size: Size) -> Answer {
+        let Some(s) = self.session(id).cloned() else { return refuse("There is no such session") };
+        if s.engine == engine { return self.shown(id) }
+        if engine && !super::launch::uses_engine(&s) { return refuse("This chat cannot run without its terminal") }
+        if self.runs(id) && matches!(s.status, Status::Working | Status::NeedsYou) { return refuse("Stop it first, or wait until it is done") }
+        if self.starting.contains_key(id) { return refuse("It is still starting") }
+        self.end_engine(id);
+        if let Some(l) = self.live.remove(id) { l.pty.kill(); self.reports.forget(id) }
+        let resume = s.started && s.chat_id.is_some();
+        self.change(id, true, |s| s.engine = engine);
+        if s.open { self.start(id, size, resume) }
+        self.shown(id)
+    }
 
     fn create(&mut self, m: &Value) -> Answer {
         if m["server"].is_string() { return self.create_remote(m) }
@@ -165,6 +185,7 @@ impl Keeper {
             if crate::base::home::homes().of_account(name).is_none() { return refuse("That Claude account is not on this PC") }
             s.account = Some(name.into());
         }
+        (s.engine, s.engine_ok) = (super::launch::uses_engine(&s), super::launch::uses_engine(&s));
         let (prompt, name) = (text(m, "prompt").trim(), clean_line(text(m, "title"), 80));
         if !resume && !name.is_empty() { (s.title, s.title_by) = (name, TitleBy::User) }
         if !resume && agent.chats() && !prompt.is_empty() { s.asked = request(prompt); self.first.insert(s.id.clone(), prompt.into()); }
@@ -198,6 +219,7 @@ impl Keeper {
     fn undo(&mut self, s: &Session, m: &Value) -> Answer {
         let status = match self.live.get_mut(&s.id) {
             Some(l) => { l.closing = None; l.state.status }
+            None if let Some(l) = self.engines.get_mut(&s.id) => l.closing.take().map_or(Status::Idle, |(_, was)| was),
             None if self.starting.contains_key(&s.id) => status::first(s.agent),
             None => return self.reopen(s, m),
         };
@@ -259,5 +281,5 @@ impl Keeper {
         if data.contains('\r') && l.sent_at == 0 { l.sent_at = now(); self.change(id, true, |s| s.started |= s.remote.is_some()) }
     }
     /// Ends every session and then this process.
-    fn quit(&mut self) { if !self.quitting { self.quitting = true; self.tunnels.end_all(); for l in self.live.values() { l.pty.kill() } } }
+    fn quit(&mut self) { if !self.quitting { self.quitting = true; self.tunnels.end_all(); for l in self.live.values() { l.pty.kill() } for l in self.engines.values() { l.proc.kill() } } }
 }

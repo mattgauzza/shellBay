@@ -13,8 +13,10 @@ const read = (): [string, boolean][] => { try { const l = JSON.parse(localStorag
 /** Which sessions are shown as a chat and which as a terminal. What was chosen for one stays. */
 export function useAsChat() {
   const [list, setList] = useState(read)
-  const can = (s: Session | null): s is Session => !!s && isAgent(s) && !!s.chatId
-  const is = (s: Session | null) => can(s) && (list.find((x) => x[0] === s.id)?.[1] ?? allAsChat())
+  // an engine has no terminal to show, so it is always a chat
+  // one that could be an engine and is in its terminal goes back to being one instead of reading its screen
+  const can = (s: Session | null): s is Session => !!s && isAgent(s) && !!s.chatId && !s.engine && !s.engineOk
+  const is = (s: Session | null) => !!s && isAgent(s) && !!s.chatId && (!!s.engine || (!s.engineOk && (list.find((x) => x[0] === s.id)?.[1] ?? allAsChat())))
   const set = (s: Session, on: boolean) => { const next = [[s.id, on] as [string, boolean], ...read().filter((x) => x[0] !== s.id)].slice(0, KEPT); localStorage.setItem(EACH, JSON.stringify(next)); setList(next) }
   return { can, is, set }
 }

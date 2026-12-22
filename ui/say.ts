@@ -73,20 +73,24 @@ export type Refused = 'asks' | 'typed' | 'stuck'
 export type Queued = 'queued'
 
 /** Sends a message. Nothing is pressed unless the agent's box is there, and Enter only follows once the text is in it. */
-export async function say(s: Session, text: string, files: Attached[] = []): Promise<Refused | Queued | null> {
+export async function say(s: Session, text: string, files: Attached[] = [], ours: string[] = []): Promise<Refused | Queued | null> {
   // a session that is not on screen is read from the keeper while this goes on
   const shownHere = !!termOf(s.id)
   let sending = true
   if (!shownHere) { await lookFar(s.id); void (async () => { while (sending) { await sleep(80); await lookFar(s.id) } })() }
-  try { return await sayTo(s, text, files) } finally { sending = false }
+  try { return await sayTo(s, text, files, ours) } finally { sending = false }
 }
-async function sayTo(s: Session, text: string, files: Attached[]): Promise<Refused | Queued | null> {
+const flat = (t: string) => t.replace(/\s+/g, '')
+async function sayTo(s: Session, text: string, files: Attached[], ours: string[]): Promise<Refused | Queued | null> {
   const before = look(s).box
   if (before === null) return 'asks'
   const term = () => termOf(s.id)
-  if (!onlyPictures(before)) return 'typed'
+  // after Escape, Claude puts a message it had not answered back in its box. It is one shellBay sent, so it goes with this one
+  const back = !onlyPictures(before) && ours.some((t) => flat(t) === flat(before))
+  if (back) text = `\n\n${text}`
+  else if (!onlyPictures(before)) return 'typed'
   // a message would be run as a command. Backspace in the empty box leaves that mode
-  if (!text.trimStart().startsWith('!') && shellMode(s.agent, screenOf(s.id)!)) {
+  if (!back && !text.trimStart().startsWith('!') && shellMode(s.agent, screenOf(s.id)!)) {
     if (before !== '') return 'typed'
     bay.write(s.id, '\x7f')
     if (!(await until(() => { const at = screenOf(s.id); return !!at && !shellMode(s.agent, at) }, SETTLE_MS))) return 'stuck'

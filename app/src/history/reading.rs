@@ -68,6 +68,8 @@ pub(super) fn printed_whole(agent: Agent, text: &str, id: &str) -> Option<String
 pub(super) fn said_in(agent: Agent, text: &str) -> Vec<Value> { said_with(agent, text, MOST_PRINTED) }
 fn said_with(agent: Agent, text: &str, most: usize) -> Vec<Value> {
     let (mut out, mut ran, mut writes) = (Vec::<Value>::new(), HashMap::<String, usize>::new(), HashMap::new());
+    // Escape before Claude answers takes a message back into its box. The next one hangs from the same place, so the first was never part of the chat
+    let (mut last_yours, mut taken_back) = (None::<(String, usize, usize)>, vec![]);
     for line in text.lines() {
         let (mut here, mut files, from) = (vec![], vec![], out.len());
         for f in lines_of(agent, line) {
@@ -76,6 +78,15 @@ fn said_with(agent: Agent, text: &str, most: usize) -> Vec<Value> {
                 Fact::Heard { from, text, at } => out.push(json!({ "who": "other", "from": from, "text": text, "at": at })),
                 Fact::Picture { path, at } => out.push(json!({ "who": "you", "text": "", "picture": path, "at": at })),
                 _ => {}
+            }
+        }
+        if agent == Agent::Claude {
+            if line.contains(r#""type":"assistant""#) { last_yours = None }
+            else if out[from..].iter().any(|x| x["who"] == "you" && x.get("picture").is_none()) {
+                if let Some(parent) = serde_json::from_str::<Value>(line).ok().and_then(|m| m["parentUuid"].as_str().map(str::to_owned)) {
+                    if let Some((p, a, b)) = last_yours.take() { if p == parent { taken_back.push(a..b) } }
+                    last_yours = Some((parent, from, out.len()));
+                }
             }
         }
         // the chat shows each picture where it was put, so it keeps the marks the history leaves out
@@ -127,7 +138,8 @@ fn said_with(agent: Agent, text: &str, most: usize) -> Vec<Value> {
             }
         }
     }
-    out
+    if taken_back.is_empty() { return out }
+    out.into_iter().enumerate().filter(|(i, _)| !taken_back.iter().any(|r| r.contains(i))).map(|(_, x)| x).collect()
 }
 
 /// Goes back from the end until there is enough to show.

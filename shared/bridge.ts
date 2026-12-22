@@ -1,4 +1,4 @@
-import type { Session } from './types.ts'
+import type { Allow, EngineEvent, Session } from './types.ts'
 
 export type RecentChat = { /** A script or schedule started it. */ auto?: boolean; /** The other Claude account it belongs to. */ account?: string; /** Where it is open, when that is not a terminal. */ place?: 'app' | 'background'; agent: 'claude' | 'codex' | 'copilot'; chatId: string; cwd: string; title: string; at: number; /** The latest request in it. */ asked?: string; /** It is running in a terminal outside shellBay. */ elsewhere?: 'open' | 'working'; /** What Claude calls that running session. */ name?: string; project: string; projectRoot: string }
 /** What Claude chats are doing in terminals outside shellBay, by chat ID. */
@@ -143,6 +143,8 @@ export type Event =
   | { t: 'history'; ok: boolean; text?: string }
   /** How far it is with reading the agents' chats. Zero of zero when it is done. */
   | { t: 'reading'; done: number; total: number }
+  /** Something an agent that runs as an engine said. "n" counts them for each session. */
+  | { t: 'engine'; id: string; e: EngineEvent; n: number }
   | { t: 'changed' }
   | { t: 'show'; id: string }
   | { t: 'folder'; folder: string; root: string }
@@ -151,7 +153,7 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen'] as const
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode'] as const
 /** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]
@@ -196,6 +198,12 @@ export type Bay = {
   ready(): void
   onEvent(f: (e: Event) => void): void
   ask(t: Ask, o?: object): Promise<any>
+  /** For agents that run as an engine: a message, an answer to what it asks, a new model, effort or permission mode, and stopping what it does. */
+  say(id: string, text: string): Promise<void>
+  /** With answers, by question, it answers the questions an agent asks, as the labels chosen or the words written. */
+  answer(id: string, ask: string, allow: Allow, answers?: Record<string, string>): Promise<void>
+  set(id: string, to: { model?: string; effort?: string; mode?: string }): Promise<void>
+  stop(id: string): Promise<void>
   history(t: (typeof HISTORY)[number], o?: object): Promise<any>
   write(id: string, data: string): void
   resize(id: string, cols: number, rows: number): void

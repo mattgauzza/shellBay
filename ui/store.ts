@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { AgentUpdate, Bay, Event, Tunnel } from '../shared/bridge.ts'
 import type { Session, Status } from '../shared/types.ts'
+import { engineHeard, engineAgain } from './engine.ts'
 
 declare global {
   const bay: Bay
@@ -44,7 +45,8 @@ bay.onEvent((e) => {
   switch (e.t) {
     case 'snapshot':
     case 'data': output.get(e.id)?.(e); break
-    case 'sessions': set({ sessions: e.sessions, popped: e.popped, projects: e.projects, link: 'ready', epoch: state.epoch + 1 }); break
+    case 'engine': engineHeard(e.id, e.e, e.n); break
+    case 'sessions': engineAgain(); set({ sessions: e.sessions, popped: e.popped, projects: e.projects, link: 'ready', epoch: state.epoch + 1 }); break
     case 'session': {
       const at = state.sessions.findIndex((s) => s.id === e.session.id)
       set({ sessions: at < 0 ? [...state.sessions, e.session] : state.sessions.with(at, e.session) })
