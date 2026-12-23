@@ -62,6 +62,8 @@ export type Session = {
   group?: string
   /** Messages from its group that wait for Matt. */
   held?: string[]
+  /** For a terminal an agent opened: the session of the chat that opened it. */
+  openedBy?: string
 }
 
 export type Size = { cols: number; rows: number }

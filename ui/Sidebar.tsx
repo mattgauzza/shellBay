@@ -191,7 +191,7 @@ export function Sidebar(p: Props) {
           <span className="under"><span><span className={s.remote ? undefined : by(s.agent)}>{whatRuns(s)}</span>{byState && `, ${s.project}`}{p.popped.includes(s.id) && ', in a separate window'}</span><em className={s.status}>{s.status === 'running' && s.url ? hostOf(s.url) : statusText(s)}</em></span>
           {s.asked && s.status === 'working' && <span className="doing">{s.asked}</span>}
           {s.note && (s.status === 'needs-you' || s.status === 'quiet') && <span className="ask">{s.note}</span>}
-          <Talking chat={s.chatId} pairs={p.pairs} nameOf={nameOf} />
+          {s.openedBy ? <span className="talk">Opened by {here.find((x) => x.id === s.openedBy)?.title ?? 'an agent'}</span> : <Talking chat={s.chatId} pairs={p.pairs} nameOf={nameOf} />}
         </>}
       </button>
       {!p.narrow && (

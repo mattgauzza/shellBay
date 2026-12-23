@@ -13,6 +13,7 @@ mod saved;
 mod screen;
 mod sleep;
 mod tell;
+mod terminals;
 pub mod tools;
 pub mod shell;
 pub mod status;

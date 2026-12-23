@@ -101,6 +101,8 @@ impl Keeper {
             }
             "tell" => return self.tell_chat(m),
             "chats" => return self.chats(text(m, "from")),
+            "open-terminal" => return self.open_terminal(m),
+            "read-terminal" => return self.read_terminal(m),
             "leave-group" => return self.leave_group(text(m, "from")),
             "remove-from-group" => return self.remove_from_group(text(m, "from"), text(m, "name")),
             "group-limit" => {
@@ -181,7 +183,7 @@ impl Keeper {
         self.shown(id)
     }
 
-    fn create(&mut self, m: &Value) -> Answer {
+    pub(super) fn create(&mut self, m: &Value) -> Answer {
         if m["server"].is_string() { return self.create_remote(m) }
         let command = text(m, "command").trim().to_owned();
         let agent = agent_of(&command);

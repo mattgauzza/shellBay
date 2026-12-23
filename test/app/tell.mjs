@@ -124,9 +124,42 @@ test('Chats that message each other form one group: one can send to all of it, l
     assert.equal(third.isError, false)
     assert.match(third.content[0].text, /Held/, JSON.stringify(saved().Beta.held) + ' ' + told().split('\n').filter((l) => l.startsWith('SAID')).slice(-4).join(' | '))
     await until('kept for Beta', () => saved().Beta.held?.length === 1)
-    assert.equal(said('three, held'), 0)
+    assert.equal(said('three, held'), 0, told().split(/\r?\n/).filter((l) => /three|ARGS|PID/.test(l)).map((l) => l.slice(0, 160)).join('\n') + '\nheld ' + JSON.stringify(Object.values(saved()).map((s) => [s.title, s.status, s.held?.length])))
     await p.eval(`await bay.say(${q(a.id)},'keep going')`)
     await until('it went once Matt wrote', () => said('three, held') === 1)
-    assert.equal(saved().Beta.held?.length ?? 0, 0)
+    // the keeper saves a moment after it changes
+    await until('nothing held any more', () => (saved().Beta.held?.length ?? 0) === 0)
   } finally { app.killTree(); await endKeeper(home) }
 })
+
+test('An agent opens a terminal in shellBay without asking, and reads what it printed', async () => {
+  const home = newHome(), { claude, log } = engines(home)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const told = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
+    const a = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+    await p.eval(`await bay.ask('rename',{id:${q(a.id)},title:'Alpha'})`)
+    await until('it to start', () => /--input-format/.test(told()))
+    const use = (name, args) => new Promise((done, fail) => {
+      const tools = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_SESSION: a.id }, stdio: ['pipe', 'pipe', 'inherit'] })
+      readline.createInterface({ input: tools.stdout }).on('line', (l) => { tools.kill(); done(JSON.parse(l).result) })
+      tools.on('error', fail)
+      tools.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
+    })
+    const opened = await use('open_terminal', { command: `node -e "console.log('server on 4173');setInterval(()=>{},1000)"`, name: 'Preview' })
+    assert.equal(opened.isError, false, opened.content[0].text)
+    const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((s) => s.title === 'Preview')
+    await until('it in the list, opened by the chat', async () => saved()?.open && saved().openedBy === a.id && /Opened by Alpha/.test(await p.text()))
+    assert.equal(saved().cwd.toLowerCase(), home.toLowerCase(), 'in the chat\'s folder')
+    // and the agent reads it
+    let read
+    await until('what it printed', async () => { read = await use('read_terminal', { name: 'Preview' }); return /server on 4173/.test(read.content[0].text) }, 20_000)
+    assert.equal(read.isError, false)
+    assert.equal((await use('read_terminal', { name: 'Nope' })).isError, true, 'one that is not there')
+    // a chat is not a terminal it can read
+    assert.equal((await use('read_terminal', { name: 'Alpha' })).isError, true)
+  } finally { app.killTree(); await endKeeper(home) }
+})
+

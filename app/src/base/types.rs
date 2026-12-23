@@ -96,6 +96,8 @@ pub struct Session {
     pub group: String,
     /// Messages from its group that wait for Matt, who has not written to any of them for a while.
     pub held: Vec<String>,
+    /// For a terminal an agent opened: the chat that opened it.
+    pub opened_by: String,
 }
 
 /// A program that served a port, as it was started.
