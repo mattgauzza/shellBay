@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { endKeeper, engines, launch, newHome, until } from './drive.mjs'
+import { endKeeper, engines, launch, newHome, sleep, until } from './drive.mjs'
 
 test('A chat with an engine streams its reply, holds or steers what is sent while it works, and shows its step', async () => {
   const home = newHome(), { claude, codex, log } = engines(home)
@@ -244,6 +244,12 @@ test('A chat opens in its terminal and comes back, on the same chat', async () =
 
     assert.equal(await p.eval(`return [...document.querySelectorAll('.composer footer button')].some(b=>/terminal/i.test(b.innerText))`), false, 'the chat footer stays short')
     await until('the usage circle', () => p.eval(`return !!document.querySelector('.composer footer .limits, .composer footer [class*=limit]')`))
+    // a narrow side panel keeps its tabs whole: they scroll, they do not run into each other
+    await p.eval(`document.querySelector('aside.files').style.width='150px'`)
+    await sleep(300)
+    const tabs = await p.eval(`const v=document.querySelector('aside.files .views'),b=[...v.querySelectorAll('button[aria-pressed]')].map(x=>x.getBoundingClientRect());return {overlap:b.some((r,i)=>i&&r.left<b[i-1].right-0.5),cut:[...v.querySelectorAll('button[aria-pressed]')].some(x=>x.scrollWidth>x.clientWidth+1),scrolls:v.scrollWidth>v.clientWidth}`)
+    assert.deepEqual(tabs, { overlap: false, cut: false, scrolls: true })
+    await p.eval(`document.querySelector('aside.files').style.width=''`)
     await p.eval(`const b=[...document.querySelectorAll('aside.files button')].find(b=>b.innerText.trim()==='Open in terminal');if(!b)throw new Error('not in the side panel');b.click()`)
     await until('its terminal', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;if(!b)return false;let t='';for(let i=0;i<b.length;i++)t+=b.getLine(i)?.translateToString()??'';return /Pretend claude terminal/.test(t)`))
     assert.equal(await p.eval(`return !!document.querySelector('.composer textarea')`), false, 'no chat over it')

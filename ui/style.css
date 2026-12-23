@@ -1160,3 +1160,10 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .shell-run > p.running { color: var(--dim, #9aa); font-family: inherit }
 .shell-run > p.running button { margin-left: 8px }
 .shell-run pre { margin: 6px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--term); font-size: 12.5px; white-space: pre-wrap }
+
+/* the side panel's tabs keep their width and scroll, as the tabs at the top do */
+.files .tab-row { display: flex; align-items: stretch; margin: 0 -14px; border-bottom: 1px solid var(--line); background: var(--on) }
+.files .tab-row .views { flex: 1; min-width: 0; margin: 0; border-bottom: 0; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap }
+.files .tab-row .views button { flex: none; white-space: nowrap }
+.files .tab-row > .turn { flex: none; align-self: center }
+
