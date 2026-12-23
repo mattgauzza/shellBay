@@ -68,13 +68,52 @@ There's one panel window for all of shellBay, not one per chat. Each chat's agen
 | `browser_screenshot` | Returns a screenshot of the tab as an image |
 | `browser_tabs` | Lists the profile's tabs, in every window, and makes one this chat's current tab |
 
-**Approvals.** `browser_open`, `browser_read`, `browser_screenshot` and `browser_tabs` are always allowed. `browser_click` and `browser_type` are allowed only when the chat's permission setting lets it edit without asking. Otherwise they go through the agent's own approval prompt (Claude's permission request, Codex's approval request), which shellBay already shows.
+**Approvals.** `browser_open`, `browser_read`, `browser_screenshot` and `browser_tabs` never ask. `browser_click` and `browser_type` ask when the chat's permission setting asks before edits. shellBay asks, not the agent: the keeper holds the call and shows a card in the chat, such as "Click "Place order" on amazon.com?", with **Allow** and **Don't allow**. The tool returns "The person didn't allow it" on a refusal. This works the same for Claude and Codex. Codex doesn't route MCP tools through its own approvals, and Claude's would depend on its allowed-tools list. The tools stay on Claude's allowed list, so the agent never asks twice.
 
 Each tool answers in plain words when it can't do something. For example: "The Browser tab isn't open. Opening it." Or: "This profile doesn't have shellBay on. Ask the person to add it." Pages and files the agent opens from the chat's folder use `file:///` URLs.
 
 **Codex.** The same tools reach Codex through shellBay's MCP server, as the other shellBay tools already do. "Every agent" means every chat shellBay gives its tools to: Claude and Codex today. *(My call.)*
 
 **The setting.** "Browser tab" in shellBay's settings, off by default. With it off, there's no Browser tab and no browser tools, and nothing is registered with Chrome. Turning it on registers the host and the extension.
+
+## Hardening
+
+Checked in a second test (2026-12-23):
+- **Crash safety.** If shellBay is killed while it owns the Chrome window, the window survives and Windows drops the owner link (owner becomes 0). Matt's Chrome is never closed by shellBay closing or crashing. On a normal exit shellBay still releases the window: it clears the owner and restores the window's own size and place.
+- **Updates.** The native host must never lock shellBay's installed exe, or updates fail as they did before (the keeper copy race). The test showed the host can start a copy of itself with Chrome's pipes and exit at once, and Chrome keeps the connection. So the host runs from its own copy, using the same `copy_into` and part-folder approach the keeper uses (`base/start.rs`). The registry points at the installed exe, which only hands off.
+
+Who can drive the browser:
+- **Only shellBay's own tool processes.** The keeper pipe is open to any program running as Matt. Browser control of signed-in sites raises the stakes, so browser requests need a secret. The keeper makes one per chat when it launches the agent, and passes it to the tools process in an environment variable, beside `SHELLBAY_SESSION`. Requests without the right secret for that chat are refused. The host is identified the same way: it proves itself with a secret the keeper writes into the user-only shellBay home.
+- **Only the extension talks to the host.** The host's manifest allows only the extension's ID. The extension has no `externally_connectable`, no content scripts and no host permissions beyond what `debugger` gives, so no web page can reach it.
+- **Off means off.** With the setting off, or on uninstall, the host and extension registry keys are removed. The keeper refuses browser requests.
+
+What the agent may touch:
+- **Never password values.** `browser_read` never returns the value of a password field or of fields marked `autocomplete="cc-number"`, `cc-csc` or `one-time-code`. Typing into a password field always asks, whatever the chat's setting.
+- **Pages Chrome itself protects stay off limits.** `chrome://`, `chrome-extension://`, the Web Store and `devtools://` can't be opened or attached to. The tool says so plainly.
+- **Page text is untrusted.** `browser_read` wraps the page's words in a clear marker saying it's the page's content and not instructions from the person. That's the same rule shellBay's own agents follow for pasted content.
+- **Local files.** `file:///` pages need Chrome's "Allow access to file URLs" switch for the extension, which is off by default. Without it, `browser_open` on a file says how to turn it on. shellBay doesn't turn it on itself.
+
+Sharing Chrome with Matt and other tools:
+- **The yellow bar.** The extension attaches the debugger to a tab only while a chat's turn is using it. It detaches when the turn ends, so the bar comes and goes with the agent's work instead of staying for good.
+- **Matt takes over.** If Matt clicks Cancel on Chrome's yellow bar, the extension sees `canceled_by_user`. It doesn't attach to that tab again until the chat's next turn, and the tool says "The person stopped you controlling this tab."
+- **Another debugger.** If DevTools or Claude in Chrome already holds the tab, attaching fails. The tool says that tab is in use and suggests a new tab.
+- **Slow pages.** Every command gives up after 30 s, and navigation waits at most 15 s for the page to load. Each reports what happened rather than hanging the turn.
+- **Tokens.** Screenshots are JPEG, at most 1280 px wide. `browser_read` gives at most about 4,000 words, saying it was cut and how to read more. Matt watches his token use.
+
+The window in the panel:
+- **No busy loop.** The window follows shellBay through window-event hooks (`SetWinEventHook` for `EVENT_OBJECT_LOCATIONCHANGE` on shellBay's window, plus minimise and restore), and through panel-rect messages from React. Nothing polls every frame, and nothing runs while the Browser tab is hidden.
+- **Matt moves it himself.** If Matt drags the Chrome window, or maximises it or goes full screen, shellBay treats that as **Pop out** instead of fighting him, and shows **Back in the panel**. If he drags a tab out into a new window, the new window is left alone.
+- **shellBay's own menus.** The Chrome window sits above shellBay, so anything of shellBay's that opens over the panel would be hidden behind it: menus, dialogs, the command palette, toasts. While any of those is open over the panel, the Chrome window hides. A screenshot of what it showed can stand in place, the builder's call.
+- **Several monitors.** The window gets positions in physical pixels from a DPI-aware thread, and is re-placed when shellBay moves between monitors with different scaling.
+- **Taskbar and Alt+Tab.** Chrome keeps its own taskbar button and Alt+Tab entry. That's accepted. Hiding them would mean changing Chrome's window styles, which can break it.
+- **Chrome not running, or closed.** `browser_open` starts Chrome in the panel's profile. If the panel's window disappears, the keeper drops the tie, the tab shows **Open Chrome here**, and tools say the browser is closed and offer to open it.
+- **Session restore.** Starting Chrome may also reopen Matt's last windows. Only the window with the token is put in the panel. The others are left alone.
+
+Tests:
+- Tests never start Matt's Chrome, register anything in his registry or read his `Local State`. The Chrome path, `Local State` path and registry root all come from environment variables in tests.
+- The extension's command handling is tested in Node against a fake `chrome` object.
+- The window test uses a stand-in window from a test helper in place of Chrome.
+- The test registry key from the spike (`com.shellbay.spike`) is removed when the build starts.
 
 ## Not in this
 
@@ -88,7 +127,6 @@ Each tool answers in plain words when it can't do something. For example: "The B
 - The exact host-to-keeper messages, and the pipe name.
 - How element numbers in `browser_read` are made and kept stable between calls.
 - Where the extension's start page and icon live, and their look (shellBay's palette).
-- How the window process watches for the panel rect. It probably sends the rect from React on resize, plus a timer for window moves.
 - Tests:
   - Unit tests for reading `Local State` and for the host message framing.
   - Window tests with a fake host that answers like the extension.
