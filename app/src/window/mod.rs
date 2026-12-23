@@ -15,6 +15,7 @@ mod recent;
 pub mod says;
 pub mod schedule;
 mod servers;
+mod shellrun;
 mod talks;
 mod tray;
 mod update;
@@ -408,6 +409,12 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }).await,
         "showWindow" => slow(move || args[0].as_u64().is_some_and(|p| outside::show(p as u32, s.keeper_pid()))).await,
         "servers" => slow(servers::hosts).await,
+        "shellRun" => {
+            let (cwd, command) = (args[1].as_str().unwrap_or("").to_owned(), args[2].as_str().unwrap_or("").to_owned());
+            // one that cannot start says why, where its output would be
+            slow(move || shellrun::run(&id, &cwd, &command).unwrap_or_else(|e| json!({ "out": e, "code": null }))).await
+        }
+        "shellStop" => slow(move || shellrun::stop(&id)).await,
         "serverLook" => slow(move || servers::look(&id)).await,
         "cut" => slow(move || s.left.cut()).await,
         "dropCut" => slow(move || s.left.forget(&args[0].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect::<Vec<_>>())).await,

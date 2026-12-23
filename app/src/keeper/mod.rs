@@ -14,7 +14,7 @@ mod screen;
 mod sleep;
 mod tell;
 pub mod tools;
-mod shell;
+pub mod shell;
 pub mod status;
 mod tunnels;
 

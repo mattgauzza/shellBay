@@ -16,6 +16,8 @@ pub fn typed_with_pictures(text: &str) -> String {
     }
     // a command run in Claude's shell mode was typed after a !
     let text = re!(r"(?s)^\s*<bash-input>(.*)</bash-input>\s*$").replace(&text, "!$1");
+    // commands shellBay ran for the person came ahead of their words, which are what they asked
+    let text = re!(r"(?s)^(?:\s*<bash-input>.*?</bash-input>\s*(?:<bash-stdout>.*?</bash-stdout>)?\s*(?:<bash-stderr>.*?</bash-stderr>)?)+\s*(?=\S)").replace(&text, "");
     let t = text.trim().to_owned();
     if ["<", "[SYSTEM ", "[Request interrupted by user", "# AGENTS.md", "This session is being continued from a previous conversation"].iter().any(|p| t.starts_with(p)) { String::new() } else { t }
 }
@@ -71,4 +73,10 @@ mod tests {
         assert_eq!(typed("<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>"), "/clear");
         assert_eq!(typed("<local-command-stdout>done</local-command-stdout>"), "");
     }
+}
+
+#[test]
+fn commands_that_came_with_a_message_are_not_its_words() {
+    assert_eq!(typed("<bash-input>npm test</bash-input>\n<bash-stdout>1 failed</bash-stdout>\n\nfix that"), "fix that");
+    assert_eq!(typed("<bash-input>npm test</bash-input>"), "!npm test", "one alone is the command");
 }

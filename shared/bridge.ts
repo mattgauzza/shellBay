@@ -180,6 +180,9 @@ export type Bay = {
   /** What one of them printed last. Null when it has ended. */
   says(pid: number, began: string): Promise<Says | null>
   stopProgram(p: Program): Promise<boolean>
+  /** Runs a command typed after "!" in a chat, in its folder. The key stops it. */
+  shellRun(key: string, cwd: string, command: string): Promise<{ out: string; code: number | null }>
+  shellStop(key: string): Promise<boolean>
   /** The web address of a port. Null when nothing answers there. */
   portAddress(host: string, port: number): Promise<string | null>
   /** Brings the window of an outside terminal forward. */

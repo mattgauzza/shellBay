@@ -1150,3 +1150,13 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .composer > footer .engine-menu button span { display: flex; white-space: normal; flex: 1; flex-direction: column }
 .composer > footer .engine-menu button small { color: var(--soft); font-size: 12px }
 .composer > footer .engine-menu .check { align-self: center; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8 }
+
+/* a command typed after "!", as in Claude Code's shell mode */
+.composer.shell > div:not(.suggest), .composer.shell > div:not(.suggest):focus-within { border-color: #f472b6 }
+.composer .shell-hint { margin: 4px 14px 0; color: #f472b6; font-size: 13px }
+.shell-run { margin: 10px 0; padding: 2px 0 2px 12px; border-left: 2px solid #f472b6 }
+.shell-run > p { margin: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; white-space: pre-wrap }
+.shell-run > p b { color: #f472b6; margin-right: 4px }
+.shell-run > p.running { color: var(--dim, #9aa); font-family: inherit }
+.shell-run > p.running button { margin-left: 8px }
+.shell-run pre { margin: 6px 0 0; padding: 8px 10px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--term); font-size: 12.5px; white-space: pre-wrap }

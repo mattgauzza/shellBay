@@ -8,6 +8,7 @@ import { Command, Steps } from './Steps.tsx'
 import { Find } from './Find.tsx'
 import { wholeFile } from './links.ts'
 import { quotesIn } from './attach.ts'
+import { shellParts } from './shellmode.ts'
 import { agentName } from './store.ts'
 import { usePins, useVoice } from './useMessage.ts'
 
@@ -234,8 +235,9 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
               {x.who === 'plan' && <h3>Plan</h3>}
               {/* its pictures together at the top. Where each was put, its tag stays in the words */}
               {!!x.pictures?.length && <div className="sent-pictures">{x.pictures.map((f, n) => <Picture key={n} file={f} onFile={onFile} />)}</div>}
-              {x.who === 'you' ? x.text && <Yours text={x.text} pictures={x.pictures} onFile={onFile} /> : written(x.text)}
-              {x.who === 'you' && x.printed && <pre className="ran-here">{x.printed}</pre>}
+              {x.who === 'you' && x.printed !== undefined && x.text.startsWith('!') ? <ShellRun command={x.text.slice(1)} out={x.printed} />
+                : <>{x.who === 'you' ? x.text && <Yours text={x.text} pictures={x.pictures} onFile={onFile} /> : written(x.text)}
+                  {x.who === 'you' && x.printed && <pre className="ran-here">{x.printed}</pre>}</>}
               <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
                 {rewind && x.who === 'you' && x.at > 0 && <button aria-label="Rewind" title="Go back to before this message: undo the file changes made after it, and start again from here in a new session. This one stays as it is" onClick={() => rewind(i)}>{REWIND}</button>}
                 {onFork && x.who === 'agent' && x.at > 0 && <button aria-label="Fork" title="Start a new session from this point. This one stays as it is" onClick={() => onFork(x.at)}>{FORK}</button>}
@@ -258,7 +260,15 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
 const MARK = /\s*\[Image #(\d+)\]\s*/
 /** Which of a message's pictures it shows where they were put, counted from 0. */
 export const placed = (text: string) => new Set([...text.matchAll(new RegExp(MARK, 'g'))].map((m) => Number(m[1]) - 1))
-function Yours({ text, pictures = [], onFile }: { text: string; pictures?: string[]; onFile?(f: string): void }) {
+/** A command typed after "!", with what it printed. */
+export function ShellRun({ command, out, onStop }: { command: string; out: string | null; onStop?(): void }) {
+  return <div className="shell-run"><p><b>!</b> {command}</p>{out === null ? <p className="running">Running{onStop && <button className="link" onClick={onStop}>Stop</button>}</p> : out && <pre>{out}</pre>}</div>
+}
+
+function Yours({ text: whole, pictures = [], onFile }: { text: string; pictures?: string[]; onFile?(f: string): void }) {
+  // commands run before it came with it
+  const parts = shellParts(whole), text = whole
+  if (parts.some((x) => 'command' in x)) return <>{parts.map((x, i) => 'command' in x ? <ShellRun key={i} command={x.command} out={x.out} /> : <Yours key={i} text={x.text} pictures={pictures} onFile={onFile} />)}</>
   const { said, quotes } = quotesIn(text), bits = said.split(MARK)
   return <>{said && <div className="asis">{bits.map((b, i) => (i % 2 ? <span key={i} className="tag picture-tag" title={pictures[Number(b) - 1] ? `Picture ${b}, shown at the top of the message` : undefined}>Image {b}</span> : b))}</div>}{quotes.map((q) => <blockquote key={q.tag} className="quoted"><b>{q.tag}</b><span>{q.text}</span></blockquote>)}</>
 }

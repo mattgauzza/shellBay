@@ -34,6 +34,19 @@ test('A chat with an engine streams its reply, holds or steers what is sent whil
         const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((x) => x.id === s.id)?.command ?? ''
         await until('the mode kept with the chat', () => kept.test(saved()), 10_000).catch(() => assert.fail(`${agent} kept ${saved()}`))
       }
+      // a command after "!" runs here, shows what it printed, and goes to the agent with the next message
+      if (agent === 'Claude') {
+        await p.eval(`const t=document.querySelector('.composer textarea');t.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'!Write-Output shell-ok');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+        await until('shell mode', () => p.eval(`return !!document.querySelector('.composer.shell') && /! for shell mode/.test(document.querySelector('.composer').innerText)`))
+        await p.key('Enter')
+        await until('what it printed', () => p.eval(`const r=[...document.querySelectorAll('.reading-view .shell-run')].at(-1);return !!r && /Write-Output shell-ok/.test(r.innerText) && /\\nshell-ok/.test(r.innerText)`), 30_000)
+        assert.doesNotMatch(told(), /shell-ok/, 'it waits for the next message')
+        assert.equal(await p.eval(`return !!document.querySelector('.composer.shell')`), false, 'the box is back to a message')
+        await send('fix that')
+        await until('it went with the message', () => /<bash-input>Write-Output shell-ok<\/bash-input>\\n<bash-stdout>shell-ok<\/bash-stdout>\\n\\nfix that/.test(told()))
+        await until('shown as a command and a message', async () => /fix that/.test(await page()) && !/bash-input/.test(await page()) && await p.eval(`return document.querySelectorAll('.reading-view .shell-run').length`) >= 1).catch(async () => assert.fail((await page()).slice(-600)))
+      }
+
       // a quoted tag goes whole with one backspace here too
       if (agent === 'Claude') {
         const box = () => p.eval(`return document.querySelector('.composer textarea').value`)
