@@ -43,3 +43,17 @@ export function Todo({ said, stale = false }: { said: Said; stale?: boolean }) {
     </section>
   )
 }
+
+/** A chat the agent offers to start for a side task: Matt starts it, or leaves it. */
+export function Offer({ said, onStart }: { said: Said; onStart?(title: string, prompt: string): Promise<void> }) {
+  const [state, setState] = useState<'' | 'starting' | 'started'>(''), [wrong, setWrong] = useState('')
+  const start = () => { setState('starting'); setWrong(''); onStart!(said.text, said.prompt ?? said.text).then(() => setState('started'), (e: Error) => { setState(''); setWrong(e.message) }) }
+  return (
+    <section className="offer" aria-label="Offered chat">
+      <p className="what">A new chat: <b>{said.text}</b></p>
+      {said.prompt && <p className="prompt">{said.prompt}</p>}
+      {onStart && <button onClick={start} disabled={state !== ''} title="Start a chat in this folder with this as its first message">{state === 'started' ? 'Started' : state === 'starting' ? 'Starting' : 'Start this chat'}</button>}
+      {wrong && <p role="alert">{wrong}</p>}
+    </section>
+  )
+}

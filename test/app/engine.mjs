@@ -249,6 +249,12 @@ test('A chat opens in its terminal and comes back, on the same chat', async () =
     await sleep(300)
     const tabs = await p.eval(`const v=document.querySelector('aside.files .views'),b=[...v.querySelectorAll('button[aria-pressed]')].map(x=>x.getBoundingClientRect());return {overlap:b.some((r,i)=>i&&r.left<b[i-1].right-0.5),cut:[...v.querySelectorAll('button[aria-pressed]')].some(x=>x.scrollWidth>x.clientWidth+1),scrolls:v.scrollWidth>v.clientWidth}`)
     assert.deepEqual(tabs, { overlap: false, cut: false, scrolls: true })
+    // the chosen tab is whole in view, the last one too
+    await p.eval(`const b=[...document.querySelectorAll('aside.files .views button[aria-pressed]')].at(-1);b.click()`)
+    await sleep(400)
+    await p.eval(`document.querySelector('aside.files').style.width='149px'`)
+    await sleep(400)
+    assert.equal(await p.eval(`const v=document.querySelector('aside.files .views'),b=v.querySelector('[aria-pressed=true]').getBoundingClientRect(),r=v.getBoundingClientRect();return b.left>=r.left-0.5&&b.right<=r.right+0.5`), true, 'the chosen tab is whole in view')
     await p.eval(`document.querySelector('aside.files').style.width=''`)
     await p.eval(`const b=[...document.querySelectorAll('aside.files button')].find(b=>b.innerText.trim()==='Open in terminal');if(!b)throw new Error('not in the side panel');b.click()`)
     await until('its terminal', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;if(!b)return false;let t='';for(let i=0;i<b.length;i++)t+=b.getLine(i)?.translateToString()??'';return /Pretend claude terminal/.test(t)`))

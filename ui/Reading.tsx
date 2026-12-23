@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import Markdown, { type Components } from 'react-markdown'
 import gfm from 'remark-gfm'
 import type { Change, Said } from '../shared/bridge.ts'
-import { ChangeCard, Summarized, Todo } from './Change.tsx'
+import { ChangeCard, Offer, Summarized, Todo } from './Change.tsx'
 import type { Session } from '../shared/types.ts'
 import { Command, Steps } from './Steps.tsx'
 import { Find } from './Find.tsx'
@@ -40,6 +40,8 @@ type Props = {
   onQuote?(text: string): void
   /** Starts a new session with a copy of the chat up to the message said at that time. */
   onFork?(at: number): void
+  /** Starts a chat the agent offered. */
+  onOffer?(title: string, prompt: string): Promise<void>
   /** Puts back what the agent changed in a file. Gives what went wrong, or null. */
   onUndo?(file: string, change: Change): Promise<string | null>
   /** Goes back to before one of your messages. */
@@ -113,7 +115,7 @@ function gathered(said: Said[]): (Said | Said[])[] {
 }
 
 /** A chat as a page to read. Nothing in it runs, and nothing is loaded from the internet. */
-export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, onFork, onQuote, onUndo, onRewind, tail, foot, pinPlan = false }: Props) {
+export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, onFork, onOffer, onQuote, onUndo, onRewind, tail, foot, pinPlan = false }: Props) {
   const { undone, add: addUndone } = useUndone(helper ? `${chatId} ${helper}` : chatId)
   const [last, setLast] = useState<Page | null>(null), [earlier, setEarlier] = useState<Page[]>([]), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [away, setAway] = useState(false)
   const { pins, turn, has } = usePins(helper ? `${chatId} ${helper}` : chatId), { reading, read } = useVoice()
@@ -227,7 +229,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
           {first > 0 && <button disabled={busy} onClick={() => void more()}>{busy ? 'Reading' : 'Show earlier'}</button>}
           {(none || (fresh && !last)) && !tail && <p>Nothing was said yet.</p>}
           {all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} onFile={onFile} onAll={(id) => bay.history('printed', { agent, chatId, helper, id })} /> : x.change ? <ChangeCard key={i} said={x} undone={undone.has(keyOf(x))} onUndo={undo && (() => undo(x))} onFile={onFile} />
-            : x.who === 'qa' ? <Answered key={i} said={x} /> : x.who === 'error' ? <p key={i} className="failed"><b>Error from {agentName({ agent })}</b>{x.text}</p> : x.who === 'cmd' ? <div key={i} className="went">{x.text}{x.printed && <pre>{x.printed}</pre>}</div> : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo && !pinned ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
+            : x.who === 'qa' ? <Answered key={i} said={x} /> : x.who === 'recap' ? <p key={i} className="recap">{x.text}</p> : x.who === 'offer' ? <Offer key={i} said={x} onStart={onOffer} /> : x.who === 'error' ? <p key={i} className="failed"><b>Error from {agentName({ agent })}</b>{x.text}</p> : x.who === 'cmd' ? <div key={i} className="went">{x.text}{x.printed && <pre>{x.printed}</pre>}</div> : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo && !pinned ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
             <details key={i} className="from"><summary>Message from <b>{x.from || 'another agent'}</b></summary>{written(x.text)}</details>
           ) : (
             <article key={i} className={x.who} aria-label={x.who === 'you' ? (helper ? 'Its task' : 'You') : x.who === 'plan' ? 'Plan' : agentName({ agent })}>

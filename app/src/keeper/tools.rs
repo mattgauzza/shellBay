@@ -13,6 +13,14 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": {
             "intro": { "type": "string", "description": "One sentence on what you are doing, such as \"I'm adding the command, then testing it.\"" },
             "items": { "type": "array", "items": { "type": "object", "properties": { "content": { "type": "string" }, "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] } }, "required": ["content", "status"] } } }, "required": ["items"] } },
+        { "name": "wrap_up", "description": "Ends a turn in which you did work with a short recap for the person you work for: what was done, and what is still pending, if anything. shellBay shows it as this chat's line in its list and in its notice. One or two sentences, plain words. Call it last, once per turn.",
+          "inputSchema": { "type": "object", "properties": { "recap": { "type": "string", "description": "Such as \"The report went out to the team. Nothing else is pending.\"" } }, "required": ["recap"] } },
+        { "name": "offer_chat", "description": "Offers the person you work for a new chat for a side task you noticed, instead of doing it now and leaving what they asked. They see it as a card with a button that starts the chat, in this folder, with your prompt. Use it rarely, for work that is real but separate.",
+          "inputSchema": { "type": "object", "properties": { "title": { "type": "string", "description": "A few words naming the task" }, "prompt": { "type": "string", "description": "The first message of the new chat: everything it needs to know, as it will not see this chat" } }, "required": ["title", "prompt"] } },
+        { "name": "read_chat", "description": "Reads the last messages of another chat in shellBay, found by its name as list_chats gives it: what the person asked it and what its agent answered. Use it to see what another chat did or decided before you write to it or build on its work.",
+          "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The other chat's name" }, "messages": { "type": "number", "description": "How many of its last messages, 10 unless you say, at most 40" } }, "required": ["name"] } },
+        { "name": "search_chats", "description": "Searches every past chat on this PC, Claude's and Codex's, open or closed, by their words. Use it to find where something was decided or done before, such as \"where did we set up the release script\". Gives each chat's name, folder, when, and the words around what matched.",
+          "inputSchema": { "type": "object", "properties": { "query": { "type": "string", "description": "Words to look for" } }, "required": ["query"] } },
         { "name": "leave_group", "description": "Takes this chat out of its group of chats, so it no longer gets what the group sends. Chats that message each other are a group. Use it when the person you work for tells you to leave.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "open_terminal", "description": "Opens a terminal in shellBay that runs a command, such as a dev server or a watcher, in this chat's folder unless you name another. The person sees it in their list, marked as opened by this chat, and can watch it, type in it or close it. Use it for programs that keep running, instead of starting them in your own shell. Read what it printed with read_terminal.",
           "inputSchema": { "type": "object", "properties": { "command": { "type": "string", "description": "What it runs, as typed in PowerShell" }, "name": { "type": "string", "description": "A short name for it in the list, such as \"Dev server\"" }, "folder": { "type": "string", "description": "Where it runs, when not this chat's folder" } }, "required": ["command"] } },
@@ -23,9 +31,17 @@ fn tools() -> Value {
 }
 
 /// Asks the keeper, as a window does.
-async fn ask(t: &str, mut args: Value) -> Result<Value, String> {
+/// The start of a long text, saying that the rest was cut.
+fn cut(text: &str, most: usize) -> String { if text.chars().count() <= most { text.to_owned() } else { format!("{}…", text.chars().take(most).collect::<String>()) } }
+
+async fn ask(t: &str, args: Value) -> Result<Value, String> { ask_at("", t, args).await }
+
+/// Asks shellBay's history, which keeps every chat's words.
+async fn ask_history(t: &str, args: Value) -> Result<Value, String> { ask_at("history", t, args).await }
+
+async fn ask_at(pipe: &str, t: &str, mut args: Value) -> Result<Value, String> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let peer = wire::connect(&home(), "", move |h| if let Heard::Said(_, v) = h { let _ = tx.send(v); }).await.map_err(|_| "shellBay is not running".to_string())?;
+    let peer = wire::connect(&home(), pipe, move |h| if let Heard::Said(_, v) = h { let _ = tx.send(v); }).await.map_err(|_| if pipe.is_empty() { "shellBay is not running".to_string() } else { "shellBay's history is not available right now".to_string() })?;
     args["t"] = t.into();
     args["re"] = 1.into();
     peer.send(&args);
@@ -57,8 +73,35 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
             let text = r["text"].as_str().unwrap_or("");
             Ok(format!("\"{}\", {}:\n{}", r["name"].as_str().unwrap_or(""), r["status"].as_str().unwrap_or(""), if text.trim().is_empty() { "It has printed nothing yet." } else { text }))
         }
-        // the chat shows it from the chat's own record of the call
+        // the chat shows these from the chat's own record of the call
         "update_plan" => Ok("The person can see your plan.".into()),
+        "offer_chat" => Ok("Offered. The person starts it if they want; carry on with what they asked.".into()),
+        "wrap_up" => { ask("recap", json!({ "from": from, "text": a["recap"] })).await?; Ok("The person sees your recap.".into()) }
+        "read_chat" => {
+            let name = a["name"].as_str().unwrap_or("").trim();
+            let list = ask("chats", json!({ "from": from })).await?;
+            let c = list.as_array().into_iter().flatten().find(|c| c["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))).ok_or(format!("No chat is called \"{name}\". list_chats gives their names."))?;
+            let agent = c["agent"].as_str().unwrap_or("");
+            if !["claude", "codex", "copilot"].contains(&agent) { return Err(format!("\"{name}\" is a terminal. Read it with read_terminal.")) }
+            let Some(chat) = c["chatId"].as_str() else { return Ok(format!("\"{name}\" has no messages yet.")) };
+            let page = ask_history("read", json!({ "agent": agent, "chatId": chat })).await?;
+            let most = a["messages"].as_u64().unwrap_or(10).clamp(1, 40) as usize;
+            let who = |w: &str| match w { "you" => "The person", "agent" => "Its agent", _ => "" };
+            let said: Vec<String> = page["said"].as_array().into_iter().flatten().filter(|x| !who(x["who"].as_str().unwrap_or("")).is_empty() && !x["text"].as_str().unwrap_or("").trim().is_empty())
+                .map(|x| format!("{}: {}", who(x["who"].as_str().unwrap_or("")), cut(x["text"].as_str().unwrap_or("").trim(), 2000))).collect();
+            Ok(if said.is_empty() { format!("\"{name}\" has no messages yet.") } else { format!("The last of \"{name}\", {}:\n\n{}", c["status"].as_str().unwrap_or(""), said[said.len().saturating_sub(most)..].join("\n\n")) })
+        }
+        "search_chats" => {
+            let query = a["query"].as_str().unwrap_or("").trim();
+            if query.is_empty() { return Err("Say what to look for".into()) }
+            let found = ask_history("search", json!({ "text": query, "limit": 10 })).await?;
+            let lines: Vec<String> = found.as_array().into_iter().flatten().map(|c| {
+                let days = c["at"].as_i64().map(|t| (crate::base::now() - t).max(0) / 86_400_000);
+                let when = match days { Some(0) => "today".to_owned(), Some(1) => "yesterday".to_owned(), Some(d) => format!("{d} days ago"), None => String::new() };
+                format!("\"{}\" ({}, in {}, {}): {}", c["title"].as_str().unwrap_or(""), c["agent"].as_str().unwrap_or(""), c["cwd"].as_str().unwrap_or(""), when, c["line"].as_str().unwrap_or("").trim())
+            }).collect();
+            Ok(if lines.is_empty() { format!("No chat has the words \"{query}\".") } else { lines.join("\n") })
+        }
         "leave_group" => { ask("leave-group", json!({ "from": from })).await?; Ok("This chat left its group.".into()) }
         "remove_from_group" => {
             let r = ask("remove-from-group", json!({ "from": from, "name": a["name"] })).await?;
@@ -102,7 +145,7 @@ fn it_says_what_it_offers_and_refuses_what_it_does_not_know() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let r = answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
     let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(names, ["list_chats", "send_message", "leave_group", "open_terminal", "read_terminal", "remove_from_group"]);
+    assert_eq!(names, ["list_chats", "send_message", "update_plan", "wrap_up", "offer_chat", "read_chat", "search_chats", "leave_group", "open_terminal", "read_terminal", "remove_from_group"]);
     assert!(answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
     assert_eq!(answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "id": 2, "method": "nope" })).unwrap()["error"]["code"], -32601);
     assert_eq!(answer(&rt, "", &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_chats" } })).unwrap()["result"]["isError"], true);

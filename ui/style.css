@@ -1205,3 +1205,9 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 
 /* the agent's line about its plan */
 .todo .intro { margin: 2px 0 8px; font-weight: 600; line-height: 1.45 }
+
+/* the agent's recap at the end of a turn, and a chat it offers to start */
+.reading-view .recap { margin: 6px 0 14px; padding-left: 10px; border-left: 2px solid var(--line); color: var(--soft) }
+.reading-view .offer { margin: 8px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px }
+.reading-view .offer .what { margin: 0 0 4px }
+.reading-view .offer .prompt { margin: 0 0 8px; color: var(--soft); font-size: 13px; white-space: pre-wrap; max-height: 7.5em; overflow: auto }

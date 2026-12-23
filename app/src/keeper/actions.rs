@@ -104,6 +104,14 @@ impl Keeper {
             "open-terminal" => return self.open_terminal(m),
             "read-terminal" => return self.read_terminal(m),
             "leave-group" => return self.leave_group(text(m, "from")),
+            "recap" => {
+                let (from, line) = (text(m, "from"), crate::base::text::clean_line(text(m, "text"), 200));
+                if self.session(from).is_none() { return refuse("Only a chat that shellBay runs can use these tools") }
+                if line.is_empty() { return refuse("The recap is empty") }
+                self.recaps.insert(from.to_owned(), line.clone());
+                self.change(from, true, |s| s.note = line);
+                return Ok(Value::Null)
+            }
             "remove-from-group" => return self.remove_from_group(text(m, "from"), text(m, "name")),
             "group-limit" => {
                 if let Some(n) = m["limit"].as_u64() { super::tell::set_group_limit(&self.home, n as u32).map_err(|e| Refused(e.to_string(), "refused"))?; self.group_limit = Some(n as u32) }

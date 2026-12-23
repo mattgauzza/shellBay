@@ -172,10 +172,14 @@ impl Keeper {
                 self.engine_status(id, false, Status::NeedsYou, |s| s.note = clean_line(&what, 200))
             }
             Event::Asked { .. } => if self.engine_now(id) == Some(Status::NeedsYou) { self.engine_status(id, false, Status::Working, |s| s.note.clear()) },
-            Event::TurnEnd { failed } => self.engine_status(id, true, Status::Done, |s| {
-                s.turns += 1;
-                (s.note, s.failed) = match failed { Some(why) => (clean_line(&why, 200), true), None => (clean_line(&last_said(&reply), 200), false) };
-            }),
+            Event::TurnEnd { failed } => {
+                // the agent's own recap says it better than its last words
+                let recap = self.recaps.remove(id);
+                self.engine_status(id, true, Status::Done, |s| {
+                    s.turns += 1;
+                    (s.note, s.failed) = match failed { Some(why) => (clean_line(&why, 200), true), None => (recap.unwrap_or_else(|| clean_line(&last_said(&reply), 200)), false) };
+                })
+            }
             // the window reads limits as Claude's status line gives them
             Event::Limits { v } => { let l = as_status_line(&v); if l.as_object().is_some_and(|o| !o.is_empty()) { self.change(id, false, |s| s.limits = Some(l)) } }
             _ => {}

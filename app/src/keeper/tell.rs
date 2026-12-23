@@ -44,7 +44,7 @@ impl Keeper {
     /// The other chats, for an agent that wants to send one a message.
     pub(super) fn chats(&self, from: &str) -> Answer {
         let mine = self.session(from).map(|s| s.group.clone()).unwrap_or_default();
-        Ok(json!(self.sessions.iter().filter(|s| s.id != from && (s.open || s.status == Status::Asleep)).map(|s| json!({ "name": s.title, "agent": s.agent, "status": s.status, "folder": s.cwd, "takesMessages": takes(s), "inGroup": !mine.is_empty() && s.group == mine })).collect::<Vec<_>>()))
+        Ok(json!(self.sessions.iter().filter(|s| s.id != from && (s.open || s.status == Status::Asleep)).map(|s| json!({ "name": s.title, "chatId": s.chat_id, "agent": s.agent, "status": s.status, "folder": s.cwd, "takesMessages": takes(s), "inGroup": !mine.is_empty() && s.group == mine })).collect::<Vec<_>>()))
     }
 
     /// The chats in a group that are still there.

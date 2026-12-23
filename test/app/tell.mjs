@@ -169,3 +169,56 @@ test('An agent opens a terminal in shellBay without asking, and reads what it pr
   } finally { app.killTree(); await endKeeper(home) }
 })
 
+test('An agent reads and searches other chats, gives a recap that becomes the chat\'s line, and can offer a new chat', async () => {
+  const home = newHome(), { claude, log } = engines(home)
+  // these read shellBay's history, which the other tests go without
+  const was = { ...process.env }
+  // only this test's chats, none of the PC's own
+  Object.assign(process.env, { SHELLBAY_HISTORY: '1', CLAUDE_CONFIG_DIR: path.join(home, 'c'), CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p') })
+  const app = await launch(home)
+  for (const k of ['SHELLBAY_HISTORY', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME']) if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]
+  try {
+    const p = await app.page(), q = JSON.stringify
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const told = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
+    const a = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+    await p.eval(`await bay.ask('rename',{id:${q(a.id)},title:'Alpha'})`)
+    const b = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+    await p.eval(`await bay.ask('rename',{id:${q(b.id)},title:'Beta'})`)
+    await until('both to start', () => (told().match(/--input-format/g) ?? []).length >= 2)
+    // Beta's chat as Claude keeps it: the stand-in engine writes none
+    const sessions = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions
+    await until('Beta to have a chat', () => sessions().find((s) => s.id === b.id)?.chatId)
+    const chat = sessions().find((s) => s.id === b.id).chatId, dir = path.join(home, 'c', 'projects', 'here')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, `${chat}.jsonl`), [
+      { type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), cwd: home, sessionId: chat, message: { role: 'user', content: 'hello from matt' } },
+      { type: 'assistant', uuid: 'a1', timestamp: new Date().toISOString(), cwd: home, sessionId: chat, message: { role: 'assistant', content: [{ type: 'text', text: 'Hello from the engine.' }] } },
+    ].map((l) => JSON.stringify(l)).join('\n') + '\n')
+    // the history reads a chat again when a turn of it ends
+    await p.eval(`await bay.say(${q(b.id)},'go on')`)
+    const use = (name, args) => new Promise((done, fail) => {
+      const tools = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_SESSION: a.id }, stdio: ['pipe', 'pipe', 'inherit'] })
+      readline.createInterface({ input: tools.stdout }).on('line', (l) => { tools.kill(); done(JSON.parse(l).result) })
+      tools.on('error', fail)
+      tools.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
+    })
+    // what another chat has been saying
+    let read
+    await until('what Beta said', async () => { read = await use('read_chat', { name: 'Beta' }); return /Hello from the engine/.test(read.content[0].text) && /hello from matt/.test(read.content[0].text) }, 20_000)
+    assert.equal((await use('read_chat', { name: 'Nobody' })).isError, true)
+    // and past chats, by their words
+    let found
+    await until('Beta found by its words', async () => { found = await use('search_chats', { query: 'hello from matt' }); return /Beta/.test(found.content[0].text) }, 30_000)
+    // a recap is the chat's line in the list
+    const recap = await use('wrap_up', { recap: 'The poster has the new command. Nothing else is pending.' })
+    assert.equal(recap.isError, false, recap.content[0].text)
+    const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((s) => s.id === a.id)
+    await until('the recap as its line', () => saved()?.note === 'The poster has the new command. Nothing else is pending.')
+    // an offer is for Matt to take or leave
+    const offer = await use('offer_chat', { title: 'Tab bar arrows', prompt: 'Make the tab bar scroll with arrows.' })
+    assert.equal(offer.isError, false, offer.content[0].text)
+    assert.match(offer.content[0].text, /offered/i)
+  } finally { app.killTree(); await endKeeper(home) }
+})
+
