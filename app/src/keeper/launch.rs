@@ -198,6 +198,18 @@ pub fn env_for(s: &Session, extra: Vec<(&'static str, String)>) -> Result<Env, S
 fn tools_program() -> String { env::current_exe().map(|p| p.display().to_string()).unwrap_or_default() }
 /// Claude's settings for shellBay's tools, as a file: PowerShell drops the double quotes of JSON given to a .cmd, as npm installs Claude.
 /// It is in the temp folder, as the install folder may not be writable, and is written again whenever a chat starts.
+/// A command with a setting chosen in the chat, such as a permission mode or a model, in place of the one it had, so the chat comes back with it.
+pub fn with_setting(command: &str, flag: &str, value: &str) -> String {
+    let short = match flag { "--model" => Some("-m"), _ => None };
+    let mut out = command.to_owned();
+    for f in std::iter::once(flag).chain(short) {
+        out = fancy_regex::Regex::new(&format!(r"\s{}(?:=|\s+)\S+", fancy_regex::escape(f))).unwrap().replace_all(&out, "").into_owned();
+    }
+    // a mode chosen later wins over skipping permissions
+    if flag == "--permission-mode" { out = out.split(' ').filter(|w| *w != "--dangerously-skip-permissions" && *w != "--allow-dangerously-skip-permissions").collect::<Vec<_>>().join(" ") }
+    format!("{} {flag} {value}", out.trim_end())
+}
+
 fn tools_config() -> Result<String, String> {
     use std::hash::{Hash, Hasher};
     let me = tools_program();
@@ -487,4 +499,14 @@ fn a_copy_of_a_chat_gets_an_id_of_its_own() {
     let id = p.chat.clone().unwrap();
     assert!(id != old && p.env.iter().any(|(k, v)| *k == "SHELLBAY_ARGS" && v.contains("--session-id") && v.contains(&id)));
     assert_eq!(of(&format!("claude --resume {old}")).chat, None, "one that is only continued keeps its own");
+}
+#[test]
+fn a_setting_chosen_in_the_chat_goes_into_its_command() {
+    // it comes back with it when the chat wakes or opens again
+    assert_eq!(with_setting("claude", "--permission-mode", "bypassPermissions"), "claude --permission-mode bypassPermissions");
+    assert_eq!(with_setting("claude --permission-mode plan --verbose", "--permission-mode", "acceptEdits"), "claude --verbose --permission-mode acceptEdits", "the one it had goes");
+    assert_eq!(with_setting("claude --permission-mode=plan", "--permission-mode", "default"), "claude --permission-mode default");
+    assert_eq!(with_setting("claude --dangerously-skip-permissions", "--permission-mode", "default"), "claude --permission-mode default", "a mode chosen later wins over skipping permissions");
+    assert_eq!(with_setting(r#"& "C:\x y\claude.cmd" --model opus"#, "--model", "sonnet"), r#"& "C:\x y\claude.cmd" --model sonnet"#);
+    assert_eq!(with_setting("claude -m opus", "--model", "sonnet"), "claude --model sonnet", "and its short name");
 }

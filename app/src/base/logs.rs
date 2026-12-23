@@ -54,7 +54,7 @@ fn heard(m: &Value) -> Option<(String, String)> {
 }
 
 /// A message another chat sent through shellBay: who sent it, and its words without what shellBay put around them.
-fn letter(text: &str) -> Option<(String, String)> {
+pub fn letter(text: &str) -> Option<(String, String)> {
     let (name, rest) = text.trim().strip_prefix("[Message from \"")?.split_once('"')?;
     let (_, body) = rest.split_once("]\n\n")?;
     let body = body.rsplit_once("\n\n[To answer, use shellBay").map_or(body, |b| b.0);

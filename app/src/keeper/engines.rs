@@ -28,6 +28,8 @@ pub struct EngineLive {
     pub run: u64, pub proc: Proc, talk: Talk,
     /// What a window that opens it later is shown. The latest choices and settings are kept apart, so they are never cut off.
     backlog: VecDeque<Event>, choices: Option<Event>, settings: Option<Event>,
+    /// The model, effort and mode last asked for in the chat, kept with it once the agent takes them.
+    wants: Option<(Option<String>, Option<String>, Option<String>)>,
     /// What was asked before it could take it.
     pub(super) queued: Vec<Ask>,
     /// What it has written in this turn.
@@ -68,7 +70,7 @@ impl Keeper {
                 if self.quitting || self.session(id).is_none() { proc.kill() } else {
                     for l in talk.opening() { proc.send(&l) }
                     let queued = first.into_iter().chain(self.told_early.remove(id).unwrap_or_default()).map(Ask::Say).collect();
-                    self.engines.insert(id.into(), EngineLive { run, proc, talk, backlog: VecDeque::new(), choices: None, settings: None, queued, reply: String::new(), closing: None });
+                    self.engines.insert(id.into(), EngineLive { run, proc, talk, backlog: VecDeque::new(), choices: None, settings: None, wants: None, queued, reply: String::new(), closing: None });
                     if chat.is_some() { self.change(id, true, |s| s.chat_id = chat) }
                     self.flush_queued(id);
                 }
@@ -123,7 +125,9 @@ impl Keeper {
         if !l.talk.ready() { return l.queued.push(a) }
         // a message that begins a turn names the chat and makes it one that can be continued, also the first one it was started with
         if let Ask::Say(t) = &a && self.session(id).is_some_and(|s| s.status != Status::Working) {
-            let (asked, title) = (request(t), clean_line(t, 80));
+            // one another chat sent is named by its words, without what shellBay put around them
+            let words = crate::base::logs::letter(t).map_or_else(|| t.clone(), |(_, w)| w);
+            let (asked, title) = (request(&words), clean_line(&words, 80));
             self.change(id, true, |s| { s.started = true; if !asked.is_empty() { s.asked = asked } if s.title_by == TitleBy::Default && !title.is_empty() { s.title = title } });
         }
         let Some(l) = self.engines.get_mut(id) else { return };
@@ -140,6 +144,8 @@ impl Keeper {
         match &e {
             Event::Choices { .. } => l.choices = Some(e.clone()),
             Event::Now { .. } => l.settings = Some(e.clone()),
+            // one it would not take is not kept
+            Event::Refused { .. } => { l.wants = None; l.backlog.push_back(e.clone()) }
             // one reply is one event for a window that comes later
             Event::Text { d } => { l.reply.push_str(d); if let Some(Event::Text { d: was }) = l.backlog.back_mut() { was.push_str(d) } else { l.backlog.push_back(e.clone()) } }
             Event::Limits { .. } => {}
@@ -148,7 +154,12 @@ impl Keeper {
         while l.backlog.len() > BACKLOG { l.backlog.pop_front(); }
         // what it wrote after its last step is its reply, the rest was said along the way
         if matches!(e, Event::Turn | Event::Step { .. }) { l.reply.clear() }
+        // what the chat chose, once the agent took it, goes into its command, so it starts with it when it wakes or opens again
+        let taken = if matches!(e, Event::Now { .. }) && matches!(l.talk, Talk::Claude(_)) { l.wants.take() } else { None };
         let reply = l.reply.clone();
+        if let Some((model, effort, mode)) = taken {
+            self.change(id, true, |s| for (flag, v) in [("--model", model), ("--effort", effort), ("--permission-mode", mode)] { if let Some(v) = v { s.command = launch::with_setting(&s.command, flag, &v) } });
+        }
         match e {
             Event::Turn => self.engine_status(id, true, Status::Working, |s| (s.note, s.failed) = (String::new(), false)),
             Event::Ask { tool, about, .. } => {
@@ -200,7 +211,11 @@ impl Keeper {
                 self.engine_ask(id, Ask::Answer { ask: text("ask").unwrap_or_default(), allow });
                 Ok(Value::Null)
             }
-            "set" => { self.engine_ask(id, Ask::Set { model: text("model"), effort: text("effort"), mode: text("mode") }); Ok(Value::Null) }
+            "set" => {
+                if let Some(l) = self.engines.get_mut(id) { l.wants = Some((text("model"), text("effort"), text("mode"))) }
+                self.engine_ask(id, Ask::Set { model: text("model"), effort: text("effort"), mode: text("mode") });
+                Ok(Value::Null)
+            }
             _ => { self.engine_ask(id, Ask::Stop); Ok(Value::Null) }
         })
     }

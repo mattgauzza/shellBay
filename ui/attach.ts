@@ -64,11 +64,24 @@ export function tagged(text: string, all: Attached[]): ({ text: string } | { fil
 }
 
 /** Backspace (back) or Delete at "at" next to or inside a tag takes the whole tag, and what it stands for. Null when the key is an ordinary one there. */
-export function cutTag(text: string, at: number, all: Attached[], back: boolean): { text: string; at: number; files: Attached[] } | null {
+/** Where an arrow key takes the caret when it would go into a tag: to the tag's other side. Null when it is not at a tag. */
+export function overTag(text: string, at: number, all: Attached[], left: boolean): number | null {
+  for (const m of text.matchAll(TAG)) {
+    const from = m.index, to = from + m[0].length
+    if (!all.some((a) => a.tag === m[0])) continue
+    if (left && at > from && at <= to) return from
+    if (!left && at >= from && at < to) return to
+  }
+  return null
+}
+export function cutTag(text: string, at: number, all: Attached[], back: boolean, word = false): { text: string; at: number; files: Attached[] } | null {
+  // a word at a time first passes the spaces between the caret and the tag, which go with it
+  const near = !word ? at : back ? text.slice(0, at).trimEnd().length : text.length - text.slice(at).trimStart().length
   for (const m of text.matchAll(TAG)) {
     const from = m.index, to = from + m[0].length, file = all.find((a) => a.tag === m[0])
-    if (!file || (back ? at <= from || at > to : at < from || at >= to)) continue
-    return { text: text.slice(0, from) + text.slice(to), at: from, files: all.filter((a) => a !== file) }
+    if (!file || (back ? near <= from || near > to : near < from || near >= to)) continue
+    const [cutFrom, cutTo] = back ? [from, Math.max(to, at)] : [Math.min(from, at), to]
+    return { text: text.slice(0, cutFrom) + text.slice(cutTo), at: cutFrom, files: all.filter((a) => a !== file) }
   }
   return null
 }

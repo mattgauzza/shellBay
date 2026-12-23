@@ -27,6 +27,26 @@ test('A chat with an engine streams its reply, holds or steers what is sent whil
       await send('hello')
       await until('its reply', async () => /Hello from the engine/.test(await page()))
 
+      // a permission mode chosen in the chat is kept, so it comes back when the chat wakes
+      if (agent === 'Claude') {
+        await p.eval(`await bay.set(${q(s.id)},{mode:'acceptEdits'})`)
+        const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((x) => x.id === s.id)?.command ?? ''
+        await until('the mode kept with the chat', () => / --permission-mode acceptEdits$/.test(saved()), 10_000)
+      }
+      // a quoted tag goes whole with one backspace here too
+      if (agent === 'Claude') {
+        const box = () => p.eval(`return document.querySelector('.composer textarea').value`)
+        await p.eval(`const a=[...document.querySelectorAll('.reading-view article.agent')].at(-1),r=document.createRange();r.selectNodeContents(a.querySelector('p'));getSelection().removeAllRanges();getSelection().addRange(r)`)
+        await until('the quote button', () => p.eval(`return !!document.querySelector('.quote-it')`))
+        await p.eval(`[...document.querySelectorAll('.quote-it button')].find((b)=>b.innerText.trim()==='Quote').click()`)
+        await until('the tag in the box', async () => (await box()) === '[quote 1] ')
+        await p.eval(`const t=document.querySelector('.composer textarea');t.focus();t.setSelectionRange(10,10)`)
+        await p.type('yes build that')
+        for (let i = 0; i < 15; i++) await p.key('Backspace')
+        assert.equal(await box(), '[quote 1]')
+        await p.key('Backspace'); await new Promise((r) => setTimeout(r, 80))
+        assert.equal(await box(), '', 'the whole tag goes with one backspace')
+      }
       // a command it answers itself shows its answer here, as there is no terminal to look in
       if (agent === 'Claude') {
         await send('/review')

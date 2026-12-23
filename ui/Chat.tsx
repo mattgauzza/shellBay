@@ -12,7 +12,7 @@ import { answer, answerMany, answerText, halt, onlyPictures, printedBy, say, tic
 import { stillLive, useEngine, type Engine, type Step } from './engine.ts'
 import { Approval, Questions } from './Approval.tsx'
 import { EngineMenus } from './EngineMenus.tsx'
-import { attach, attachQuote, stillIn, tagged, wordsOf, type Attached, cutTag } from './attach.ts'
+import { attach, attachQuote, stillIn, tagged, wordsOf, type Attached, cutTag, overTag } from './attach.ts'
 import { agentName, current } from './store.ts'
 import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
@@ -238,9 +238,14 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     // what Claude suggests to say next is written out, to be changed or sent
     if ((e.key === 'Tab' || e.key === 'ArrowRight') && !draft && now.suggestion && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setDraft(now.suggestion); setAt(now.suggestion.length); return }
     // a tag goes as a whole, with what it stands for
-    if ((e.key === 'Backspace' || e.key === 'Delete') && !e.shiftKey && !e.ctrlKey && !e.altKey && field.current!.selectionStart === field.current!.selectionEnd) {
-      const c = cutTag(draft, field.current!.selectionStart, files, e.key === 'Backspace')
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !e.altKey && field.current!.selectionStart === field.current!.selectionEnd) {
+      const c = cutTag(draft, field.current!.selectionStart, files, e.key === 'Backspace', e.ctrlKey)
       if (c) { e.preventDefault(); setDraft(c.text); setFiles(c.files); filesNow.current = c.files; setAt(c.at); goes.current = c.at; return }
+    }
+    // the arrows step over a tag as one thing
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.shiftKey && !e.ctrlKey && !e.altKey && field.current!.selectionStart === field.current!.selectionEnd) {
+      const to = overTag(draft, field.current!.selectionStart, files, e.key === 'ArrowLeft')
+      if (to !== null) { e.preventDefault(); field.current!.setSelectionRange(to, to); setAt(to); goes.current = to; return }
     }
     // arrow up on the first line brings back what you sent before, newest first. Arrow down on the last line goes forward again, and past the newest to what you were typing
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && field.current!.selectionStart === field.current!.selectionEnd) {
