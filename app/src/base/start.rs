@@ -13,21 +13,30 @@ pub fn copy_place(home: &Path) -> Option<PathBuf> {
     let made = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
     Some(home.join("keeper").join(format!("{}-{:x}-{made:x}", env!("CARGO_PKG_VERSION"), m.len())).join("shellbay-keeper.exe"))
 }
-pub fn own_copy(home: &Path) -> Option<PathBuf> {
-    let (file, me) = (copy_place(home)?, env::current_exe().ok()?);
+pub fn own_copy(home: &Path) -> Option<PathBuf> { copy_into(&env::current_exe().ok()?, &copy_place(home)?) }
+
+/// A copy being made by another start, which is left alone for this long.
+const MAKING: Duration = Duration::from_secs(60);
+
+/// Makes the keeper's copy of the program at `file`, or finds it made. Starts at the same moment each make their own and one wins, so none is left running the installed program.
+fn copy_into(me: &Path, file: &Path) -> Option<PathBuf> {
     let dir = file.parent()?;
+    let young = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < MAKING);
     for old in fs::read_dir(dir.parent()?).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p != dir) {
+        if old.extension().is_some_and(|e| e.to_string_lossy().starts_with("part")) && young(&old) { continue }
         // one that still runs cannot be removed, and stays whole
         if fs::remove_file(old.join("shellbay-keeper.exe")).is_ok() || !old.join("shellbay-keeper.exe").exists() { let _ = fs::remove_dir_all(old); }
     }
-    if file.exists() { return Some(file) }
-    let part = dir.with_extension("part");
+    if file.exists() { return Some(file.to_path_buf()) }
+    let part = dir.with_extension(format!("part{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
+    let made = (|| {
+        fs::create_dir_all(part.join("conpty")).ok()?;
+        for f in ["conpty.dll", "OpenConsole.exe"] { fs::copy(me.with_file_name("conpty").join(f), part.join("conpty").join(f)).ok()?; }
+        fs::copy(me, part.join("shellbay-keeper.exe")).ok()
+    })();
+    if made.is_some() { let _ = fs::rename(&part, dir); } // fails when another start got there first
     let _ = fs::remove_dir_all(&part);
-    fs::create_dir_all(part.join("conpty")).ok()?;
-    for f in ["conpty.dll", "OpenConsole.exe"] { fs::copy(me.with_file_name("conpty").join(f), part.join("conpty").join(f)).ok()?; }
-    fs::copy(&me, part.join("shellbay-keeper.exe")).ok()?;
-    let _ = fs::rename(&part, dir); // fails when another start got there first
-    file.exists().then_some(file)
+    file.exists().then(|| file.to_path_buf())
 }
 
 /// Ends this home's sessions and its keeper. The uninstaller does this first.
@@ -109,6 +118,20 @@ mod tests {
     fn the_version_a_keeper_runs_is_read_from_its_folder() {
         assert_eq!(copy_version(r"C:\h\keeper\0.2.6-131ba00-6b232c08\shellbay-keeper.exe"), Some("0.2.6".into()));
         assert_eq!(copy_version(r"M:\shellbay-rust\app\target\debug\shellbay.exe"), None, "one run from where it was built has no version to compare");
+    }
+    #[test]
+    fn starts_at_the_same_moment_all_get_the_copy() {
+        let at = std::env::temp_dir().join(format!("shellbay-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&at);
+        let program = at.join("program");
+        fs::create_dir_all(program.join("conpty")).unwrap();
+        fs::write(program.join("shellbay-app.exe"), vec![7u8; 8 << 20]).unwrap();
+        for f in ["conpty.dll", "OpenConsole.exe"] { fs::write(program.join("conpty").join(f), vec![1u8; 1 << 20]).unwrap(); }
+        let file = at.join("keeper").join("0.1.0-1-1").join("shellbay-keeper.exe");
+        let starts: Vec<_> = (0..8).map(|_| { let (me, file) = (program.join("shellbay-app.exe"), file.clone()); std::thread::spawn(move || copy_into(&me, &file)) }).collect();
+        for s in starts { assert_eq!(s.join().unwrap().as_deref(), Some(file.as_path())); }
+        assert_eq!(fs::read_dir(file.parent().unwrap().parent().unwrap()).unwrap().count(), 1, "no half-made copies left");
+        let _ = fs::remove_dir_all(&at);
     }
     #[test]
     fn versions_are_compared_by_number() {
