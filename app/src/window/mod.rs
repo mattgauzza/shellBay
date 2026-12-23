@@ -16,6 +16,7 @@ pub mod says;
 pub mod schedule;
 mod servers;
 mod shellrun;
+mod addons;
 mod talks;
 mod tray;
 mod update;
@@ -415,6 +416,8 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             slow(move || shellrun::run(&id, &cwd, &command).unwrap_or_else(|e| json!({ "out": e, "code": null }))).await
         }
         "shellStop" => slow(move || shellrun::stop(&id)).await,
+        "addons" => slow(addons::list).await,
+        "addonInstall" => slow(move || addons::install(&id).unwrap_or_else(|e| json!({ "error": e }))).await,
         "serverLook" => slow(move || servers::look(&id)).await,
         "cut" => slow(move || s.left.cut()).await,
         "dropCut" => slow(move || s.left.forget(&args[0].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect::<Vec<_>>())).await,

@@ -182,6 +182,9 @@ export type Bay = {
   stopProgram(p: Program): Promise<boolean>
   /** Runs a command typed after "!" in a chat, in its folder. The key stops it. */
   shellRun(key: string, cwd: string, command: string): Promise<{ out: string; code: number | null }>
+  /** shellBay's sister apps, and which agents have them. */
+  addons(): Promise<Addon[]>
+  addonInstall(id: Addon['id']): Promise<Addon[] | { error: string }>
   shellStop(key: string): Promise<boolean>
   /** The web address of a port. Null when nothing answers there. */
   portAddress(host: string, port: number): Promise<string | null>
@@ -301,3 +304,5 @@ export type Bay = {
 
 /** An agent installed with npm. */
 export type AgentUpdate = { agent: string; package: string; version: string; latest: string | null; busy: boolean }
+
+export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }

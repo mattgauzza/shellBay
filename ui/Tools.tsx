@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Tool } from '../shared/bridge.ts'
+import type { Addon, Tool } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Skeleton } from './Skeleton.tsx'
 import { agentName } from './store.ts'
@@ -20,6 +20,7 @@ export function Tools({ session: s }: { session: Session }) {
   const sorted = [...(list ?? [])].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.name.localeCompare(b.name))
   return (
     <div className="scroll connected-tools">
+      <Addons />
       <section>
         <h3>Connected tools</h3>
         <p>What {name} lists for this folder.{s.agent === 'codex' ? ' Codex does not check that each one connects.' : ''} A session that started before a change keeps the tools it started with.</p>
@@ -31,5 +32,41 @@ export function Tools({ session: s }: { session: Session }) {
         {sorted.some((t) => t.state === 'sign-in') && <p>To sign in to a tool, type /mcp in the chat.</p>}
       </section>
     </div>
+  )
+}
+
+/** shellBay's sister apps: what each gives the agents, and a button that puts it into Claude Code and Codex. */
+const ADDONS: Record<Addon['id'], { name: string; what: string; site: string }> = {
+  empirical: { name: 'Empirical', what: 'Memory across chats. Your agents remember decisions, fixes and what you prefer, from one chat to the next, in Claude and Codex alike.', site: 'https://empirical.gauzza.com/' },
+  gauzzadocs: { name: 'gauzzaDocs', what: 'Documents you work on together. Your agents write, edit and comment in a doc while you watch it change.', site: 'https://mattgauzza.github.io/gauzzaDocs/' },
+}
+const both = (a: Addon) => ['claude', 'codex'].every((x) => a.agents.includes(x))
+let known: Addon[] | null = null
+
+function Addons() {
+  const [list, setList] = useState<Addon[] | null>(known), [busy, setBusy] = useState(''), [wrong, setWrong] = useState('')
+  useEffect(() => { if (!known) void bay.addons().then((l) => { known = l; setList(l) }, () => setList([])) }, [])
+  const add = (id: Addon['id']) => {
+    setBusy(id); setWrong('')
+    void bay.addonInstall(id).then((r) => { if ('error' in r) setWrong(r.error); else { known = r; setList(r) } }, (e: Error) => setWrong(e.message)).finally(() => setBusy(''))
+  }
+  if (!list?.length) return null
+  return (
+    <section className="addons">
+      <h3>From the makers of shellBay</h3>
+      <div className="addon-list">{list.map((a) => {
+        const it = ADDONS[a.id]
+        return (
+          <div className="addon" key={a.id}>
+            <b>{it.name}</b>
+            <p>{it.what}</p>
+            {!a.there ? <button onClick={() => bay.openLink(it.site)} title={`Open ${it.name}'s site`}>Get {it.name}</button>
+              : both(a) ? <span className="state">In Claude and Codex. New chats have it.</span>
+              : <button disabled={!!busy} onClick={() => add(a.id)} title="Install it into Claude Code and Codex">{busy === a.id ? 'Adding' : 'Add to Claude and Codex'}</button>}
+          </div>
+        )
+      })}</div>
+      {wrong && <p role="alert">{wrong}</p>}
+    </section>
   )
 }

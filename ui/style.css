@@ -1211,3 +1211,10 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .reading-view .offer { margin: 8px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px }
 .reading-view .offer .what { margin: 0 0 4px }
 .reading-view .offer .prompt { margin: 0 0 8px; color: var(--soft); font-size: 13px; white-space: pre-wrap; max-height: 7.5em; overflow: auto }
+
+/* shellBay's sister apps in the Tools tab */
+.addons .addon-list { display: grid; gap: 10px; margin-bottom: 18px }
+.addons .addon { display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px }
+.addons .addon b { display: block }
+.addons .addon p { margin: 4px 0 8px; color: var(--soft); font-size: 13px; line-height: 1.45 }
+.addons .addon .state { display: block; font-size: 13px; color: var(--soft) }
