@@ -158,6 +158,12 @@ test('An agent opens a terminal in shellBay without asking, and reads what it pr
     await until('what it printed', async () => { read = await use('read_terminal', { name: 'Preview' }); return /server on 4173/.test(read.content[0].text) }, 20_000)
     assert.equal(read.isError, false)
     assert.equal((await use('read_terminal', { name: 'Nope' })).isError, true, 'one that is not there')
+    // the chat that opened it shows it in its side panel
+    await p.eval(`document.querySelector('[data-session=${q(a.id)}]').click()`)
+    await until('a tab for it', () => p.eval(`return [...document.querySelectorAll('aside.files .views button')].some(b=>b.innerText.trim()==='Preview')`))
+    await p.eval(`[...document.querySelectorAll('aside.files .views button')].find(b=>b.innerText.trim()==='Preview').click()`)
+    await until('what it prints there', () => p.eval(`return /server on 4173/.test(document.querySelector('aside.files .peek')?.innerText ?? '')`), 15_000)
+    assert.equal(await p.eval(`return [...document.querySelectorAll('aside.files .peek button')].map(b=>b.innerText.trim()).join(',')`), 'Open,Close')
     // a chat is not a terminal it can read
     assert.equal((await use('read_terminal', { name: 'Alpha' })).isError, true)
   } finally { app.killTree(); await endKeeper(home) }

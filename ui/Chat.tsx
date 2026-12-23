@@ -1,6 +1,8 @@
 import { Crab } from './Crab.tsx'
 import { modeWaits, type Doing } from './agentScreen.ts'
 import { FILE, whereAre } from './where.ts'
+import { keepOne } from './keep.ts'
+import { quoteToIdea, typedIn } from './ideas.ts'
 import { useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import type { Said } from '../shared/bridge.ts'
 import { lastTold, soFar, workingSince } from './turn.ts'
@@ -58,13 +60,6 @@ function keep(id: string, d: Draft) {
   clearTimeout(saving); saving = setTimeout(saveDrafts, 400)
 }
 /** A copy of a pasted or dropped file, where the agent can read it. */
-async function keepOne(f: File) {
-  if (f.size > 50 << 20) throw new Error(`${f.name} is larger than 50 MB. Use the plus button to choose it instead.`)
-  const b = new Uint8Array(await f.arrayBuffer())
-  let t = ''
-  for (let i = 0; i < b.length; i += 0x8000) t += String.fromCharCode(...b.subarray(i, i + 0x8000))
-  return bay.keepFile(f.name || 'picture.png', btoa(t))
-}
 const ADD = 'shellbay-add'
 /** Puts text into the message of a chat that is not on screen yet, such as one that is starting. */
 export const startWith = (id: string, text: string) => keep(id, { draft: text })
@@ -227,7 +222,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     filesNow.current = all; setFiles(all); put(`${tags.join(' ')} `)
   }
   /** Words picked in an earlier answer stand in the message as [quote N]. */
-  const quote = (text: string) => { const q = attachQuote(text, filesNow.current); filesNow.current = [...filesNow.current, q]; setFiles(filesNow.current); put(`${q.tag} `) }
+  const quote = (text: string) => { if (quoteToIdea(s.id, text)) return; const q = attachQuote(text, filesNow.current); filesNow.current = [...filesNow.current, q]; setFiles(filesNow.current); put(`${q.tag} `) }
   // in the order they were given, however long each one takes to keep
   const line = useRef(Promise.resolve()), inLine = (paths: () => Promise<string[]>) => { line.current = line.current.then(paths).then((l) => attachAll(l), (e: Error) => setWrong(e.message)) }
   const keepAll = (l: File[]) => inLine(async () => { const at = await whereAre(l); return at.length === l.length ? at : Promise.all(l.map(keepOne)) })
@@ -329,7 +324,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
           <button className="icon" aria-label="Add" title="Add files, commands and more" aria-expanded={!!hints.menu} onMouseDown={(e) => e.preventDefault()} onClick={() => { hints.open(hints.menu ? null : 'add'); field.current?.focus() }}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v10M3 8h10" /></svg></button>
           <div className="typed">
           <div className="marks" ref={marks} aria-hidden>{tagged(draft, files).map((x, i) => 'text' in x ? x.text : <mark key={i}><i>[</i>{x.file.tag.slice(1, -1)}<i>]</i></mark>)}{'\u200b'}</div>
-          <textarea ref={field} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { recall.current = null; setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
+          <textarea ref={field} onFocus={() => typedIn(s.id, null)} onScroll={(e) => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }} rows={1} value={draft} placeholder={hint} aria-label={`Message ${name}`} disabled={ended && !onWake} aria-autocomplete="list" aria-controls={hints.list ? 'suggest' : undefined} aria-activedescendant={hints.list?.length ? `suggest-${hints.mark}` : undefined} onSelect={(e) => setAt(e.currentTarget.selectionStart)} onChange={(e) => { recall.current = null; setDraft(e.target.value); setAt(e.target.selectionStart); setWrong(''); if (hints.menu) hints.open(null) }} onKeyDown={keys} onPaste={paste} />
           </div>
           {working && !draft.trim() && listens ? <button className="icon go" aria-label="Stop" title="Stop what it is doing (Esc)" onClick={stop}><svg viewBox="0 0 16 16" aria-hidden><rect x="4.500" y="4.500" width="7" height="7" rx="1.500" /></svg></button>
             : <button className="icon go" aria-label="Send" title={shell ? 'Run (Enter)' : 'Send (Enter)'} disabled={shell ? !command : !can} onClick={send}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 13V3.500M4 7.500l4-4 4 4" /></svg></button>}

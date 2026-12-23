@@ -10,7 +10,7 @@ import { partsOf } from './attach.ts'
 import { named } from './suggest.ts'
 
 /** A message to an agent that runs as an engine goes as data, with each file as its path. Claude and Codex read one sent while they work at their next step. */
-async function sayToEngine(s: Session, text: string, files: Attached[] = []): Promise<'queued' | 'stuck' | null> {
+export async function sayToEngine(s: Session, text: string, files: Attached[] = []): Promise<'queued' | 'stuck' | null> {
   const words = partsOf(text.replace(/\r\n?/g, '\n'), files, (p) => named(s.agent, p.replaceAll('\\', '/')), false).map((p) => ('text' in p ? p.text : '')).join('')
   const working = busyNow(s)
   try { await bay.say(s.id, words) } catch { return 'stuck' }

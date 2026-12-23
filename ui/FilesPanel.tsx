@@ -1,6 +1,9 @@
 import { FILE } from './where.ts'
 import { Tools } from './Tools.tsx'
 import { TabRow } from './TabRow.tsx'
+import { Ideas } from './Ideas.tsx'
+import { TerminalPeek } from './TerminalPeek.tsx'
+import { useIdeas } from './ideas.ts'
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { FileRow, Helper, Program, ShownFile } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
@@ -64,7 +67,7 @@ function useWidth(onClose: () => void) {
 }
 
 /** What the session on screen is working with. */
-export function FilesPanel({ session, account, files: { view, isNew, markOpened, waiting }, busy, programs, onPrograms, onProgram, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError, onTerminal }: { /** It shows the chat's own terminal. */ onTerminal(): void;  session: Session; /** Who a Claude chat is signed in as. Empty when that is not known. */ account: string; files: Files; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; onProgram(p: Program): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
+export function FilesPanel({ session, account, files: { view, isNew, markOpened, waiting }, busy, programs, onPrograms, onProgram, tab: wanted, onTab: turn, helpers, helper, onHelper, onClose, onReview, onError, onTerminal, opened = [], onOpen }: { /** It shows the chat's own terminal. */ onTerminal(): void; /** Terminals this chat opened. */ opened?: Session[]; onOpen?(id: string): void;  session: Session; /** Who a Claude chat is signed in as. Empty when that is not known. */ account: string; files: Files; busy: Busy | null; /** What runs by itself in its project. */ programs: Program[]; onPrograms(): void; onProgram(p: Program): void; tab: string; onTab(t: string): void; helpers: Helper[] | null; helper: string | null; onHelper(h: Helper): void; onClose(): void; onReview(): void; onError(text: string): void }) {
   const { id } = session, [menu, setMenu] = useState<MenuAt | null>(null)
   const [moving, setMoving] = useState(false)
   const terminal = () => { setMoving(true); toTerminal(session).then(onTerminal, (e: Error) => onError(e.message)).finally(() => setMoving(false)) }
@@ -95,6 +98,7 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
       </div>
     )
   }
+  const ideas = useIdeas(id)
   const tab = wanted === 'running' && !programs.length ? 'files' : wanted, agent = isAgent(session), working = helpers?.filter((h) => h.state === 'working').length
   return (
     <aside className="files" aria-label="Files" ref={panel} style={{ width }}>
@@ -104,8 +108,8 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
       {session.engine && session.endedAt === null && <button className="to-terminal" title="Show this chat in the agent's own terminal. It goes on with the same chat" disabled={moving} onClick={terminal}>{isWorking(session) ? 'Stop and open in terminal' : 'Open in terminal'}</button>}
-      <TabRow label="Show" now={tab}>{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(session.agent === 'claude' || session.agent === 'codex' ? [['tools', 'Tools']] : []), ...(programs.length ? [['running', `Running ${programs.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</TabRow>
-      {tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'tools' && (session.agent === 'claude' || session.agent === 'codex') ? <Tools session={session} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
+      <TabRow label="Show" now={tab}>{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(session.engine ? [['ideas', ideas.length ? `Ideas ${ideas.length}` : 'Ideas']] : []), ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(session.agent === 'claude' || session.agent === 'codex' ? [['tools', 'Tools']] : []), ...(programs.length ? [['running', `Running ${programs.length}`]] : []), ...(opened.length ? [['opened', opened.length === 1 ? opened[0].title : `Terminals ${opened.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</TabRow>
+      {tab === 'ideas' && session.engine ? <Ideas session={session} /> : tab === 'opened' && opened.length ? <TerminalPeek all={opened} onOpen={(x) => onOpen?.(x)} /> : tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'tools' && (session.agent === 'claude' || session.agent === 'codex') ? <Tools session={session} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
         {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}
         <div className="scroll">
           {agent && (

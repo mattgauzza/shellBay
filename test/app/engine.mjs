@@ -267,3 +267,52 @@ test('A chat opens in its terminal and comes back, on the same chat', async () =
     await until('the error', async () => /Claude stopped because of an error\s*Usage limit reached/.test(await p.text()))
   } finally { app.killTree(); await endKeeper(home) }
 })
+
+test('Ideas: messages built in the side panel are sent, or queued to go when the agent is free, and kept until then', async () => {
+  const home = newHome(), { claude, log } = engines(home)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    const told = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
+    const said = (text) => told().split('\n').filter((l) => l.startsWith('SAID') && l.includes(text)).length
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+    await p.eval(`document.querySelector('[data-session=${q(s.id)}]').click()`)
+    await until('the chat', () => p.eval(`return !!document.querySelector('.composer textarea:not([disabled])')`))
+    const button = (text, at = 'aside.files') => p.eval(`const b=[...document.querySelectorAll(${q(at + ' button')})].filter(b=>b.innerText.trim()===${q(text)}||b.ariaLabel===${q(text)}).at(-1);if(!b)throw new Error('no button '+${q(text)});b.click()`)
+    const ideas = () => p.eval(`return [...document.querySelectorAll('.ideas textarea')].map(t=>t.value)`)
+    const write = (i, text) => p.eval(`const t=document.querySelectorAll('.ideas textarea')[${i}];t.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${q(text)});t.dispatchEvent(new Event('input',{bubbles:true}))`)
+    const idea = (i, text) => p.eval(`const b=[...document.querySelectorAll('.ideas .idea')[${i}].querySelectorAll('button')].find(b=>b.innerText.trim()===${q(text)});if(!b)throw new Error('no '+${q(text)});b.click()`)
+
+    await until('the Ideas tab', () => p.eval(`return [...document.querySelectorAll('aside.files .views button')].some(b=>/^Ideas/.test(b.innerText))`))
+    await p.eval(`[...document.querySelectorAll('aside.files .views button')].find(b=>/^Ideas/.test(b.innerText)).click()`)
+    await button('New idea')
+    await write(0, 'send this now')
+    await idea(0, 'Send')
+    await until('it went', () => said('send this now') === 1)
+    await until('and left the list', async () => (await ideas()).length === 0)
+
+    // two lined up go one at a time, in order, when the agent is free
+    await button('New idea'); await write(0, 'first in line')
+    await button('New idea'); await write(1, 'second in line')
+    await until('the count on the tab', () => p.eval(`return [...document.querySelectorAll('aside.files .views button')].some(b=>b.innerText.trim()==='Ideas 2')`))
+    await idea(1, 'Queue')
+    await idea(0, 'Queue')
+    await until('both went', () => said('first in line') === 1 && said('second in line') === 1, 20_000)
+    const order = told().split('\n').filter((l) => /in line/.test(l) && l.startsWith('SAID'))
+    assert.match(order[0], /second in line/, 'the one queued first goes first')
+    assert.deepEqual(await ideas(), [])
+
+    // what is not sent yet is kept
+    await button('New idea'); await write(0, 'keep me for later')
+    await sleep(700)
+    await p.eval(`location.reload()`)
+    await until('the chat again', () => p.eval(`return !!document.querySelector('[data-session=${q(s.id)}]')`))
+    await p.eval(`document.querySelector('[data-session=${q(s.id)}]').click()`)
+    await until('the Ideas tab again', () => p.eval(`return [...document.querySelectorAll('aside.files .views button')].some(b=>b.innerText.trim()==='Ideas 1')`))
+    await p.eval(`[...document.querySelectorAll('aside.files .views button')].find(b=>/^Ideas/.test(b.innerText)).click()`)
+    await until('it kept', async () => (await ideas())[0] === 'keep me for later')
+    assert.equal(said('keep me for later'), 0)
+  } finally { app.killTree(); await endKeeper(home) }
+})
+

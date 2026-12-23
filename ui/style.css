@@ -1167,3 +1167,38 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .files .tab-row .views button { flex: none; white-space: nowrap }
 .files .tab-row > .turn { flex: none; align-self: center }
 
+
+/* Ideas: messages written for later in the side panel */
+.ideas { display: flex; flex-direction: column; gap: 10px; padding-top: 12px }
+.ideas > .none { margin: 0; color: var(--soft); font-size: 13px; line-height: 1.5 }
+.idea { border: 1px solid var(--line); border-radius: 10px; background: var(--card, var(--on)); }
+.idea.queued { border-color: var(--amber) }
+.idea.dragged { opacity: .5 }
+.idea > header { display: flex; align-items: center; gap: 6px; padding: 4px 6px 0 }
+.idea > header .grip { cursor: grab; width: 22px; height: 22px }
+.idea > header .grip path { stroke-width: 2.4; stroke-linecap: round }
+.idea > header .place { margin-left: auto; padding: 1px 8px; border-radius: 9px; background: var(--amber); color: #13202a; font-size: 12px; font-weight: 600 }
+.idea .ed { position: relative; display: grid }
+.idea .ed > pre, .idea .ed > textarea { grid-area: 1 / 1; margin: 0; padding: 4px 12px 8px; border: 0; font: inherit; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; letter-spacing: normal }
+.idea .ed > textarea { resize: none; overflow: hidden; background: transparent; color: transparent; caret-color: var(--text); outline: 0; min-height: 3em }
+.idea .ed > textarea::placeholder { color: var(--soft) }
+.idea .ed > pre { pointer-events: none; color: var(--text) }
+.idea .ed > pre .h { color: #f3c77a }
+.idea .ed > pre b { font-weight: inherit; color: #ffe0a3 }
+.idea .ed > pre code { font: inherit; color: #86d8d8 }
+.idea .ed > pre mark { background: var(--on); color: #8cc8f5; border-radius: 3px }
+.idea:focus-within { border-color: var(--edge) }
+.idea:focus-within.queued { border-color: var(--amber) }
+.idea .idea-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 6px; font-size: 13px }
+.idea .idea-files img { max-height: 64px; border-radius: 4px }
+.idea > p[role=alert] { margin: 0 12px 6px; color: #ff8f7d; font-size: 13px }
+.idea > footer { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px; border-top: 1px solid var(--line) }
+.idea > footer > span { flex: 1 }
+.idea > footer button { padding: 3px 10px; font-size: 13px; white-space: nowrap }
+.ideas .new-idea { align-self: flex-start }
+
+/* a terminal the chat opened, in its side panel */
+.peek { display: flex; flex-direction: column; gap: 8px; padding-top: 12px }
+.peek .what { margin: 0; color: var(--soft); font-size: 12.5px; font-family: var(--mono, ui-monospace, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.peek pre { flex: 1; min-height: 160px; max-height: 60vh; margin: 0; padding: 8px 10px; overflow: auto; border-radius: 6px; background: var(--term); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere }
+.peek .peek-buttons { display: flex; gap: 6px }
