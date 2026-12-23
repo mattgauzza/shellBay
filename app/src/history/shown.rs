@@ -6,10 +6,15 @@ use std::collections::HashMap;
 /// Longer texts are left out, so a page stays small. The file is still named.
 const MOST: usize = 100_000;
 
+/// A plan as shellBay's update_plan tool takes it: a line about the work, and its steps.
+fn plan_of(a: &Value) -> Value {
+    json!({ "who": "todo", "text": a["intro"].as_str().unwrap_or("").chars().take(400).collect::<String>(), "items": a["items"].as_array().into_iter().flatten().map(|t| json!({ "text": t["content"], "state": t["status"] })).collect::<Vec<_>>() })
+}
+
 /// A line that may hold one of them. Most lines are not parsed for it.
 pub fn may_show(agent: Agent, line: &str) -> bool {
     match agent {
-        Agent::Claude => line.contains("\"subtype\":\"local_command\"") || (line.contains("\"toolUseResult\"") && line.contains("\"answers\":{")) || line.contains("File created successfully") || line.contains("\"compact_boundary\"") || line.contains("\"isCompactSummary\":true") || (line.contains("\"tool_use\"") && ["\"Edit\"", "\"Write\"", "\"MultiEdit\"", "\"ExitPlanMode\"", "\"TodoWrite\""].iter().any(|n| line.contains(n))),
+        Agent::Claude => line.contains("\"subtype\":\"local_command\"") || (line.contains("\"toolUseResult\"") && line.contains("\"answers\":{")) || line.contains("File created successfully") || line.contains("\"compact_boundary\"") || line.contains("\"isCompactSummary\":true") || (line.contains("\"tool_use\"") && ["\"Edit\"", "\"Write\"", "\"MultiEdit\"", "\"ExitPlanMode\"", "\"TodoWrite\"", "__update_plan\""].iter().any(|n| line.contains(n))),
         Agent::Codex => line.contains("\"type\":\"error\"") || line.contains("\"type\":\"stream_error\"") || line.contains("\"type\":\"compacted\"") || line.contains("*** Begin Patch") || line.contains("update_plan"),
         Agent::Copilot => line.contains("\"tool.execution_start\""),
         _ => false,
@@ -74,6 +79,8 @@ pub fn add(agent: Agent, line: &str, out: &mut Vec<Value>, from: usize, files: &
                 let input = &b["input"];
                 match s(&b["name"]) {
                     "ExitPlanMode" if !s(&input["plan"]).trim().is_empty() => out.push(json!({ "who": "plan", "text": s(&input["plan"]).chars().take(MOST).collect::<String>(), "at": at })),
+                    // the plan tool shellBay gives its chats, and the one Claude's desktop app gives its own
+                    "mcp__shellbay__update_plan" | "mcp__ccd_turn__update_plan" => { let mut row = plan_of(input); row["at"] = at.into(); out.push(row) }
                     "TodoWrite" => out.push(json!({ "who": "todo", "text": "", "at": at, "items": input["todos"].as_array().into_iter().flatten().map(|t| json!({ "text": t["content"], "state": t["status"] })).collect::<Vec<_>>() })),
                     _ => {}
                 }
@@ -90,6 +97,10 @@ pub fn add(agent: Agent, line: &str, out: &mut Vec<Value>, from: usize, files: &
             // why it stopped, or that it is trying again
             if m["type"] == "event_msg" && (p["type"] == "error" || p["type"] == "stream_error") && !s(&p["message"]).is_empty() { return out.push(json!({ "who": "error", "text": s(&p["message"]).chars().take(2000).collect::<String>(), "at": at })) }
             let text = [s(&p["input"]), s(&p["arguments"])].into_iter().find(|t| !t.is_empty()).unwrap_or("");
+            if m["type"] == "event_msg" && p["type"] == "item_completed" && p["item"]["type"] == "McpToolCall" && p["item"]["server"] == "shellbay" && p["item"]["tool"] == "update_plan" {
+                let mut row = plan_of(&p["item"]["arguments"]); row["at"] = at.into();
+                return out.push(row);
+            }
             if p["name"] == "update_plan" && let Ok(a) = serde_json::from_str::<Value>(text) {
                 return out.push(json!({ "who": "todo", "text": "", "at": at, "items": a["plan"].as_array().into_iter().flatten().map(|t| json!({ "text": t["step"], "state": t["status"] })).collect::<Vec<_>>() }));
             }
@@ -225,6 +236,22 @@ mod tests {
             r#"{"type":"response_item","payload":{"type":"function_call","name":"update_plan","arguments":"{\"plan\":[{\"step\":\"Look\",\"status\":\"completed\"}]}"}}"#,
         ]);
         assert_eq!((&codex[0]["who"], &codex[1]["who"], &codex[1]["items"][0]["text"]), (&json!("mark"), &json!("todo"), &json!("Look")));
+    }
+
+    #[test]
+    fn a_plan_given_with_shellbays_tool_or_claude_desktops_shows_as_a_to_do_list() {
+        for tool in ["mcp__shellbay__update_plan", "mcp__ccd_turn__update_plan"] {
+            let line = format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"u","name":"{tool}","input":{{"intro":"I'm adding it, then testing it.","items":[{{"content":"Add it","status":"in_progress"}},{{"content":"Test it","status":"pending"}}]}}}}]}}}}"#);
+            let l = read(Agent::Claude, &[line.as_str()]);
+            assert_eq!(l.len(), 1, "{tool}");
+            assert_eq!((&l[0]["who"], &l[0]["text"]), (&json!("todo"), &json!("I'm adding it, then testing it.")));
+            assert_eq!(l[0]["items"], json!([{ "text": "Add it", "state": "in_progress" }, { "text": "Test it", "state": "pending" }]));
+        }
+        let codex = read(Agent::Codex, &[
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"McpToolCall","server":"shellbay","tool":"update_plan","arguments":{"intro":"Looking first.","items":[{"content":"Look","status":"completed"}]},"status":"completed"}}}"#,
+        ]);
+        assert_eq!(codex.len(), 1);
+        assert_eq!((&codex[0]["who"], &codex[0]["text"], &codex[0]["items"][0]["text"]), (&json!("todo"), &json!("Looking first."), &json!("Look")));
     }
 
     #[test]

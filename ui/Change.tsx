@@ -38,6 +38,7 @@ export function Todo({ said, stale = false }: { said: Said; stale?: boolean }) {
   return (
     <section className="todo" aria-label="To-do list">
       <h3>{stale ? 'To-do list from before your last message' : 'To-do list'} <span>{done} of {items.length} done</span></h3>
+      {said.text && <p className="intro">{said.text}</p>}
       <ul>{items.map((t, i) => <li key={i} className={t.state}><i aria-hidden />{t.text}<span className="vh">{t.state === 'completed' ? ', done' : t.state === 'in_progress' ? ', working on it' : ''}</span></li>)}</ul>
     </section>
   )

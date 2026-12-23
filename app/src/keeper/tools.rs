@@ -9,6 +9,10 @@ fn tools() -> Value {
         { "name": "list_chats", "description": "Lists the other chats open in shellBay on this PC: each one's name, its agent (Claude or Codex), what it is doing, its folder, and whether it can take a message.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "send_message", "description": "Sends a message to another chat in shellBay, found by its name as list_chats gives it. It arrives as if typed into that chat, saying it is from this one, and its agent can answer with this same tool. Use it to hand over work, ask what another agent found, or say what you changed. A chat that is working gets it when it is done.",
           "inputSchema": { "type": "object", "properties": { "to": { "type": "string", "description": "The other chat's name, or \"group\" for every other chat in this one's group" }, "message": { "type": "string", "description": "What to tell it" } }, "required": ["to", "message"] } },
+        { "name": "update_plan", "description": "Shows the person you work for your plan as a to-do list above their message box, so they can see what you are about to do. Use it when a request takes more than one step: before you start, with every step, then again each time a step starts or is done. Keep each step to a few words, and have one step in_progress at a time. Not for a one-step request.",
+          "inputSchema": { "type": "object", "properties": {
+            "intro": { "type": "string", "description": "One sentence on what you are doing, such as \"I'm adding the command, then testing it.\"" },
+            "items": { "type": "array", "items": { "type": "object", "properties": { "content": { "type": "string" }, "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] } }, "required": ["content", "status"] } } }, "required": ["items"] } },
         { "name": "leave_group", "description": "Takes this chat out of its group of chats, so it no longer gets what the group sends. Chats that message each other are a group. Use it when the person you work for tells you to leave.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "open_terminal", "description": "Opens a terminal in shellBay that runs a command, such as a dev server or a watcher, in this chat's folder unless you name another. The person sees it in their list, marked as opened by this chat, and can watch it, type in it or close it. Use it for programs that keep running, instead of starting them in your own shell. Read what it printed with read_terminal.",
           "inputSchema": { "type": "object", "properties": { "command": { "type": "string", "description": "What it runs, as typed in PowerShell" }, "name": { "type": "string", "description": "A short name for it in the list, such as \"Dev server\"" }, "folder": { "type": "string", "description": "Where it runs, when not this chat's folder" } }, "required": ["command"] } },
@@ -53,6 +57,8 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
             let text = r["text"].as_str().unwrap_or("");
             Ok(format!("\"{}\", {}:\n{}", r["name"].as_str().unwrap_or(""), r["status"].as_str().unwrap_or(""), if text.trim().is_empty() { "It has printed nothing yet." } else { text }))
         }
+        // the chat shows it from the chat's own record of the call
+        "update_plan" => Ok("The person can see your plan.".into()),
         "leave_group" => { ask("leave-group", json!({ "from": from })).await?; Ok("This chat left its group.".into()) }
         "remove_from_group" => {
             let r = ask("remove-from-group", json!({ "from": from, "name": a["name"] })).await?;
