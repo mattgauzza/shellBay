@@ -173,6 +173,7 @@ impl Keeper {
             }
             Event::Asked { .. } => if self.engine_now(id) == Some(Status::NeedsYou) { self.engine_status(id, false, Status::Working, |s| s.note.clear()) },
             Event::TurnEnd { failed } => self.engine_status(id, true, Status::Done, |s| {
+                s.turns += 1;
                 (s.note, s.failed) = match failed { Some(why) => (clean_line(&why, 200), true), None => (clean_line(&last_said(&reply), 200), false) };
             }),
             // the window reads limits as Claude's status line gives them

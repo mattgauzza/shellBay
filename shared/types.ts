@@ -64,6 +64,8 @@ export type Session = {
   held?: string[]
   /** For a terminal an agent opened: the session of the chat that opened it. */
   openedBy?: string
+  /** How many turns its engine has finished. */
+  turns?: number
 }
 
 export type Size = { cols: number; rows: number }

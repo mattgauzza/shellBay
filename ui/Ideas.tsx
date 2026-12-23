@@ -1,8 +1,8 @@
 // The Ideas tab of a chat's side panel: messages written for later, each in an editor that takes pictures, quotes and files as the message box does.
-import { useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import type { Session } from '../shared/types.ts'
 import { attach, cutTag, overTag, type Attached } from './attach.ts'
-import { addIdea, changeIdea, moveIdea, queueIdea, queuePlace, removeIdea, sendIdea, typedIn, useIdeas, type Idea } from './ideas.ts'
+import { addIdea, changeIdea, leftIdea, moveIdea, queueIdea, queuePlace, removeIdea, sendIdea, typedIn, useIdeas, type Idea } from './ideas.ts'
 import { pastedPaths, pathsOf } from './keep.ts'
 import { Picture } from './Reading.tsx'
 
@@ -12,16 +12,17 @@ const place = (n: number) => PLACES[n] ?? `${n + 1}th`
 /** The text as the editor shows it: tags, and Markdown's marks, in color. It lies under the text box and gives it its height. */
 function shown(text: string, files: Attached[]) {
   const tags = new Set(files.map((f) => f.tag))
-  return text.split('\n').map((line, i) => {
+  return text.split('\n').map((line, i, all) => {
     const heading = /^#{1,6}\s/.test(line)
     const bits = line.split(/(\[[^\]\n]+\]|`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((b, j) =>
       j % 2 === 0 ? b : tags.has(b) ? <mark key={j}>{b}</mark> : b.startsWith('`') ? <code key={j}>{b}</code> : b.startsWith('**') ? <b key={j}>{b}</b> : b)
-    return <span key={i} className={heading ? 'h' : undefined}>{bits}{'\n'}</span>
+    return <span key={i} className={heading ? 'h' : undefined}>{bits}{i < all.length - 1 ? '\n' : ''}</span>
   })
 }
 
 function IdeaBox({ s, idea, at, dragging, onDrag }: { s: Session; idea: Idea; at: number | null; dragging: string | null; onDrag(id: string | null): void }) {
   const box = useRef<HTMLTextAreaElement>(null), goes = useRef<number | null>(null), [wrong, setWrong] = useState('')
+  useEffect(() => () => leftIdea(idea.id), [idea.id])
   useLayoutEffect(() => { const to = goes.current; if (to !== null) { goes.current = null; box.current?.setSelectionRange(to, to) } })
   const change = (to: Partial<Idea>) => changeIdea(s.id, idea.id, to)
   /** Files stand in the idea as a tag each, where the caret is. */
@@ -64,10 +65,10 @@ function IdeaBox({ s, idea, at, dragging, onDrag }: { s: Session; idea: Idea; at
       <div className="ed">
         <pre aria-hidden>{shown(idea.text, idea.files)}{'\u200b'}</pre>
         <textarea ref={box} value={idea.text} rows={2} aria-label="Idea" placeholder="Write a message for later. Paste pictures, drop files" spellCheck
-          onChange={(e) => change({ text: e.target.value })} onFocus={() => typedIn(s.id, idea.id)} onKeyDown={keys} onPaste={paste} />
+          onChange={(e) => change({ text: e.target.value, wrong: undefined })} onFocus={() => typedIn(s.id, idea.id)} onKeyDown={keys} onPaste={paste} />
       </div>
       {files.length > 0 && <div className="idea-files">{files.map((f) => f.picture ? <Picture key={f.tag} file={f.path} onFile={(x) => bay.openFile(s.id, x)} /> : <button key={f.tag} className="link" title={f.path} onClick={() => bay.openFile(s.id, f.path)}>{f.tag} {f.path.split(/[\\/]/).pop()}</button>)}</div>}
-      {wrong && <p role="alert">{wrong}</p>}
+      {(wrong || idea.wrong) && <p role="alert">{wrong || idea.wrong}</p>}
       <footer>
         <button onClick={() => void bay.pickFiles(s.cwd).then(put, (x: Error) => setWrong(x.message))} title="Add files to this idea">Add files</button>
         <span />

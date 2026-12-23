@@ -12,23 +12,24 @@ export function TerminalPeek({ all, onOpen }: { /** The terminals the chat opene
     if (!t) return
     let off = false, timer: ReturnType<typeof setTimeout>
     const look = async () => {
-      const s = await bay.ask('screen', { id: t.id }).catch(() => null) as { rows?: { text: string }[] } | null
+      // not while the window is put away
+      const s = document.hidden ? null : await bay.ask('screen', { id: t.id }).catch(() => null) as { rows?: { text: string }[] } | null
       if (off) return
-      const next = (s?.rows ?? []).map((r) => r.text).join('\n').replace(/\s+$/, '')
-      setText((was) => (was === next ? was : next))
-      timer = setTimeout(look, EVERY_MS)
+      if (s?.rows) { const next = s.rows.map((r) => r.text).join('\n').replace(/\s+$/, ''); setText((was) => (was === next ? was : next)) }
+      if (t.status !== 'ended') timer = setTimeout(look, EVERY_MS)
     }
     void look()
     return () => { off = true; clearTimeout(timer) }
-  }, [t?.id])
-  // the newest lines are at the bottom
-  useEffect(() => { const b = box.current; if (b) b.scrollTop = b.scrollHeight }, [text])
+  }, [t?.id, t?.status === 'ended'])
+  // the newest lines are at the bottom, followed while Matt has not scrolled up
+  const follow = useRef(true)
+  useEffect(() => { const b = box.current; if (b && follow.current) b.scrollTop = b.scrollHeight }, [text])
   if (!t) return null
   return (
     <div className="scroll peek">
       {all.length > 1 && <select aria-label="Terminal" value={t.id} onChange={(e) => setChosen(e.target.value)}>{all.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select>}
       <p className="what" title={t.command}>{t.command}</p>
-      <pre ref={box}>{text || (t.status === 'ended' ? 'It has ended.' : 'Nothing printed yet.')}</pre>
+      <pre ref={box} onScroll={(e) => { const b = e.currentTarget; follow.current = b.scrollTop + b.clientHeight >= b.scrollHeight - 8 }}>{text || (t.status === 'ended' ? 'It has ended.' : 'Nothing printed yet.')}</pre>
       <div className="peek-buttons">
         <button onClick={() => onOpen(t.id)} title="Show it full size, where it can be typed in">Open</button>
         <button onClick={() => void bay.ask('close', { id: t.id })} title="Stop it and take it out of the list">Close</button>

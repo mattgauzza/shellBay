@@ -292,6 +292,21 @@ test('Ideas: messages built in the side panel are sent, or queued to go when the
     await until('it went', () => said('send this now') === 1)
     await until('and left the list', async () => (await ideas()).length === 0)
 
+    // tags are drawn no bolder than they are typed, so the caret stays on the text
+    await button('New idea'); await write(0, 'see [quote 1] here')
+    await p.eval(`const i=document.querySelectorAll('.ideas .idea')[0];i.querySelector('.ed > pre').innerHTML='see <mark>[quote 1]</mark> here'`)
+    assert.equal(await p.eval(`const i=document.querySelectorAll('.ideas .idea')[0];return getComputedStyle(i.querySelector('.ed > pre mark')).fontWeight===getComputedStyle(i.querySelector('textarea')).fontWeight`), true)
+    // a quote goes to the box when the idea typed in last is not on screen
+    await p.eval(`[...document.querySelectorAll('aside.files .views button')].find(b=>b.innerText.trim()==='Files').click()`)
+    await p.eval(`const t=[...document.querySelectorAll('.reading-view article.agent, .reading-view article.agent *')].filter(e=>/Hello from the engine/.test(e.innerText)).at(-1),r=document.createRange();r.selectNodeContents(t);getSelection().removeAllRanges();getSelection().addRange(r);document.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));document.dispatchEvent(new Event('selectionchange'))`)
+    await until('the quote button', () => p.eval(`return !![...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Quote')`))
+    await p.eval(`[...document.querySelectorAll('button')].find(b=>b.innerText.trim()==='Quote').click()`)
+    await until('the quote in the box', () => p.eval(`return /\\[quote/.test(document.querySelector('.composer textarea').value)`))
+    await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+    await p.eval(`[...document.querySelectorAll('aside.files .views button')].find(b=>/^Ideas/.test(b.innerText)).click()`)
+    await until('the idea again', async () => (await ideas()).length === 1)
+    await idea(0, 'Delete')
+
     // two lined up go one at a time, in order, when the agent is free
     await button('New idea'); await write(0, 'first in line')
     await button('New idea'); await write(1, 'second in line')

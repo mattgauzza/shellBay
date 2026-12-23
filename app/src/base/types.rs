@@ -98,6 +98,8 @@ pub struct Session {
     pub held: Vec<String>,
     /// For a terminal an agent opened: the chat that opened it.
     pub opened_by: String,
+    /// How many turns its engine has finished, so the window knows when a message it handed over has been answered.
+    pub turns: u32,
 }
 
 /// A program that served a port, as it was started.

@@ -1186,7 +1186,7 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .idea .ed > pre .h { color: #f3c77a }
 .idea .ed > pre b { font-weight: inherit; color: #ffe0a3 }
 .idea .ed > pre code { font: inherit; color: #86d8d8 }
-.idea .ed > pre mark { background: var(--on); color: #8cc8f5; border-radius: 3px }
+.idea .ed > pre mark { background: var(--on); color: #8cc8f5; border-radius: 3px; font-weight: inherit; padding: 0 }
 .idea:focus-within { border-color: var(--edge) }
 .idea:focus-within.queued { border-color: var(--amber) }
 .idea .idea-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 6px; font-size: 13px }

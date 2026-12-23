@@ -63,7 +63,7 @@ export function App({ info }: { info: Info }) {
   // a project with its own window is listed there and not here
   const sessions = useMemo(() => (alone ? everything : everything.filter((s) => (project ? projectKey(s) === project : !projects.includes(projectKey(s))))), [everything, projects])
   // queued ideas go from the main window only, so one is never sent twice
-  useIdeaQueue(alone ? [] : everything)
+  useIdeaQueue(alone || project ? [] : everything)
   /** A chat that is open in a terminal outside shellBay, and shown here as it grows. */
   const [watching, setWatching] = useState<RecentChat | null>(null)
   const [picked, setPickedOnly] = useState<string | null>(() => localStorage.getItem(pickedKey(info))), [page, setPage] = useState<Page | null>(null), [pages, setPages] = useState<Page[]>([])
