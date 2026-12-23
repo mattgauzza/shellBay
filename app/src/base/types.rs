@@ -92,6 +92,10 @@ pub struct Session {
     pub slept: Vec<Saved>,
     /// The last message each other chat sent it through shellBay, newest last.
     pub heard: Vec<Heard>,
+    /// The group of chats it talks with, the same for each of them. Empty when it is in none.
+    pub group: String,
+    /// Messages from its group that wait for Matt, who has not written to any of them for a while.
+    pub held: Vec<String>,
 }
 
 /// A program that served a port, as it was started.

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react'
-import { heardPairs, type Pair } from './pairs.ts'
+import { and, groupPairs, heardPairs, type Pair } from './pairs.ts'
 import type { Helper, Program, RecentChat } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { nested, took } from './Agents.tsx'
@@ -64,11 +64,21 @@ export function usePairs(sessions: Session[], outside: RecentChat[]) {
     return () => { off = true; clearTimeout(timer) }
   }, [key])
   // and those that sent each other messages through shellBay, Codex too
-  return useMemo(() => { const seen = new Set(pairs.map((p) => p.a + p.b)); return [...pairs, ...heardPairs(sessions).filter((p) => !seen.has(p.a + p.b))] }, [pairs, sessions])
+  // a group is drawn and named as one, so two chats in it are not a pair as well
+  return useMemo(() => {
+    const groups = groupPairs(sessions), grouped = (p: Pair) => groups.some((g) => g.members!.includes(p.a) && g.members!.includes(p.b))
+    const seen = new Set(pairs.map((p) => p.a + p.b))
+    return [...groups, ...[...pairs, ...heardPairs(sessions).filter((p) => !seen.has(p.a + p.b))].filter((p) => !grouped(p))]
+  }, [pairs, sessions])
 }
 
 /** Says in a row of the list who it talks with. */
 export function Talking({ chat, pairs, nameOf }: { chat: string | null; pairs: Pair[]; nameOf(chat: string): string | undefined }) {
+  const group = pairs.find((p) => chat && p.members?.includes(chat))
+  if (group) {
+    const names = group.members!.filter((m) => m !== chat).flatMap((m) => nameOf(m) ?? [])
+    return <span className="talk" title={group.said && `The last message:\n${group.said}`}>In a group with {and(names)}{group.held && ', waiting for you'}</span>
+  }
   const mine = pairs.filter((p) => chat && (p.a === chat || p.b === chat)), names = mine.flatMap((p) => nameOf(p.a === chat ? p.b : p.a) ?? [])
   if (!names.length) return null
   return <span className="talk" title={`The last message:\n${mine[0].said}`}>Talking with {names[0]}{names.length > 1 && ` and ${names.length - 1} more`}</span>
@@ -86,11 +96,12 @@ export function Links({ pairs, list }: { pairs: Pair[]; list: RefObject<HTMLElem
     const box = n.getBoundingClientRect(), rows = [...n.querySelectorAll<HTMLElement>('[data-chat]')]
     const dot = (chat: string) => { const r = rows.find((x) => x.dataset.chat === chat)?.querySelector('.dot')?.getBoundingClientRect(); return r && { x: r.left - box.left - 3, y: r.top - box.top + n.scrollTop + r.height / 2 } }
     const next = pairs.flatMap((p) => {
-      const ends = [dot(p.a), dot(p.b)].filter((e) => !!e).sort((a, b) => a.y - b.y)
-      return ends.length === 2 ? [{ p, top: ends[0], low: ends[1] }] : []
-    }).slice(0, LANES).map(({ p, top, low }, i) => {
+      const ends = (p.members ?? [p.a, p.b]).map(dot).filter((e) => !!e).sort((a, b) => a.y - b.y)
+      return ends.length >= 2 ? [{ p, top: ends[0], low: ends.at(-1)!, middle: ends.slice(1, -1) }] : []
+    }).slice(0, LANES).map(({ p, top, low, middle }, i) => {
       const x = 4 + i * 4, r = 6
-      return { key: p.a + p.b, now: p.now, d: `M${top.x} ${top.y}H${x + r}Q${x} ${top.y} ${x} ${top.y + r}V${low.y - r}Q${x} ${low.y} ${x + r} ${low.y}H${low.x}` }
+      // one line down the margin, with a branch to each chat in a group between the two ends
+      return { key: p.a + p.b, now: p.now, d: `M${top.x} ${top.y}H${x + r}Q${x} ${top.y} ${x} ${top.y + r}V${low.y - r}Q${x} ${low.y} ${x + r} ${low.y}H${low.x}` + middle.map((m) => `M${x} ${m.y}H${m.x}`).join('') }
     })
     if (JSON.stringify(next) !== JSON.stringify(lines)) setLines(next)
   })

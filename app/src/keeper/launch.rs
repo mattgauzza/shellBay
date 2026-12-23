@@ -243,7 +243,7 @@ pub fn engine_plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool
             // the permission menu offers bypass, which Claude refuses later unless it was started allowing it. It does not start in it
             if !command.contains("dangerously-skip-permissions") { e.push("--allow-dangerously-skip-permissions".into()) }
             // shellBay's tools, with which it finds the other chats and sends them messages. They ask no permission
-            e.extend(["--mcp-config".into(), tools_config()?, "--allowedTools".into(), "mcp__shellbay__list_chats,mcp__shellbay__send_message".into()]);
+            e.extend(["--mcp-config".into(), tools_config()?, "--allowedTools".into(), "mcp__shellbay__list_chats,mcp__shellbay__send_message,mcp__shellbay__leave_group,mcp__shellbay__remove_from_group".into()]);
             (command, e)
         }
         Agent::Codex => {
@@ -432,7 +432,7 @@ fn claude_runs_as_an_engine_with_its_own_flags() {
     let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&a[tools + 1]).unwrap()).unwrap();
     assert_eq!(config["mcpServers"]["shellbay"]["args"], serde_json::json!(["--tools"]));
     assert_eq!(config["mcpServers"]["shellbay"]["command"], std::env::current_exe().unwrap().display().to_string());
-    assert!(a.iter().any(|x| x == "mcp__shellbay__list_chats,mcp__shellbay__send_message"), "they need no permission each time");
+    assert!(a.iter().any(|x| x == "mcp__shellbay__list_chats,mcp__shellbay__send_message,mcp__shellbay__leave_group,mcp__shellbay__remove_from_group"), "they need no permission each time");
     assert_eq!(a[..12], ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio", "--resume"]);
     assert_eq!(a[12], "00000001-0000-4000-8000-000000000000");
     assert!(p.args.last().unwrap().contains("claude --model haiku --effort high @shellbay"));

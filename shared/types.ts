@@ -58,6 +58,10 @@ export type Session = {
   slept?: { command: string; folder: string; ports: number[] }[]
   /** The last message each other chat sent it through shellBay, newest last. */
   heard?: { from: string; at: number; said: string }[]
+  /** The group of chats it talks with, the same for each of them. Empty when it is in none. */
+  group?: string
+  /** Messages from its group that wait for Matt. */
+  held?: string[]
 }
 
 export type Size = { cols: number; rows: number }

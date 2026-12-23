@@ -59,7 +59,11 @@ impl Keeper {
         let (what, id) = (text(m, "t"), text(m, "id").to_owned());
         // what is sent to a session is something it does, which keeps it awake
         if matches!(what, "say" | "answer" | "set" | "stop" | "write") && !id.is_empty() { self.idle_since.insert(id.clone(), now()); }
-        if let Some(a) = self.engine_act(what, &id, m) { return a }
+        if let Some(a) = self.engine_act(what, &id, m) {
+            // Matt wrote to it, so its group goes on
+            if what == "say" && a.is_ok() { self.matt_wrote(&id) }
+            return a
+        }
         match what {
             "quit" => { self.quit(); return Ok(Value::Null) }
             // a newer version takes over once nothing would be cut off
@@ -97,6 +101,12 @@ impl Keeper {
             }
             "tell" => return self.tell_chat(m),
             "chats" => return self.chats(text(m, "from")),
+            "leave-group" => return self.leave_group(text(m, "from")),
+            "remove-from-group" => return self.remove_from_group(text(m, "from"), text(m, "name")),
+            "group-limit" => {
+                if let Some(n) = m["limit"].as_u64() { super::tell::set_group_limit(&self.home, n as u32).map_err(|e| Refused(e.to_string(), "refused"))? }
+                return Ok(json!({ "limit": super::tell::group_limit(&self.home) }))
+            }
             "sleep-after" => {
                 if let Some(n) = m["minutes"].as_i64() { super::sleep::set_minutes(&self.home, n).map_err(|e| Refused(e.to_string(), "refused"))?; self.sleep_setting = None }
                 return Ok(json!({ "minutes": super::sleep::minutes(&self.home) }))

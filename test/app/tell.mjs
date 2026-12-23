@@ -47,3 +47,70 @@ test('A Codex chat sends a Claude chat a message with shellBay\'s tools: it arri
     await until('the two joined again', () => again.eval(`return document.querySelectorAll('.links path').length`).then((n) => n === 1))
   } finally { app.killTree(); await endKeeper(home) }
 })
+
+test('Chats that message each other form one group: one can send to all of it, leave it or remove another, and it waits for Matt after too many messages', async () => {
+  const home = newHome(), { claude, log } = engines(home)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const told = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
+    const make = async (title) => { const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`); await p.eval(`await bay.ask('rename',{id:${q(s.id)},title:${q(title)}})`); return s }
+    const [a, b, c] = [await make('Alpha'), await make('Beta'), await make('Gamma')]
+    await until('all three to start', () => told().split('--input-format').length > 3)
+    // one of shellBay's tools, used by one chat
+    const use = (who, name, args) => new Promise((done, fail) => {
+      const tools = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_SESSION: who.id }, stdio: ['pipe', 'pipe', 'inherit'] })
+      readline.createInterface({ input: tools.stdout }).on('line', (l) => { const m = JSON.parse(l); tools.kill(); done(m.result) })
+      tools.on('error', fail)
+      tools.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
+    })
+    const saved = () => Object.fromEntries(JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.map((s) => [s.title, s]))
+    const said = (text) => told().split('\n').filter((l) => l.startsWith('SAID') && l.includes(text)).length
+
+    // it forms by itself
+    assert.equal((await use(a, 'send_message', { to: 'Beta', message: 'Start on the brushes' })).isError, false)
+    assert.equal((await use(c, 'send_message', { to: 'Alpha', message: 'I can take the canvas' })).isError, false)
+    await until('the three in one group', () => { const s = saved(); return !!s.Alpha.group && s.Alpha.group === s.Beta.group && s.Beta.group === s.Gamma.group }, 10_000)
+      .catch(() => assert.fail('groups ' + JSON.stringify(Object.values(saved()).map((s) => [s.title, s.group]))))
+
+    // one message to everyone else in it
+    const all = await use(b, 'send_message', { to: 'group', message: 'Brushes done, everyone' })
+    assert.equal(all.isError, false, all.content[0].text)
+    await until('both others got it', () => said('Brushes done, everyone') === 2)
+    assert.match(told(), /Message from \\"Beta\\" to the group/)
+
+    // the list shows them as one
+    await until('one line for the group', () => p.eval(`return document.querySelectorAll('.links path').length`).then((n) => n === 1))
+    await until('each row says so', () => p.eval(`return document.querySelectorAll('.talk').length`).then((n) => n === 3))
+    assert.match(await p.text(), /In a group with/)
+
+    // leaving, and removing another
+    assert.equal((await use(b, 'leave_group', {})).isError, false)
+    await until('Beta out', () => !saved().Beta.group && !!saved().Alpha.group)
+    assert.equal((await use(a, 'remove_from_group', { name: 'Beta' })).isError, true, 'one not in the group cannot be removed')
+    assert.equal((await use(a, 'remove_from_group', { name: 'Gamma' })).isError, false)
+    await until('the group ended with one left', () => !saved().Alpha.group && !saved().Gamma.group)
+    await until('Gamma told who removed it', () => /Alpha.{0,40}removed this chat from the group/.test(told()))
+    assert.equal((await use(a, 'send_message', { to: 'group', message: 'anyone?' })).isError, true, 'no group, nothing to send to')
+
+    // too many messages without Matt, and the next ones wait for him
+    assert.deepEqual(await p.eval(`return await bay.ask('group-limit',{})`), { limit: 10 })
+    await p.eval(`[...document.querySelectorAll('body button')].find(b=>!b.closest('[hidden]')&&(b.innerText.trim()==='Settings'||b.ariaLabel==='Settings')).click()`)
+    const limit = `document.querySelector('.settings:not([hidden]) select[aria-label="Let a group of chats talk on its own"]')`
+    await until('the group setting', () => p.eval(`return ${limit}?.value === '10'`))
+    await p.eval(`const s=${limit};Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'5');s.dispatchEvent(new Event('change',{bubbles:true}))`)
+    await until('it kept', () => p.eval(`return (await bay.ask('group-limit',{})).limit`).then((n) => n === 5))
+    await p.eval(`await bay.ask('group-limit',{limit:2})`)
+    await use(a, 'send_message', { to: 'Beta', message: 'one' })
+    await use(b, 'send_message', { to: 'Alpha', message: 'two' })
+    const third = await use(a, 'send_message', { to: 'Beta', message: 'three, held' })
+    assert.equal(third.isError, false)
+    assert.match(third.content[0].text, /Held/, JSON.stringify(saved().Beta.held) + ' ' + told().split('\n').filter((l) => l.startsWith('SAID')).slice(-4).join(' | '))
+    await until('kept for Beta', () => saved().Beta.held?.length === 1)
+    assert.equal(said('three, held'), 0)
+    await p.eval(`await bay.say(${q(a.id)},'keep going')`)
+    await until('it went once Matt wrote', () => said('three, held') === 1)
+    assert.equal(saved().Beta.held?.length ?? 0, 0)
+  } finally { app.killTree(); await endKeeper(home) }
+})

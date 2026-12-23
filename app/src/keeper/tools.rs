@@ -8,7 +8,9 @@ fn tools() -> Value {
     json!([
         { "name": "list_chats", "description": "Lists the other chats open in shellBay on this PC: each one's name, its agent (Claude or Codex), what it is doing, its folder, and whether it can take a message.", "inputSchema": { "type": "object", "properties": {} } },
         { "name": "send_message", "description": "Sends a message to another chat in shellBay, found by its name as list_chats gives it. It arrives as if typed into that chat, saying it is from this one, and its agent can answer with this same tool. Use it to hand over work, ask what another agent found, or say what you changed. A chat that is working gets it when it is done.",
-          "inputSchema": { "type": "object", "properties": { "to": { "type": "string", "description": "The other chat's name" }, "message": { "type": "string", "description": "What to tell it" } }, "required": ["to", "message"] } }
+          "inputSchema": { "type": "object", "properties": { "to": { "type": "string", "description": "The other chat's name, or \"group\" for every other chat in this one's group" }, "message": { "type": "string", "description": "What to tell it" } }, "required": ["to", "message"] } },
+        { "name": "leave_group", "description": "Takes this chat out of its group of chats, so it no longer gets what the group sends. Chats that message each other are a group. Use it when the person you work for tells you to leave.", "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "remove_from_group", "description": "Takes another chat out of this chat's group, and tells it so. Use it when the person you work for tells you to remove that chat.", "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The other chat's name" } }, "required": ["name"] } }
     ])
 }
 
@@ -30,12 +32,18 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
     match name {
         "list_chats" => {
             let list = ask("chats", json!({ "from": from })).await?;
-            let lines: Vec<String> = list.as_array().into_iter().flatten().map(|c| format!("\"{}\": {}, {}, in {}{}", c["name"].as_str().unwrap_or(""), c["agent"].as_str().unwrap_or(""), c["status"].as_str().unwrap_or(""), c["folder"].as_str().unwrap_or(""), if c["takesMessages"] == true { "" } else { ". It runs in its terminal and cannot take a message" })).collect();
+            let lines: Vec<String> = list.as_array().into_iter().flatten().map(|c| format!("\"{}\": {}, {}, in {}{}", c["name"].as_str().unwrap_or(""), c["agent"].as_str().unwrap_or(""), c["status"].as_str().unwrap_or(""), c["folder"].as_str().unwrap_or(""), if c["takesMessages"] == true { if c["inGroup"] == true { ". In this chat's group" } else { "" } } else { ". It runs in its terminal and cannot take a message" })).collect();
             Ok(if lines.is_empty() { "No other chats are open in shellBay.".into() } else { lines.join("\n") })
         }
         "send_message" => {
             let r = ask("tell", json!({ "from": from, "to": a["to"], "text": a["message"] })).await?;
-            Ok(format!("Sent to \"{}\". An answer arrives in this chat as a message.", r["to"].as_str().unwrap_or("")))
+            let to = r["to"].as_str().unwrap_or("");
+            Ok(if r["held"] == true { format!("Held for {to}: your group has sent {} messages without the person you work for. It goes when they write to one of you.", r["limit"]) } else { format!("Sent to {to}. An answer arrives in this chat as a message.") })
+        }
+        "leave_group" => { ask("leave-group", json!({ "from": from })).await?; Ok("This chat left its group.".into()) }
+        "remove_from_group" => {
+            let r = ask("remove-from-group", json!({ "from": from, "name": a["name"] })).await?;
+            Ok(format!("Took \"{}\" out of the group and told it so.", r["removed"].as_str().unwrap_or("")))
         }
         _ => Err(format!("shellBay has no tool called \"{name}\"")),
     }
@@ -74,7 +82,8 @@ pub fn run() {
 fn it_says_what_it_offers_and_refuses_what_it_does_not_know() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let r = answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
-    assert_eq!(r["result"]["tools"].as_array().unwrap().len(), 2);
+    let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["list_chats", "send_message", "leave_group", "remove_from_group"]);
     assert!(answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
     assert_eq!(answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "id": 2, "method": "nope" })).unwrap()["error"]["code"], -32601);
     assert_eq!(answer(&rt, "", &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_chats" } })).unwrap()["result"]["isError"], true);

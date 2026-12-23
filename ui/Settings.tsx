@@ -19,6 +19,7 @@ const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => 
 /** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
 const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.'], ['codex', 'Codex', 'shellBay asks it to continue.'], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.']] as const
 
+const GROUP: [number, string][] = [[5, 'Up to 5 messages'], [10, 'Up to 10 messages'], [20, 'Up to 20 messages'], [50, 'Up to 50 messages'], [0, 'Without a limit']]
 const SLEEP: [number, string][] = [[0, 'Never'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour'], [240, 'After 4 hours']]
 export function Settings({ hidden, info, fontSize, onFont, update, onStorage, onSupport, onRenew, onError }: Props) {
   // null in a copy that is not installed
@@ -29,6 +30,8 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
   // null until the keeper says, and when it is too old to know
   const [sleep, setSleep] = useState<number | null>(null)
   useEffect(() => { if (!hidden) void bay.ask('sleep-after', {}).then((r) => setSleep(r.minutes), () => setSleep(null)) }, [hidden])
+  const [group, setGroup] = useState<number | null>(null)
+  useEffect(() => { if (!hidden) void bay.ask('group-limit', {}).then((r) => setGroup(r.limit), () => setGroup(null)) }, [hidden])
   const { agents } = useStore(), [auto, setAuto] = useState<boolean | null>(null), [updating, setUpdating] = useState(''), [looking, setLooking] = useState(false)
   useEffect(() => { if (hidden) return; void bay.agentAuto().then(setAuto, () => {}); void bay.agentUpdates().then((list) => { if (!list.length) lookAgents() }, () => {}) }, [hidden])
   const lookAgents = () => { setLooking(true); void bay.agentUpdates(true).finally(() => setLooking(false)) }
@@ -61,6 +64,10 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
           <Line name="Put chats to sleep" why="A Claude or Codex chat that does nothing, with nothing using what it started, stops using memory. It comes back on the same chat, with its servers, when you open it or send it something."><select aria-label="Put chats to sleep" value={sleep ?? ''} disabled={sleep === null} onChange={(e) => void bay.ask('sleep-after', { minutes: +e.target.value }).then((r) => setSleep(r.minutes), (e) => onError(e?.message ?? 'The setting was not saved'))}>
             {sleep !== null && !SLEEP.some(([m]) => m === sleep) && <option value={sleep}>After {sleep} minutes</option>}
             {SLEEP.map(([m, name]) => <option key={m} value={m}>{name}</option>)}
+          </select></Line>
+          <Line name="Let a group of chats talk on its own" why="Chats that message each other are a group. After this many messages between them with none from you, the next ones wait until you write to one of them."><select aria-label="Let a group of chats talk on its own" value={group ?? ''} disabled={group === null} onChange={(e) => void bay.ask('group-limit', { limit: +e.target.value }).then((r) => setGroup(r.limit), onError)}>
+            {group !== null && !GROUP.some(([n]) => n === group) && <option value={group}>Up to {group} messages</option>}
+            {GROUP.map(([n, name]) => <option key={n} value={n}>{name}</option>)}
           </select></Line></div>
       </section>
       <section>

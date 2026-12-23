@@ -111,6 +111,8 @@ struct Keeper {
     restored: HashMap<String, Vec<(u32, u64)>>,
     /// Messages from other chats for one whose engine is still starting, handed to it once it has.
     told_early: HashMap<String, Vec<String>>,
+    /// How many messages the agents in each group sent each other since Matt last wrote to one of them.
+    group_runs: HashMap<String, u32>,
     /// When each session last did anything or was asked anything: it sleeps only after it has been still this long.
     idle_since: HashMap<String, i64>,
     /// The last screen of sessions that ended but are still in the list, so an error stays readable.
@@ -159,7 +161,7 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), group_runs: HashMap::new(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.engines.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
