@@ -18,9 +18,9 @@ pub fn ending(text: &str, most: usize) -> String {
 /// Runs one, and answers when it ends with what it printed and its exit code.
 pub fn run(key: &str, cwd: &str, command: &str) -> Result<Value, String> {
     let mut c = Command::new(crate::keeper::shell::powershell());
-    // what it prints comes as UTF-8, whatever the console's code page
-    c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; {command}")])
-        .current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000);
+    // what it prints comes as UTF-8, whatever the console's code page, and without the colors PowerShell 7 gives errors
+    c.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; if ($PSStyle) {{ $PSStyle.OutputRendering='PlainText' }}; {command}")])
+        .current_dir(cwd).env("NO_COLOR", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(0x0800_0000);
     let child = c.spawn().map_err(|e| format!("PowerShell did not start: {e}"))?;
     RUNNING.lock().unwrap().insert(key.to_owned(), child.id());
     let out = child.wait_with_output();
@@ -41,11 +41,15 @@ pub fn stop(key: &str) -> bool {
 
 #[test]
 fn a_command_runs_in_its_folder_and_says_what_it_printed() {
-    let dir = std::env::temp_dir();
+    // a folder of its own: Windows can give the temp folder by its short name, and PowerShell says its long one
+    let dir = std::env::temp_dir().join(format!("shellbay-run-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
     let r = run("t1", &dir.display().to_string(), "Write-Output (Get-Location).Path; Write-Error 'oops' 2>&1; exit 3").unwrap();
+    let _ = std::fs::remove_dir(&dir);
     assert_eq!(r["code"], 3);
     let out = r["out"].as_str().unwrap();
-    assert!(out.to_lowercase().contains(&dir.display().to_string().trim_end_matches('\\').to_lowercase()), "{out}");
+    assert!(out.contains(&format!("shellbay-run-{}", std::process::id())), "{out}");
     assert!(out.contains("oops"), "{out}");
+    assert!(!out.contains('\u{1b}'), "no color codes: {out}");
     assert_eq!(ending("abcdef", 3), "…\ndef");
 }
