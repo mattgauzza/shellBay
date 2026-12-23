@@ -17,6 +17,8 @@ pub struct Claude {
     ready: bool, busy: bool, stopping: bool,
     /// Whether it wrote since the turn began or since its last step, so a new message of its own starts a new paragraph.
     wrote: bool,
+    /// Whether text was streamed since its last whole message. A whole one with nothing streamed before it, as a command it answers itself sends, is shown as it is.
+    streamed: bool,
 }
 
 fn s(v: &Value) -> String { v.as_str().unwrap_or("").to_owned() }
@@ -85,14 +87,24 @@ impl Claude {
             "stream_event" => {
                 let (ev, d) = (&m["event"], &m["event"]["delta"]);
                 if ev["type"] == "content_block_start" && ev["content_block"]["type"] == "text" && self.wrote { out.push(Event::Text { d: "\n\n".into() }) }
-                if ev["type"] == "content_block_delta" && d["type"] == "text_delta" { self.wrote = true; out.push(Event::Text { d: s(&d["text"]) }) }
+                if ev["type"] == "content_block_delta" && d["type"] == "text_delta" { (self.wrote, self.streamed) = (true, true); out.push(Event::Text { d: s(&d["text"]) }) }
             }
-            "assistant" => for b in m["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_use") {
+            "assistant" => {
+              let blocks = m["message"]["content"].as_array().cloned().unwrap_or_default();
+              if !std::mem::take(&mut self.streamed) {
+                  for b in blocks.iter().filter(|b| b["type"] == "text" && !s(&b["text"]).is_empty()) {
+                      if self.wrote { out.push(Event::Text { d: "\n\n".into() }) }
+                      self.wrote = true;
+                      out.push(Event::Text { d: s(&b["text"]) });
+                  }
+              }
+              for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
                 let tool = s(&b["name"]);
                 self.wrote = false;
                 if tool == "TodoWrite" { out.push(Event::Plan { items: b["input"]["todos"].clone() }) }
                 out.push(Event::Step { n: s(&b["id"]), about: about(&tool, &b["input"]), tool });
-            },
+              }
+            }
             "user" => for b in m["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
                 let c = &b["content"];
                 let text = c.as_str().map(str::to_owned).unwrap_or_else(|| c.as_array().into_iter().flatten().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"));
@@ -124,7 +136,7 @@ impl Claude {
 
     pub fn ask(&mut self, a: Ask) -> (Vec<Event>, Vec<String>) {
         match a {
-            Ask::Say(text) => { (self.busy, self.wrote) = (true, false); (vec![Event::Turn], vec![json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()]) }
+            Ask::Say(text) => { (self.busy, self.wrote, self.streamed) = (true, false, false); (vec![Event::Turn], vec![json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()]) }
             Ask::Answer { ask, allow } => {
                 let Some((input, suggested)) = self.asks.remove(&ask) else { return (vec![], vec![]) };
                 let response = match allow {
@@ -175,6 +187,20 @@ mod tests {
         assert!(matches!(&e[4], Event::Ask { tool, always: true, .. } if tool == "Bash"));
         assert!(matches!(&e[5], Event::StepEnd { out, failed: false, .. } if out == "git version 2.47.0"));
         assert_eq!(e[7], Event::TurnEnd { failed: None });
+    }
+    #[test]
+    fn a_reply_that_comes_whole_shows_once() {
+        // a command it answers itself, such as /usage-credits, comes as a whole message with nothing streamed
+        let mut c = Claude::new();
+        c.ask(Ask::Say("/usage-credits".into()));
+        let whole = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Run /usage-credits in an interactive session."}]}}"#;
+        let text: String = c.heard(whole).0.into_iter().filter_map(|e| if let Event::Text { d } = e { Some(d) } else { None }).collect();
+        assert_eq!(text, "Run /usage-credits in an interactive session.");
+        // a streamed one is not shown again when the whole message follows
+        c.ask(Ask::Say("hi".into()));
+        let mut text = String::new();
+        for l in [delta("Hello."), r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hello."}]}}"#.into()] { for e in c.heard(&l).0 { if let Event::Text { d } = e { text += &d } } }
+        assert_eq!(text, "Hello.");
     }
     #[test]
     fn answering_always_sends_the_suggested_rule() {

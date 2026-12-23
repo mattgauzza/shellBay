@@ -32,6 +32,8 @@ async function claude(m) {
   // its limits come just before the end of a turn, as the real one's do
   const end = (error) => (out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.29, unifiedWindows: { five_hour: { utilization: 0.29, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'allowed' }, seven_day: { utilization: 0.12, resetsAt: Math.floor(Date.now() / 1000) + 86400, status: 'allowed' } } } }), out({ type: 'result', subtype: error ? 'error_during_execution' : 'success', is_error: !!error, result: error ?? 'done' }))
   out({ type: 'system', subtype: 'init', model: model ?? 'claude-fake-5', permissionMode: 'manual' })
+  // a command it answers itself comes as a whole message, with nothing streamed, as the real one's does
+  if (text.startsWith('/')) { out({ type: 'assistant', message: { content: [{ type: 'text', text: `There is nothing to ${text.slice(1)} yet.` }] } }); return end() }
   if (text.includes('quit')) { say('Starting.'); process.stderr.write('Error: the account has no credit left\n'); await sleep(200); process.exit(0) }
   if (text.includes('pause')) { await sleep(3000); say('Hello from the engine.'); return end() }
   if (text.includes('serve')) {

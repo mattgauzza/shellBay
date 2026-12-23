@@ -190,12 +190,24 @@ pub fn env_for(s: &Session, extra: Vec<(&'static str, String)>) -> Result<Env, S
         let dir = crate::base::home::homes().of_account(name).cloned().ok_or_else(|| format!("The Claude account \"{name}\" is not on this PC anymore"))?;
         env.insert("CLAUDE_CONFIG_DIR".into(), dir.display().to_string());
     }
-    env.extend(extra.into_iter().chain([("SHELLBAY_SESSION", s.id.clone()), ("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
+    env.extend(extra.into_iter().chain([("SHELLBAY_SESSION", s.id.clone()), ("SHELLBAY_HOME", crate::base::home::home().display().to_string()), ("TERM_PROGRAM", "shellBay".into()), ("COLORTERM", "truecolor".into())]).map(|(k, v)| (k.to_owned(), v)));
     Ok(env)
 }
 
 /// The program agents start for shellBay's tools: this one.
 fn tools_program() -> String { env::current_exe().map(|p| p.display().to_string()).unwrap_or_default() }
+/// Claude's settings for shellBay's tools, as a file: PowerShell drops the double quotes of JSON given to a .cmd, as npm installs Claude.
+/// It is in the temp folder, as the install folder may not be writable, and is written again whenever a chat starts.
+fn tools_config() -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    let me = tools_program();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    me.hash(&mut h);
+    let file = env::temp_dir().join(format!("shellbay-tools-{:x}.json", h.finish()));
+    let text = serde_json::json!({ "mcpServers": { "shellbay": { "command": me, "args": ["--tools"] } } }).to_string();
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(&text) { std::fs::write(&file, &text).map_err(|e| format!("shellBay could not write its tools' settings for Claude: {e}"))? }
+    Ok(file.display().to_string())
+}
 
 /// Claude and Codex as engines: shellBay sends them data and reads data back, with no terminal.
 pub const CLAUDE_ENGINE: [&str; 11] = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
@@ -219,7 +231,7 @@ pub fn engine_plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool
             // the permission menu offers bypass, which Claude refuses later unless it was started allowing it. It does not start in it
             if !command.contains("dangerously-skip-permissions") { e.push("--allow-dangerously-skip-permissions".into()) }
             // shellBay's tools, with which it finds the other chats and sends them messages. They ask no permission
-            e.extend(["--mcp-config".into(), serde_json::json!({ "mcpServers": { "shellbay": { "command": tools_program(), "args": ["--tools"] } } }).to_string(), "--allowedTools".into(), "mcp__shellbay__list_chats,mcp__shellbay__send_message".into()]);
+            e.extend(["--mcp-config".into(), tools_config()?, "--allowedTools".into(), "mcp__shellbay__list_chats,mcp__shellbay__send_message".into()]);
             (command, e)
         }
         Agent::Codex => {
@@ -235,8 +247,10 @@ pub fn engine_plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool
                 if w[i].starts_with("--config=") { run.push(w[i]) }
                 i += 1;
             }
-            let me = serde_json::to_string(&tools_program()).map_err(|e| e.to_string())?;
-            (run.join(" "), vec!["-c".into(), format!("mcp_servers.shellbay.command={me}"), "-c".into(), r#"mcp_servers.shellbay.args=["--tools"]"#.into(), "app-server".to_string()])
+            // TOML's single quotes, as PowerShell drops double quotes when Codex is a .cmd, as npm installs it. Codex passes on only the settings it is told to
+            let me = tools_program();
+            if me.contains('\'') { return Err("shellBay is in a folder whose name has a ' in it, which Codex cannot be told".into()) }
+            (run.join(" "), vec!["-c".into(), format!("mcp_servers.shellbay.command='{me}'"), "-c".into(), "mcp_servers.shellbay.args=['--tools']".into(), "-c".into(), "mcp_servers.shellbay.env_vars=['SHELLBAY_SESSION','SHELLBAY_HOME']".into(), "app-server".to_string()])
         }
         _ => return Err("Only Claude and Codex run as an engine".into()),
     };
@@ -401,7 +415,9 @@ fn claude_runs_as_an_engine_with_its_own_flags() {
     let a = shellbay_args(&p);
     assert!(a.contains(&"--allow-dangerously-skip-permissions".to_string()), "bypass can be chosen later, as the menu offers it");
     let tools = a.iter().position(|x| x == "--mcp-config").expect("shellBay's tools, so it can reach the other chats");
-    let config: serde_json::Value = serde_json::from_str(&a[tools + 1]).unwrap();
+    // a file, as PowerShell drops the double quotes of JSON when the agent is a .cmd, as npm installs it
+    assert!(a.iter().all(|x| !x.contains('"')), "nothing it is given has a double quote: {a:?}");
+    let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&a[tools + 1]).unwrap()).unwrap();
     assert_eq!(config["mcpServers"]["shellbay"]["args"], serde_json::json!(["--tools"]));
     assert_eq!(config["mcpServers"]["shellbay"]["command"], std::env::current_exe().unwrap().display().to_string());
     assert!(a.iter().any(|x| x == "mcp__shellbay__list_chats,mcp__shellbay__send_message"), "they need no permission each time");
@@ -416,8 +432,11 @@ fn codex_runs_as_its_app_server() {
     let p = engine_plan(Agent::Codex, "codex -m gpt-6.3-astra", None, false).unwrap();
     let a = shellbay_args(&p);
     assert_eq!(a.last().map(String::as_str), Some("app-server"));
-    let me = serde_json::to_string(&std::env::current_exe().unwrap().display().to_string()).unwrap();
-    assert_eq!(a[..4], ["-c".to_string(), format!("mcp_servers.shellbay.command={me}"), "-c".into(), r#"mcp_servers.shellbay.args=["--tools"]"#.into()], "shellBay's tools, so it can reach the other chats");
+    let me = std::env::current_exe().unwrap().display().to_string();
+    assert_eq!(a[..6], ["-c".to_string(), format!("mcp_servers.shellbay.command='{me}'"), "-c".into(), "mcp_servers.shellbay.args=['--tools']".into(), "-c".into(), "mcp_servers.shellbay.env_vars=['SHELLBAY_SESSION','SHELLBAY_HOME']".into()], "shellBay's tools, so it can reach the other chats");
+    assert!(a.iter().all(|x| !x.contains('"')), "nothing it is given has a double quote, which PowerShell drops for a .cmd: {a:?}");
+    // Codex gives the programs it starts only a few of its settings, so the tools are told which chat they are for
+    assert!(a.iter().any(|x| x.contains("SHELLBAY_SESSION")));
     assert_eq!(p.model.as_deref(), Some("gpt-6.3-astra"));
     assert!(p.args.last().unwrap().contains("codex @shellbay"), "its model goes with the thread, not the command");
 }
@@ -454,6 +473,8 @@ fn claudes_permission_modes_are_read_from_its_help() {
 fn an_engine_starts_under_its_account() {
     let s = Session { id: "s1".into(), agent: Agent::Claude, ..Session::default() };
     assert_eq!(env_for(&s, vec![]).unwrap()["SHELLBAY_SESSION"], "s1");
+    // its tools reach the keeper that started it, whichever folder that keeps its data in
+    assert_eq!(env_for(&s, vec![]).unwrap()["SHELLBAY_HOME"], crate::base::home::home().display().to_string());
     let gone = Session { account: Some("no-such-account-here".into()), ..s };
     assert!(env_for(&gone, vec![]).unwrap_err().contains("not on this PC anymore"), "an account that is gone stops it rather than using the usual one");
 }

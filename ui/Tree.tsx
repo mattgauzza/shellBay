@@ -77,10 +77,13 @@ export function Talking({ chat, pairs, nameOf }: { chat: string | null; pairs: P
 /** Lines in the margin of the list, from one row to the other. */
 export function Links({ pairs, list }: { pairs: Pair[]; list: RefObject<HTMLElement | null> }) {
   const [lines, setLines] = useState<{ key: string; d: string; now: boolean }[]>([]), [, again] = useState(0)
-  useEffect(() => { const o = new ResizeObserver(() => again((n) => n + 1)); o.observe(list.current!); return () => o.disconnect() }, [])
+  // the list is not there yet when it first appears with these lines in it, so they are drawn once it is
+  useEffect(() => { const n = list.current; if (!n) return; const o = new ResizeObserver(() => again((k) => k + 1)); o.observe(n); again((k) => k + 1); return () => o.disconnect() }, [])
   // the rows move with everything that changes in the list
   useLayoutEffect(() => {
-    const n = list.current!, box = n.getBoundingClientRect(), rows = [...n.querySelectorAll<HTMLElement>('[data-chat]')]
+    const n = list.current
+    if (!n) return
+    const box = n.getBoundingClientRect(), rows = [...n.querySelectorAll<HTMLElement>('[data-chat]')]
     const dot = (chat: string) => { const r = rows.find((x) => x.dataset.chat === chat)?.querySelector('.dot')?.getBoundingClientRect(); return r && { x: r.left - box.left - 3, y: r.top - box.top + n.scrollTop + r.height / 2 } }
     const next = pairs.flatMap((p) => {
       const ends = [dot(p.a), dot(p.b)].filter((e) => !!e).sort((a, b) => a.y - b.y)

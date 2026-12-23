@@ -19,6 +19,8 @@ pub fn page(db: &Connection, copies: &Copies, agent: Agent, chat: &str, upto: Op
         let size = f.metadata()?.len();
         return back(agent, upto.unwrap_or(size).min(size), |from, to| { let mut b = vec![]; f.seek(SeekFrom::Start(from))?; f.by_ref().take(to - from).read_to_end(&mut b)?; Ok(b) });
     }
+    // a chat never seen, with no file yet, is one its agent has not written to yet
+    if known.is_none() { return Ok(json!({ "said": [], "from": 0 })) }
     let Some((_, size)) = known.filter(|k| k.1 > 0) else { return Err("The text of this chat is gone. Its agent deleted it, and shellBay has no copy.".into()) };
     let mut all = vec![];
     zstd::Decoder::new(File::open(copies.path(agent.name(), chat)?)?.take(size as u64))?.take(MOST_COPY).read_to_end(&mut all)?;
@@ -231,4 +233,16 @@ fn a_picture_stays_where_you_put_it_in_your_message() {
     ].join("\n");
     let said = said_in(Agent::Claude, &log);
     assert_eq!(said.iter().map(|x| (x["text"].as_str().unwrap_or(""), x["picture"].as_str().unwrap_or(""))).collect::<Vec<_>>(), [("is this [Image #1] promising?", ""), ("", "C:\\pics\\bed.png")]);
+}
+
+#[test]
+fn a_chat_whose_agent_has_written_nothing_yet_reads_as_empty() {
+    let dir = std::env::temp_dir().join(format!("shellbay-reading-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (db, _) = super::db::open_db(&dir.join("history.db")).unwrap();
+    let copies = Copies { dir: dir.join("copies"), claudes: vec![] };
+    // a new chat: no file yet, and never seen
+    let p = page(&db, &copies, Agent::Claude, "7f3c0a52-0000-4000-8000-00000000abcd", None).expect("not an error");
+    assert_eq!(p["said"], json!([]));
+    std::fs::remove_dir_all(&dir).ok();
 }

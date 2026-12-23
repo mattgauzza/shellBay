@@ -118,6 +118,12 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     for (const k of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown']) { await p.key(k); await sleep(60); steps.push(await field()) }
     assert.deepEqual(steps.map((t) => t.replace(/\s+/g, ' ')), [yours.at(-1), yours.at(-2), yours.at(-1), 'not sent yet'].map((t) => t.replace(/\s+/g, ' ')))
     await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
+    // on the second row of a message that wraps, arrow up moves up a row in it and does not bring back an old one
+    const long = 'a message long enough that it wraps onto a second row in the box, '.repeat(3).trim()
+    await p.type(long)
+    await p.key('ArrowUp'); await sleep(60)
+    assert.equal(await field(), long, 'still what you were typing')
+    await p.eval(`const t=document.querySelector('.composer textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'');t.dispatchEvent(new Event('input',{bubbles:true}))`)
 
     // text left in its box from the terminal stops a message, and the chat says what it is and can clear it
     await p.eval(`window.shellbayTerminal.paste('half typed')`)

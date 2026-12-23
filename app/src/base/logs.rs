@@ -106,6 +106,28 @@ impl Said {
     fn cwd(&mut self, v: &Value) { if !s(v).is_empty() { self.out.push(Fact::Cwd(s(v).into())) } }
 }
 
+/// Pictures shellBay attached to a message for a chat with no terminal go as their paths, which Claude reads with an @ before them.
+/// Each reads as a picture where it was put, as a picture pasted in a terminal does.
+fn attached_pictures(text: &str) -> (String, Vec<String>) {
+    let (mut out, mut pictures, mut from) = (String::new(), vec![], 0);
+    for c in re!(r#"@?"([^"\n]*[\\/]attached[\\/][^"\n]+\.(?i:png|jpe?g|gif|webp|bmp))"\s*"#).captures_iter(text).flatten() {
+        let whole = c.get(0).unwrap();
+        out.push_str(&text[from..whole.start()]);
+        pictures.push(c[1].to_owned());
+        out.push_str(&format!("[Image #{}] ", pictures.len()));
+        from = whole.end();
+    }
+    out.push_str(&text[from..]);
+    (out.trim().to_owned(), pictures)
+}
+impl Said {
+    fn say_with_pictures(&mut self, text: &str) {
+        let (text, pictures) = attached_pictures(text);
+        self.say(Who::You, &text);
+        let at = self.at;
+        for path in pictures { self.out.push(Fact::Picture { path, at }) }
+    }
+}
 fn claude(m: &Value, o: &mut Said) {
     let kind = s(&m["type"]);
     for (k, name, own) in [("ai-title", "aiTitle", false), ("custom-title", "customTitle", true)] { if kind == k && !s(&m[name]).is_empty() { o.out.push(Fact::Title { text: s(&m[name]).into(), own }) } }
@@ -124,7 +146,7 @@ fn claude(m: &Value, o: &mut Said) {
     if kind == "user" {
         if m["isSidechain"] == true { return }
         let text = if !s(content).is_empty() { typed(s(content)) } else { list(content).iter().filter(|b| b["type"] == "text").map(|b| typed(s(&b["text"]))).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n") };
-        return o.say(Who::You, &text);
+        return o.say_with_pictures(&text);
     }
     for b in list(content) {
         if b["type"] == "text" { o.say(Who::Agent, s(&b["text"])) }
@@ -144,7 +166,7 @@ fn codex(m: &Value, o: &mut Said) {
         "message" => {
             let texts = list(&p["content"]).iter().map(|c| s(&c["text"]));
             if p["role"] == "user" {
-                o.say(Who::You, &texts.clone().map(typed).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"));
+                o.say_with_pictures(&texts.clone().map(typed).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"));
                 let at = o.at;
                 for t in texts { if let Ok(Some(c)) = re!(r#"^<image name=\[Image #\d+\] path="([^"]+)">$"#).captures(t) { o.out.push(Fact::Picture { path: c[1].into(), at }) } }
             }
@@ -213,6 +235,13 @@ mod tests {
         let facts = lines_of(Agent::Claude, queued);
         assert!(facts.iter().any(|f| matches!(f, Fact::Said { who: Who::You, text, .. } if text.contains("see this texture") && text.contains("ours is random"))), "its words");
         assert_eq!(facts.iter().filter_map(|f| match f { Fact::Picture { path, .. } => Some(path.as_str()), _ => None }).collect::<Vec<_>>(), ["C:\\a\\1.png", "C:\\a\\2.png"], "its pictures");
+        // a picture shellBay attached to a message for a chat with no terminal goes as its path: it reads as a picture, in its place
+        let pasted = r#"{"type":"user","message":{"role":"user","content":"@\"C:/Users/s/AppData/Local/shellBay data/attached/17-image.png\"  it paints over the background"}}"#;
+        let facts = lines_of(Agent::Claude, pasted);
+        assert!(facts.iter().any(|f| matches!(f, Fact::Said { who: Who::You, text, .. } if text == "[Image #1] it paints over the background")), "its words, with the picture's tag: {facts:?}");
+        assert_eq!(facts.iter().filter_map(|f| match f { Fact::Picture { path, .. } => Some(path.as_str()), _ => None }).collect::<Vec<_>>(), ["C:/Users/s/AppData/Local/shellBay data/attached/17-image.png"]);
+        let codex = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"\"C:/Users/s/AppData/Local/shellBay data/attached/18-image.png\" and this"}]}}"#;
+        assert!(lines_of(Agent::Codex, codex).iter().any(|f| matches!(f, Fact::Picture { path, .. } if path.ends_with("18-image.png"))), "for Codex too");
         // pictures that were sent, as each agent writes them down
         // Claude puts what was pasted between tags
         assert_eq!(said(Agent::Claude, r#"{"type":"user","message":{"content":"\n\n<pasted_content id=\"3aa0\">\nOne wrong call\n\nInsomnia\n</pasted_content id=\"3aa0\">\n"}}"#), ["You One wrong call\n\nInsomnia"]);

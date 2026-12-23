@@ -7,7 +7,7 @@ import { EXE, endKeeper, engines, launch, newHome, until } from './drive.mjs'
 
 test('A Codex chat sends a Claude chat a message with shellBay\'s tools: it arrives, and the list joins the two', async () => {
   const home = newHome(), { claude, codex, log } = engines(home)
-  const app = await launch(home)
+  let app = await launch(home)
   try {
     const p = await app.page(), q = JSON.stringify
     await until('the window', async () => /Start a session/.test(await p.text()))
@@ -27,5 +27,13 @@ test('A Codex chat sends a Claude chat a message with shellBay\'s tools: it arri
 
     await until('it arrived', () => /FOR CODEX part of LOOP\.md/.test(told()))
     await until('the two joined in the list', () => p.eval(`return document.querySelectorAll('.links path').length`).then((n) => n === 1))
+
+    // a window opened while the two still talk draws the line as its list first appears
+    app.killTree()
+    app = await launch(home)
+    const again = await app.page()
+    await until('the list again', async () => /Painter/.test(await again.text()))
+    assert.doesNotMatch(await again.text(), /ran into a problem/)
+    await until('the two joined again', () => again.eval(`return document.querySelectorAll('.links path').length`).then((n) => n === 1))
   } finally { app.killTree(); await endKeeper(home) }
 })

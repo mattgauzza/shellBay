@@ -27,6 +27,13 @@ test('A chat with an engine streams its reply, holds or steers what is sent whil
       await send('hello')
       await until('its reply', async () => /Hello from the engine/.test(await page()))
 
+      // a command it answers itself shows its answer here, as there is no terminal to look in
+      if (agent === 'Claude') {
+        await send('/review')
+        await until('its answer to the command', async () => /There is nothing to review yet/.test(await page()), 15_000)
+        assert.doesNotMatch(await page(), /is in the terminal/)
+      }
+
       // while it works, both take a message at their next step
       await send('slow')
       await until('it working', () => p.eval(`return !!document.querySelector('.composer button[aria-label="Stop"]')`))

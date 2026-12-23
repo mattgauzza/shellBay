@@ -35,6 +35,18 @@ const kept = new Map<string, Draft>((() => { try { return Object.entries(JSON.pa
 let saving: ReturnType<typeof setTimeout> | undefined
 const saveDrafts = () => { clearTimeout(saving); saving = undefined; try { localStorage.setItem(DRAFTS, JSON.stringify(Object.fromEntries([...kept].slice(-DRAFTS_KEPT)))) } catch { /* full: it stays for this time */ } }
 addEventListener('pagehide', () => { if (saving) saveDrafts() })
+/** How far down the box a place in its text shows, counting the rows a long line wraps onto. */
+function rowOf(t: HTMLTextAreaElement, at: number): number {
+  const m = document.createElement('div'), cs = getComputedStyle(t)
+  for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth', 'boxSizing', 'tabSize', 'wordSpacing'] as const) m.style[k] = cs[k]
+  Object.assign(m.style, { position: 'fixed', visibility: 'hidden', left: '-9999px', top: '0', width: `${t.offsetWidth}px`, whiteSpace: 'pre-wrap', overflowWrap: 'break-word' })
+  m.textContent = t.value.slice(0, at)
+  const mark = m.appendChild(document.createElement('span')); mark.textContent = '\u200b'
+  document.body.appendChild(m)
+  const top = mark.offsetTop
+  m.remove()
+  return top
+}
 function keep(id: string, d: Draft) {
   const was = kept.get(id)
   if (was?.draft === d.draft && was.files === d.files) return
@@ -168,6 +180,12 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     const all = [700, 2000, 5000].map((ms) => setTimeout(look, ms))
     return () => all.forEach(clearTimeout)
   }, [asked?.at, listens, working])
+  // a chat with no terminal answers a command in its reply, which is kept with the command
+  useEffect(() => {
+    if (!s.engine || !asked || asked.printed || engine.working || !engine.reply.trim()) return
+    const printed = engine.reply.trim()
+    setSent((l) => l.map((m) => (m.at === asked.at ? { ...m, printed } : m)))
+  }, [asked?.at, engine.working, engine.reply])
 
   const giveBack = (m: Sent, why: string) => { setDraft((d) => (d.trim() ? `${m.text}\n\n${d}` : m.text)); setFiles((l) => [...l, ...(m.files ?? []).filter((a) => !l.some((x) => x.tag === a.tag))]); setWrong(why) }
   // what could not go is put back in the box, also when it was tried while another page was on screen
@@ -227,12 +245,12 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
     // arrow up on the first line brings back what you sent before, newest first. Arrow down on the last line goes forward again, and past the newest to what you were typing
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && field.current!.selectionStart === field.current!.selectionEnd) {
       const list = [...past.current, ...sent.filter((m) => m.state !== 'command').map((m) => m.text.trim())].filter((t, i, l) => t && t !== l[i - 1]), c = field.current!.selectionStart
-      if (e.key === 'ArrowUp' && !draft.slice(0, c).includes('\n') && list.length) {
+      if (e.key === 'ArrowUp' && rowOf(field.current!, c) === rowOf(field.current!, 0) && list.length) {
         const r = recall.current ?? { i: list.length, kept: draft }
         if (r.i > 0) { e.preventDefault(); r.i--; recall.current = r; setDraft(list[r.i]); setAt(0); goes.current = 0 }
         return
       }
-      if (e.key === 'ArrowDown' && recall.current && !draft.slice(c).includes('\n')) {
+      if (e.key === 'ArrowDown' && recall.current && rowOf(field.current!, c) === rowOf(field.current!, draft.length)) {
         e.preventDefault(); const r = recall.current; r.i++
         const t = r.i >= list.length ? r.kept : list[r.i]
         if (r.i >= list.length) recall.current = null
@@ -283,7 +301,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
   return (
     <Reading pinPlan={working} agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setSaidLast(l.findLast((x) => x.who === 'agent')?.text ?? ''); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onQuote={ended && !onWake ? undefined : quote} onUndo={(file, change) => bay.undoChange(s.id, file, change).then(() => null, (e: Error) => { onError(e.message); return e.message })} onRewind={onRewind} onFile={(f) => bay.openFile(s.id, f)}
       tail={(plan) => <>
-        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}. What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</p> : <article key={m.at} className="you">{(() => { const pics = (m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)); return pics.length ? <div className="sent-pictures">{pics.map((f) => <Picture key={f.tag} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div> : null })()}<div className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text.replace(/^\n|\n$/g, '') : p.file.quote !== undefined ? <b key={i} className="tag quote" title={p.file.quote}>{p.file.tag}</b> : p.file.picture ? <span key={i} className="tag picture-tag">Image {(m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)).indexOf(p.file) + 1}</span> : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</div>{m.files?.filter((f) => f.quote !== undefined).map((f) => <blockquote key={f.tag} className="quoted"><b>{f.tag}</b><span>{f.quote}</span></blockquote>)}{m.files?.some((f) => f.picture && !m.text.includes(f.tag)) && <div className="sent-pictures">{m.files.filter((f) => f.picture && !m.text.includes(f.tag)).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">{s.engine ? `Sent. ${name} reads it at its next step.` : `In line. ${name} reads it when this step is done`}</footer>}{m.state === 'waiting' && (busy && m === sent.find((x) => x.state === 'waiting') ? <footer className="stays going">Sending</footer> : holds && !m.now ? <footer className="stays held">Goes by itself when {name} is done working.<span className="acts">{!s.engine && <button className="link" title={`Send it now. ${name} reads it when its current step is done`} onClick={() => setSent((l) => l.map((x) => (x === m ? { ...x, now: true } : x)))}>Send now</button>}<button className="icon-act" aria-label="Edit" title="Edit: put it back in the message box to change it" onClick={() => edit(m)}>{PENCIL}</button><button className="icon-act" aria-label="Remove" title="Remove: do not send it" onClick={() => drop(m)}>{BIN}</button></span></footer> : <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>)}</article>)}
+        {sent.map((m) => m.state === 'command' ? now.question || (odd && now.page) ? null : m.printed ? <div key={m.at} className="went">{m.text}<pre>{m.printed}</pre></div> : <p key={m.at} className="went">Sent {m.text.split(/\s/)[0]}.{!s.engine && <> What it answers is in the <button className="link" onClick={onTerminal}>terminal</button>.</>}</p> : <article key={m.at} className="you">{(() => { const pics = (m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)); return pics.length ? <div className="sent-pictures">{pics.map((f) => <Picture key={f.tag} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div> : null })()}<div className="asis">{m.text ? tagged(m.text, m.files ?? []).map((p, i) => 'text' in p ? p.text.replace(/^\n|\n$/g, '') : p.file.quote !== undefined ? <b key={i} className="tag quote" title={p.file.quote}>{p.file.tag}</b> : p.file.picture ? <span key={i} className="tag picture-tag">Image {(m.files ?? []).filter((f) => f.picture && m.text.includes(f.tag)).indexOf(p.file) + 1}</span> : <button key={i} className="link tag" title={`Open ${p.file.path.split(/[\\/]/).pop()}`} onClick={() => bay.openFile(s.id, p.file.path)}>{p.file.tag}</button>) : 'A picture'}</div>{m.files?.filter((f) => f.quote !== undefined).map((f) => <blockquote key={f.tag} className="quoted"><b>{f.tag}</b><span>{f.quote}</span></blockquote>)}{m.files?.some((f) => f.picture && !m.text.includes(f.tag)) && <div className="sent-pictures">{m.files.filter((f) => f.picture && !m.text.includes(f.tag)).map((f) => <Picture key={f.path} file={f.path} onFile={(x) => bay.openFile(s.id, x)} />)}</div>}{m.queued && m.state === 'sent' && <footer className="stays">{s.engine ? `Sent. ${name} reads it at its next step.` : `In line. ${name} reads it when this step is done`}</footer>}{m.state === 'waiting' && (busy && m === sent.find((x) => x.state === 'waiting') ? <footer className="stays going">Sending</footer> : holds && !m.now ? <footer className="stays held">Goes by itself when {name} is done working.<span className="acts">{!s.engine && <button className="link" title={`Send it now. ${name} reads it when its current step is done`} onClick={() => setSent((l) => l.map((x) => (x === m ? { ...x, now: true } : x)))}>Send now</button>}<button className="icon-act" aria-label="Edit" title="Edit: put it back in the message box to change it" onClick={() => edit(m)}>{PENCIL}</button><button className="icon-act" aria-label="Remove" title="Remove: do not send it" onClick={() => drop(m)}>{BIN}</button></span></footer> : <footer className="stays"><i className="spin" />{ended || starting || !listens ? `Goes out when ${name} is ready` : 'Sending'}</footer>)}</article>)}
         {s.failed && (s.status === 'needs-you' || (s.engine && (s.status === 'done' || s.status === 'idle' || s.status === 'ended'))) && !working && !now.question && <p className="failed" role="alert"><b>{name} stopped because of an error</b>{s.note}</p>}
         {plan}
         {(working || s.engine) && now.draft && (s.engine ? stillLive(now.draft, saidLast) : !whole(saidLast).startsWith(whole(now.draft).slice(0, 60))) && <article className="agent draft" aria-label="What it is writing"><p>{now.draft}</p></article>}

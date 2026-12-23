@@ -18,6 +18,8 @@ pub struct Codex {
     /// Messages a steer missed its turn with, for the next turn.
     waiting: Vec<String>,
     failed_open: bool,
+    /// Whether this turn has written anything yet, so a new message starts a new paragraph.
+    wrote: bool,
 }
 
 fn s(v: &Value) -> String { v.as_str().unwrap_or("").to_owned() }
@@ -37,7 +39,7 @@ fn command_of(item: &Value) -> String { item["commandActions"][0]["command"].as_
 
 impl Codex {
     pub fn new(cwd: String, chat: Option<String>, model: Option<String>) -> Codex {
-        Codex { n: 0, sent: HashMap::new(), cwd, chat, thread: None, turn: None, asks: HashMap::new(), model: model.unwrap_or_default(), effort: String::new(), mode: String::new(), models: vec![], modes: vec![], start_mode: None, chosen: false, waiting: vec![], failed_open: false }
+        Codex { n: 0, sent: HashMap::new(), cwd, chat, thread: None, turn: None, asks: HashMap::new(), model: model.unwrap_or_default(), effort: String::new(), mode: String::new(), models: vec![], modes: vec![], start_mode: None, chosen: false, waiting: vec![], failed_open: false, wrote: false }
     }
     /// The permission mode the person's command asks for, such as ":danger-full-access" for --yolo. It wins over what Codex reports.
     pub fn with_mode(mut self, mode: Option<String>) -> Self { self.start_mode = mode; self }
@@ -128,7 +130,7 @@ impl Codex {
                 };
                 out.push(Event::Ask { ask, tool: if command { "Bash" } else { "Edit" }.into(), about, input: p.clone(), always: true });
             }
-            "turn/started" => { self.turn = p["turn"]["id"].as_str().map(str::to_owned); out.push(Event::Turn) }
+            "turn/started" => { self.turn = p["turn"]["id"].as_str().map(str::to_owned); self.wrote = false; out.push(Event::Turn) }
             "turn/completed" => {
                 self.turn = None;
                 let t = &p["turn"];
@@ -138,7 +140,8 @@ impl Codex {
                     lines.push(self.start(thread, &text));
                 }
             }
-            "item/agentMessage/delta" => out.push(Event::Text { d: s(&p["delta"]) }),
+            "item/started" if p["item"]["type"] == "agentMessage" && self.wrote => out.push(Event::Text { d: "\n\n".into() }),
+            "item/agentMessage/delta" => { self.wrote = true; out.push(Event::Text { d: s(&p["delta"]) }) }
             "item/started" if p["item"]["type"] == "commandExecution" => out.push(Event::Step { n: s(&p["item"]["id"]), tool: "Bash".into(), about: command_of(&p["item"]) }),
             "item/completed" => {
                 let i = &p["item"];
@@ -197,6 +200,20 @@ mod tests {
         assert_eq!(method(&c.opening()[0]), "initialize");
         let (_, lines) = c.heard(r#"{"jsonrpc":"2.0","id":1,"result":{"userAgent":"codex"}}"#);
         (c, lines)
+    }
+    #[test]
+    fn what_it_writes_in_parts_stays_in_paragraphs() {
+        let (mut c, _) = opened();
+        let note = |m: &str, p: Value| json!({ "jsonrpc": "2.0", "method": m, "params": p }).to_string();
+        let mut text = String::new();
+        for (m, p) in [
+            ("turn/started", json!({ "threadId": "t", "turn": { "id": "turn-1" } })),
+            ("item/started", json!({ "item": { "type": "agentMessage", "id": "a" } })),
+            ("item/agentMessage/delta", json!({ "itemId": "a", "delta": "I'll look." })),
+            ("item/started", json!({ "item": { "type": "agentMessage", "id": "b" } })),
+            ("item/agentMessage/delta", json!({ "itemId": "b", "delta": "Done." })),
+        ] { for e in c.heard(&note(m, p)).0 { if let Event::Text { d } = e { text += &d } } }
+        assert_eq!(text, "I'll look.\n\nDone.");
     }
     #[test]
     fn codex_opens_its_thread_after_the_handshake() {
