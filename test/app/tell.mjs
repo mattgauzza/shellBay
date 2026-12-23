@@ -94,6 +94,22 @@ test('Chats that message each other form one group: one can send to all of it, l
     await until('Gamma told who removed it', () => /Alpha.{0,40}removed this chat from the group/.test(told()))
     assert.equal((await use(a, 'send_message', { to: 'group', message: 'anyone?' })).isError, true, 'no group, nothing to send to')
 
+    // one that left a group starts a new one of its own, not the one it left
+    const d = await make('Delta')
+    await until('Delta to start', () => told().split('--input-format').length > 4)
+    await use(b, 'send_message', { to: 'Gamma', message: 'pair up' })
+    await use(a, 'send_message', { to: 'Gamma', message: 'me too' })
+    await until('the three again', () => !!saved().Beta.group && saved().Alpha.group === saved().Beta.group)
+    await use(b, 'leave_group', {})
+    await use(b, 'send_message', { to: 'Delta', message: 'just us' })
+    await until('Beta with Delta', () => !!saved().Delta.group && saved().Delta.group === saved().Beta.group)
+    assert.notEqual(saved().Delta.group, saved().Alpha.group, 'Delta is not pulled into the group Beta left')
+    // and a closed chat is out of its group
+    await p.eval(`await bay.ask('close',{id:${q(d.id)}})`)
+    await until('Delta out once closed', () => !saved().Delta.group && !saved().Beta.group)
+    await use(a, 'leave_group', {})
+    await until('all apart', () => !saved().Alpha.group && !saved().Gamma.group)
+
     // too many messages without Matt, and the next ones wait for him
     assert.deepEqual(await p.eval(`return await bay.ask('group-limit',{})`), { limit: 10 })
     await p.eval(`[...document.querySelectorAll('body button')].find(b=>!b.closest('[hidden]')&&(b.innerText.trim()==='Settings'||b.ariaLabel==='Settings')).click()`)

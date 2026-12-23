@@ -155,10 +155,15 @@ impl Keeper {
         // what it wrote after its last step is its reply, the rest was said along the way
         if matches!(e, Event::Turn | Event::Step { .. }) { l.reply.clear() }
         // what the chat chose, once the agent took it, goes into its command, so it starts with it when it wakes or opens again
-        let taken = if matches!(e, Event::Now { .. }) && matches!(l.talk, Talk::Claude(_)) { l.wants.take() } else { None };
+        let codex = matches!(l.talk, Talk::Codex(_));
+        let taken = if matches!(e, Event::Now { .. }) { l.wants.take() } else { None };
         let reply = l.reply.clone();
         if let Some((model, effort, mode)) = taken {
-            self.change(id, true, |s| for (flag, v) in [("--model", model), ("--effort", effort), ("--permission-mode", mode)] { if let Some(v) = v { s.command = launch::with_setting(&s.command, flag, &v) } });
+            self.change(id, true, |s| {
+                if let Some(v) = model { s.command = launch::with_setting(&s.command, "--model", &v) }
+                if let Some(v) = effort { s.command = if codex { launch::with_codex_effort(&s.command, &v) } else { launch::with_setting(&s.command, "--effort", &v) } }
+                if let Some(v) = mode { if codex { if let Some(c) = launch::with_codex_mode(&s.command, &v) { s.command = c } } else { s.command = launch::with_setting(&s.command, "--permission-mode", &v) } }
+            });
         }
         match e {
             Event::Turn => self.engine_status(id, true, Status::Working, |s| (s.note, s.failed) = (String::new(), false)),

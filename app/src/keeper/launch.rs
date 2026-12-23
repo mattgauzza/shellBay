@@ -210,6 +210,19 @@ pub fn with_setting(command: &str, flag: &str, value: &str) -> String {
     format!("{} {flag} {value}", out.trim_end())
 }
 
+/// A Codex command with the sandbox chosen in the chat in place of the one it had. None for a permission Codex has from its own settings, which a command cannot name.
+pub fn with_codex_mode(command: &str, mode: &str) -> Option<String> {
+    let sandbox = match mode { ":read-only" => "read-only", ":workspace" => "workspace-write", ":danger-full-access" => "danger-full-access", _ => return None };
+    let out = fancy_regex::Regex::new(r"\s(?:-s|--sandbox)(?:=|\s+)\S+|\s(?:--yolo|--dangerously-bypass-approvals-and-sandbox|--full-auto)(?=\s|$)").unwrap().replace_all(command, "").into_owned();
+    Some(format!("{} --sandbox {sandbox}", out.trim_end()))
+}
+
+/// A Codex command with the reasoning effort chosen in the chat.
+pub fn with_codex_effort(command: &str, effort: &str) -> String {
+    let out = fancy_regex::Regex::new(r"\s(?:-c|--config)(?:=|\s+)model_reasoning_effort=\S+").unwrap().replace_all(command, "").into_owned();
+    format!("{} -c model_reasoning_effort={effort}", out.trim_end())
+}
+
 fn tools_config() -> Result<String, String> {
     use std::hash::{Hash, Hasher};
     let me = tools_program();
@@ -275,6 +288,9 @@ pub fn codex_start_mode(command: &str) -> Option<String> {
     if agent_of(command) != Agent::Codex { return None }
     let command = without_request(Agent::Codex, command, '`');
     let (w, _) = words(&command, '`');
+    // a sandbox it was given, or one chosen in the chat
+    let sandbox = w.iter().enumerate().find_map(|(i, x)| if matches!(*x, "-s" | "--sandbox") { w.get(i + 1).copied() } else { x.strip_prefix("--sandbox=") });
+    match sandbox { Some("read-only") => return Some(":read-only".into()), Some("workspace-write") => return Some(":workspace".into()), _ => {} }
     let full = w.iter().enumerate().any(|(i, x)| matches!(*x, "--yolo" | "--dangerously-bypass-approvals-and-sandbox" | "--sandbox=danger-full-access") || (matches!(*x, "-s" | "--sandbox") && w.get(i + 1) == Some(&"danger-full-access")));
     full.then(|| ":danger-full-access".to_owned())
 }
@@ -464,7 +480,7 @@ fn codex_keeps_its_config_options_as_an_engine() {
 #[test]
 fn a_codex_that_skips_its_sandbox_starts_with_full_access() {
     for c in ["codex --yolo", "codex --dangerously-bypass-approvals-and-sandbox", "codex -s danger-full-access", "codex --sandbox danger-full-access", "codex --sandbox=danger-full-access", r#"& "C:\x\codex.cmd" -m o --yolo"#] { assert_eq!(codex_start_mode(c).as_deref(), Some(":danger-full-access"), "{c}") }
-    for c in ["codex", "codex -s workspace-write", "codex 'use --yolo here'", "claude --yolo"] { assert_eq!(codex_start_mode(c), None, "{c}") }
+    for c in ["codex", "codex 'use --yolo here'", "claude --yolo"] { assert_eq!(codex_start_mode(c), None, "{c}") }
 }
 #[test]
 fn only_local_claude_and_codex_use_the_engine() {
@@ -509,4 +525,14 @@ fn a_setting_chosen_in_the_chat_goes_into_its_command() {
     assert_eq!(with_setting("claude --dangerously-skip-permissions", "--permission-mode", "default"), "claude --permission-mode default", "a mode chosen later wins over skipping permissions");
     assert_eq!(with_setting(r#"& "C:\x y\claude.cmd" --model opus"#, "--model", "sonnet"), r#"& "C:\x y\claude.cmd" --model sonnet"#);
     assert_eq!(with_setting("claude -m opus", "--model", "sonnet"), "claude --model sonnet", "and its short name");
+}
+#[test]
+fn a_codex_chat_keeps_what_was_chosen_in_it() {
+    assert_eq!(with_codex_mode("codex --yolo", ":read-only").as_deref(), Some("codex --sandbox read-only"), "a sandbox chosen later wins over --yolo");
+    assert_eq!(with_codex_mode("codex -s danger-full-access -m o3", ":workspace").as_deref(), Some("codex -m o3 --sandbox workspace-write"));
+    assert_eq!(with_codex_mode("codex --sandbox=read-only", ":danger-full-access").as_deref(), Some("codex --sandbox danger-full-access"));
+    assert_eq!(with_codex_mode("codex", ":my-profile"), None, "one Codex has from its own settings is not a sandbox");
+    assert_eq!(with_codex_effort("codex -c model_reasoning_effort=low -c x=1", "high"), "codex -c x=1 -c model_reasoning_effort=high");
+    // and it starts with it
+    for (c, m) in [("codex --sandbox read-only", ":read-only"), ("codex -s workspace-write", ":workspace"), ("codex --sandbox danger-full-access", ":danger-full-access")] { assert_eq!(codex_start_mode(c).as_deref(), Some(m), "{c}") }
 }

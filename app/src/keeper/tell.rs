@@ -57,16 +57,17 @@ impl Keeper {
     fn join(&mut self, a: &str, b: &str) -> String {
         let of = |k: &Self, id: &str| k.session(id).map(|s| s.group.clone()).filter(|g| !k.members(g).is_empty()).unwrap_or_default();
         let (ga, gb) = (of(self, a), of(self, b));
-        let group = if !ga.is_empty() { ga } else if !gb.is_empty() { gb.clone() } else { a.to_owned() };
+        // a new group gets an id of its own, so one that left a group never brings others back into it
+        let group = if !ga.is_empty() { ga } else if !gb.is_empty() { gb.clone() } else { uuid::Uuid::new_v4().to_string() };
         let ids: Vec<String> = self.sessions.iter().filter(|s| (s.id == a || s.id == b || (!gb.is_empty() && s.group == gb)) && s.group != group).map(|s| s.id.clone()).collect();
         for id in ids { self.change(&id, true, |s| s.group = group.clone()) }
         group
     }
 
-    /// One chat leaves its group. A group with one left ends.
-    fn quit_group(&mut self, id: &str) {
+    /// One chat leaves its group, with what waited for it there. A group with one left ends.
+    pub(super) fn quit_group(&mut self, id: &str) {
         let group = self.session(id).map(|s| s.group.clone()).unwrap_or_default();
-        self.change(id, true, |s| s.group.clear());
+        self.change(id, true, |s| { s.group.clear(); s.held.clear() });
         let left = self.members(&group);
         if left.len() < 2 {
             for s in left { self.change(&s.id, true, |s| s.group.clear()) }
@@ -76,12 +77,17 @@ impl Keeper {
 
     /// Whether the next message in this group waits for Matt: the agents in it sent each other as many as Settings allows since he last wrote.
     fn waits(&mut self, group: &str) -> bool {
-        let limit = group_limit(&self.home);
+        let limit = self.group_limit();
+        // what waits goes first: after a restart the count starts again, but the letters held are still there
+        if self.members(group).iter().any(|s| !s.held.is_empty()) { return true }
         let n = self.group_runs.entry(group.to_owned()).or_insert(0);
         if limit > 0 && *n >= limit { return true }
         *n += 1;
         false
     }
+
+    /// The number chosen in Settings, read once.
+    pub(super) fn group_limit(&mut self) -> u32 { *self.group_limit.get_or_insert_with(|| group_limit(&self.home)) }
 
     /// Hands a letter to a chat, which wakes it if it sleeps.
     fn hand(&mut self, to: &str, letter: String) -> Answer {
@@ -103,7 +109,9 @@ impl Keeper {
             let held = self.session(&to).map(|s| s.held.clone()).unwrap_or_default();
             if held.is_empty() { continue }
             self.change(&to, true, |s| s.held.clear());
-            for letter in held { let _ = self.hand(&to, letter); }
+            // one that cannot take it now keeps it for the next time
+            let kept: Vec<String> = held.into_iter().filter_map(|letter| self.hand(&to, letter.clone()).err().map(|_| letter)).collect();
+            if !kept.is_empty() { self.change(&to, true, |s| { s.held.splice(0..0, kept); }); }
         }
     }
 
@@ -136,6 +144,7 @@ impl Keeper {
         };
         let held = self.waits(&group);
         let (said, at) = (clean_line(text, 200), now());
+        let mut missed: Vec<&str> = vec![];
         for t in &targets {
             // one that waits is saved at once, so it is not lost
             self.change(&t.id, held, |s| {
@@ -144,10 +153,11 @@ impl Keeper {
                 if s.heard.len() > HEARD { s.heard.remove(0); }
                 if held { s.held.push(letter.clone()) }
             });
-            if !held { self.hand(&t.id, letter.clone())?; }
+            if !held && self.hand(&t.id, letter.clone()).is_err() { missed.push(t.title.as_str()) }
         }
-        let names: Vec<&str> = targets.iter().map(|s| s.title.as_str()).collect();
-        Ok(json!({ "to": and(&names), "held": held, "limit": group_limit(&self.home) }))
+        let names: Vec<&str> = targets.iter().map(|s| s.title.as_str()).filter(|n| !missed.contains(n)).collect();
+        if names.is_empty() { return refuse(&format!("{} could not take it now", and(&missed))) }
+        Ok(json!({ "to": and(&names), "missed": and(&missed), "held": held, "limit": self.group_limit() }))
     }
 
     /// The chat that asks leaves its group.

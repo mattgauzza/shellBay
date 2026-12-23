@@ -104,8 +104,8 @@ impl Keeper {
             "leave-group" => return self.leave_group(text(m, "from")),
             "remove-from-group" => return self.remove_from_group(text(m, "from"), text(m, "name")),
             "group-limit" => {
-                if let Some(n) = m["limit"].as_u64() { super::tell::set_group_limit(&self.home, n as u32).map_err(|e| Refused(e.to_string(), "refused"))? }
-                return Ok(json!({ "limit": super::tell::group_limit(&self.home) }))
+                if let Some(n) = m["limit"].as_u64() { super::tell::set_group_limit(&self.home, n as u32).map_err(|e| Refused(e.to_string(), "refused"))?; self.group_limit = Some(n as u32) }
+                return Ok(json!({ "limit": self.group_limit() }))
             }
             "sleep-after" => {
                 if let Some(n) = m["minutes"].as_i64() { super::sleep::set_minutes(&self.home, n).map_err(|e| Refused(e.to_string(), "refused"))?; self.sleep_setting = None }
@@ -129,6 +129,8 @@ impl Keeper {
                 if let Some(l) = self.engines.get_mut(&id) { l.closing.get_or_insert((Instant::now() + UNDO, was)); }
                 self.change(&id, true, |s| { s.open = false; s.closed_at = Some(now()); s.status = Status::Ended });
                 if let Some(l) = self.live.get_mut(&id) { l.closing.get_or_insert_with(|| Instant::now() + UNDO); }
+                // a closed chat is out of its group, so it does not come back into it when it opens again
+                self.quit_group(&id);
             }
             "rename" => {
                 let title = clean_line(text(m, "title"), 80);

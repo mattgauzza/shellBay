@@ -38,7 +38,7 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
         "send_message" => {
             let r = ask("tell", json!({ "from": from, "to": a["to"], "text": a["message"] })).await?;
             let to = r["to"].as_str().unwrap_or("");
-            Ok(if r["held"] == true { format!("Held for {to}: your group has sent {} messages without the person you work for. It goes when they write to one of you.", r["limit"]) } else { format!("Sent to {to}. An answer arrives in this chat as a message.") })
+            Ok(if r["held"] == true { format!("Held for {to}: your group has sent {} messages without the person you work for. It goes when they write to one of you.", r["limit"]) } else { format!("Sent to {to}. An answer arrives in this chat as a message.{}", r["missed"].as_str().filter(|m| !m.is_empty()).map(|m| format!(" {m} could not take it now.")).unwrap_or_default()) })
         }
         "leave_group" => { ask("leave-group", json!({ "from": from })).await?; Ok("This chat left its group.".into()) }
         "remove_from_group" => {

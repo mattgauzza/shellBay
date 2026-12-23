@@ -28,10 +28,11 @@ test('A chat with an engine streams its reply, holds or steers what is sent whil
       await until('its reply', async () => /Hello from the engine/.test(await page()))
 
       // a permission mode chosen in the chat is kept, so it comes back when the chat wakes
-      if (agent === 'Claude') {
-        await p.eval(`await bay.set(${q(s.id)},{mode:'acceptEdits'})`)
+      {
+        const [mode, kept] = agent === 'Claude' ? ['acceptEdits', / --permission-mode acceptEdits$/] : [':read-only', / --sandbox read-only$/]
+        await p.eval(`await bay.set(${q(s.id)},{mode:${q(mode)}})`)
         const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((x) => x.id === s.id)?.command ?? ''
-        await until('the mode kept with the chat', () => / --permission-mode acceptEdits$/.test(saved()), 10_000)
+        await until('the mode kept with the chat', () => kept.test(saved()), 10_000).catch(() => assert.fail(`${agent} kept ${saved()}`))
       }
       // a quoted tag goes whole with one backspace here too
       if (agent === 'Claude') {
