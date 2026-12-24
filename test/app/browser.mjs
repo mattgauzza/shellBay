@@ -111,6 +111,19 @@ test('Turning the Browser tab off removes what it put in the registry', async ()
   } finally { await t.end() }
 })
 
+test('Removing shellBay takes the Browser tab out of the registry', async () => {
+  const t = await start()
+  const has = (key) => { try { execFileSync('reg', ['query', `HKCU\\${REG}\\${key}`], { stdio: 'ignore' }); return true } catch { return false } }
+  try {
+    assert.equal(await t.p.eval('return await bay.browserSetting(true)'), true)
+    assert.ok(has('NativeMessagingHosts\\com.shellbay.browser'))
+    // what the uninstaller runs
+    execFileSync(EXE, ['--browser-off'], { env: { ...process.env, SHELLBAY_HOME: t.home }, windowsHide: true })
+    assert.ok(!has('NativeMessagingHosts\\com.shellbay.browser'), 'the helper is gone')
+    assert.ok(!fs.existsSync(path.join(t.home, 'browser-on')))
+  } finally { await t.end() }
+})
+
 /** shellBay's tools as a chat's agent runs them, with that chat's key. */
 function tools(t, id) {
   const p = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: t.home, SHELLBAY_SESSION: id, SHELLBAY_BROWSER_KEY: t.keyOf(id) }, stdio: ['pipe', 'pipe', 'inherit'] }), got = new Map()

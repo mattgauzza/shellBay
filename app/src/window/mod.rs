@@ -18,7 +18,7 @@ mod servers;
 mod shellrun;
 mod addons;
 mod browser;
-mod browser_setup;
+pub mod browser_setup;
 mod talks;
 mod tray;
 mod update;

@@ -17,6 +17,7 @@ fn main() {
         Some("--what-it-prints") => window::says::run(),
         Some("--scheduled") => window::schedule::run(),
         Some("--drop-schedule") => window::schedule::drop_all(),
+        Some("--browser-off") => { let _ = window::browser_setup::set(&base::home::home(), false); }
         Some("--quit") => base::start::quit(),
         // Chrome starts its helper with the extension that asked for it
         Some(a) if a.starts_with("chrome-extension://") => browser::host::run(),
