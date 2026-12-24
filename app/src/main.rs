@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod base;
+mod browser;
 mod history;
 mod keeper;
 mod window;
@@ -17,6 +18,9 @@ fn main() {
         Some("--scheduled") => window::schedule::run(),
         Some("--drop-schedule") => window::schedule::drop_all(),
         Some("--quit") => base::start::quit(),
+        // Chrome starts its helper with the extension that asked for it
+        Some(a) if a.starts_with("chrome-extension://") => browser::host::run(),
+        Some("--browser-host-test") => browser::host::run_pretend(),
         _ => window::run(),
     }
 }
