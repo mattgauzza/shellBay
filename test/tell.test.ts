@@ -69,3 +69,19 @@ test('an agent reaches other chats through the tools shellBay gives it', async (
   p.kill()
   await c.quit()
 })
+
+test('the browser tools come with the Browser tab setting, and only a chat with its key may use them', async () => {
+  const { home, c, a } = await two()
+  fs.writeFileSync(path.join(home, 'browser-on'), '')
+  const p = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_SESSION: a, SHELLBAY_BROWSER_KEY: 'not-its-key' }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const lines = readline.createInterface({ input: p.stdout! }), got = new Map<number, any>()
+  lines.on('line', (l) => { const m = JSON.parse(l); got.set(m.id, m) })
+  const call = async (id: number, method: string, params: object = {}) => { p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); await until(`an answer to ${method}`, () => got.has(id)); return got.get(id) }
+  const names = (await call(1, 'tools/list')).result.tools.map((t: any) => t.name)
+  for (const n of ['browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_screenshot', 'browser_tabs']) assert.ok(names.includes(n), n)
+  const read = await call(2, 'tools/call', { name: 'browser_read', arguments: {} })
+  assert.equal(read.result.isError, true)
+  assert.match(read.result.content[0].text, /Only a chat that shellBay runs/)
+  p.kill()
+  await c.quit()
+})
