@@ -13,6 +13,7 @@ import { Picture, Reading, ShellRun, type Rewind } from './Reading.tsx'
 import { answer, answerMany, answerText, halt, onlyPictures, printedBy, say, ticked, turnMode, useScreen, type Look } from './say.ts'
 import { stillLive, useEngine, type Engine, type Step } from './engine.ts'
 import { Approval, Questions } from './Approval.tsx'
+import { BrowserAsk } from './Browser.tsx'
 import { EngineMenus } from './EngineMenus.tsx'
 import { attach, attachQuote, stillIn, tagged, wordsOf, type Attached, cutTag, overTag } from './attach.ts'
 import { agentName, current } from './store.ts'
@@ -313,7 +314,7 @@ export function Chat({ session: s, branch, starting, lost, onWake, onTerminal, o
         {plan}
         {(working || s.engine) && now.draft && (s.engine ? stillLive(now.draft, saidLast) : !whole(saidLast).startsWith(whole(now.draft).slice(0, 60))) && <article className="agent draft" aria-label="What it is writing"><p>{now.draft}</p></article>}
         {approving?.tool === 'AskUserQuestion' ? <Questions key={approving.ask} card={approving} name={name} onAnswer={(answers) => void bay.answer(s.id, approving.ask, answers ? 'once' : 'deny', answers ?? undefined).catch((e: Error) => onError(e.message))} />
-        : approving ? <Approval key={approving.ask} card={approving} name={name} onAnswer={(allow) => void bay.answer(s.id, approving.ask, allow).catch((e: Error) => onError(e.message))} /> : now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working ? <><Working from={workingSince(told, s.movedAt, began.current)} helping={helping} doing={now.doing} />{s.engine && <TurnSteps steps={engine.steps} />}</> : helping && helping.working > 0 && <p className="at-work" role="status">Its own turn is done. <Helpers h={helping} /></p>}
+        : s.browserAsk ? <BrowserAsk key={s.browserAsk.id} ask={s.browserAsk} name={name} /> : approving ? <Approval key={approving.ask} card={approving} name={name} onAnswer={(allow) => void bay.answer(s.id, approving.ask, allow).catch((e: Error) => onError(e.message))} /> : now.question ? <Asks key={now.question.key} s={s} q={now.question} onTerminal={onTerminal} /> : odd && now.page ? <AgentPage session={s} text={now.page} onTerminal={onTerminal} /> : odd ? <section className="asks-you"><p>{name} shows something that only works in the terminal.</p><button onClick={onTerminal}>Open the terminal</button></section> : working ? <><Working from={workingSince(told, s.movedAt, began.current)} helping={helping} doing={now.doing} />{s.engine && <TurnSteps steps={engine.steps} />}</> : helping && helping.working > 0 && <p className="at-work" role="status">Its own turn is done. <Helpers h={helping} /></p>}
       </>}
       foot={<div className={`composer ${dropping ? 'dropping' : ''} ${shell ? 'shell' : ''}`}>
         {hints.list && <Suggestions list={hints.list} mark={Math.min(hints.mark, Math.max(0, hints.list.length - 1))} wait={hints.wait} onMark={hints.setMark} onTake={(p) => { hints.take(p); field.current?.focus() }} onAway={hints.shut} />}

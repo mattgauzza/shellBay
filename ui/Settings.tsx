@@ -5,7 +5,7 @@ import { AGENT_COLORS, agentColor, by, setAgentColor, useColors } from './colors
 import { agentName } from './store.ts'
 import { allAsChat } from './useAsChat.ts'
 import { nameOf, newer } from './agentUpdates.ts'
-import { useStore } from './store.ts'
+import { setBrowserOn, useStore } from './store.ts'
 
 const RESTORE = 'restore'
 /** Whether chats and shells that were open come back when shellBay starts. */
@@ -102,6 +102,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
           <div className="option"><span><b>Shortcuts</b><span>They are in a file that opens in your editor.</span></span><button onClick={() => bay.openKeys()}>Change</button></div>
         </div>
       </section>
+      <BrowserSetting />
       <section>
         <h2>History</h2>
         <div className="options"><div className="option"><span><b>Storage</b><span>How long chats are kept, where they are and which projects are saved.</span></span><button onClick={onStorage}>Open</button></div></div>
@@ -115,5 +116,19 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
         </div>
       </section>
     </div>
+  )
+}
+
+/** The Browser tab: Matt's own Chrome in the side panel, which agents can use. */
+function BrowserSetting() {
+  const { browserOn } = useStore(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+  const turn = (on: boolean) => { setBusy(true); setError(''); void setBrowserOn(on).then(setError, (e: Error) => setError(e.message)).finally(() => setBusy(false)) }
+  return (
+    <section>
+      <h2>Browser</h2>
+      <div className="options">
+        <div className="option"><span><b>Browser tab</b><span>Your own Chrome in the side panel, where Claude and Codex can open pages, read them and click while you watch. Each Chrome profile needs the shellBay extension once.</span>{error && <span className="error" role="alert">{error}</span>}</span><button disabled={busy} onClick={() => turn(!browserOn)}>{browserOn ? 'Turn off' : 'Turn on'}</button></div>
+      </div>
+    </section>
   )
 }

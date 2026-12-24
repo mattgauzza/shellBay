@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { AgentUpdate, Bay, Event, Tunnel } from '../shared/bridge.ts'
+import type { AgentUpdate, Bay, BrowserState, Event, Tunnel } from '../shared/bridge.ts'
 import type { Session, Status } from '../shared/types.ts'
 import { engineHeard, engineAgain } from './engine.ts'
 
@@ -27,8 +27,11 @@ export type State = {
   epoch: number
   /** A folder that was opened from Explorer, and the project it is in. */
   asked: { folder: string; root: string } | null
+  /** The Browser tab setting, and what the tab shows. */
+  browserOn: boolean
+  browser: BrowserState | null
 }
-let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, agents: [], tunnels: [], history: true, historyText: '', epoch: 0, asked: null }
+let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, agents: [], tunnels: [], history: true, historyText: '', epoch: 0, asked: null, browserOn: false, browser: null }
 const changed = new Set<() => void>(), output = new Map<string, (e: Event) => void>()
 let onShow: (id: string) => void = () => {}
 export type Dragged = Extract<Event, { t: 'drag' | 'drop' }>
@@ -58,6 +61,8 @@ bay.onEvent((e) => {
     case 'tunnels': set({ tunnels: e.tunnels }); break
     case 'saving': set({ saving: e.ok }); break
     case 'agents': set({ agents: e.list }); break
+    case 'browser': set({ browser: e }); break
+    case 'browserOn': set({ browserOn: e.on }); break
     case 'update': set({ update: { version: e.version, failed: e.failed } }); break
     case 'history': set({ history: e.ok, historyText: e.text ? `${e.text}.` : '' }); break
     case 'reading':
@@ -69,6 +74,15 @@ bay.onEvent((e) => {
   }
 })
 bay.ready()
+void bay.browserSetting().then((on) => set({ browserOn: on === true }), () => {})
+void bay.browserState().then((b) => set({ browser: b }), () => {})
+/** Turns the Browser tab on or off. Gives what went wrong, if anything. */
+export async function setBrowserOn(on: boolean): Promise<string> {
+  const r = await bay.browserSetting(on)
+  if (typeof r === 'object') return r.error
+  set({ browserOn: r })
+  return ''
+}
 
 const subscribe = (f: () => void) => {
   changed.add(f)

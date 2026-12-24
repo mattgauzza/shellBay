@@ -1218,3 +1218,18 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .addons .addon b { display: block }
 .addons .addon p { margin: 4px 0 8px; color: var(--soft); font-size: 13px; line-height: 1.45 }
 .addons .addon .state { display: block; font-size: 13px; color: var(--soft) }
+
+/* the Browser tab: Matt's own Chrome sits over .browser-view, so it stays empty */
+.browser { flex: 1; min-height: 0; display: flex; flex-direction: column }
+.browser-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--line); color: var(--soft) }
+.browser-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.browser-view { flex: 1; min-height: 0; background: var(--term) }
+.browser-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; color: var(--soft) }
+.browser-note p { margin: 0; line-height: 1.45 }
+.browser .profiles { display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 0; padding: 0; border: 0 }
+.browser .profiles legend { margin-bottom: 4px; color: var(--text); font-weight: 600 }
+.browser .profiles label { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer }
+.browser .profiles label:hover { background: var(--on) }
+.browser .profiles label span { display: flex; flex-direction: column; min-width: 0 }
+.browser .profiles label span span { color: var(--soft); font-size: .9em; overflow: hidden; text-overflow: ellipsis }
+.browser-ask div { display: flex; gap: 8px }

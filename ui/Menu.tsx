@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { over } from './Dialog.tsx'
 
 type Props = { name: string; x: number; y: number; onClose(): void; /** Goes up when what is in it changes size. */ grown?: unknown; children: ReactNode }
 
@@ -14,10 +15,12 @@ export function Menu({ name, x, y, onClose, grown, children }: Props) {
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     box.current?.querySelector('button')?.focus()
+    document.body.dataset.over = String(Number(document.body.dataset.over ?? 0) + 1)
     const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) onClose() }
     addEventListener('pointerdown', away, true); addEventListener('blur', onClose); addEventListener('resize', onClose)
     return () => {
       removeEventListener('pointerdown', away, true); removeEventListener('blur', onClose); removeEventListener('resize', onClose)
+      over()
       // unless what was chosen put the keyboard somewhere
       if (!document.activeElement || document.activeElement === document.body) before?.focus?.()
     }

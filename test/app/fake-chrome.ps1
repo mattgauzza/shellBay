@@ -14,6 +14,19 @@ public static class W {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int hh, uint f);
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+  [DllImport("user32.dll")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
+  [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+  [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr h, out uint key, out byte alpha, out uint flags);
+  public static int Alpha(IntPtr h) { uint k, f; byte a; if (((long)GetWindowLongPtr(h, -20) & 0x80000) == 0 || !GetLayeredWindowAttributes(h, out k, out a, out f)) return 255; return a; }
+  // never seen and never in the way, whatever shows or hides it: fully see-through, clicks pass through, not in Alt+Tab
+  public static void Unseen(IntPtr h) {
+    long ex = (long)GetWindowLongPtr(h, -20), want = ex | 0x80000 | 0x20 | 0x80;
+    if (want != ex) SetWindowLongPtr(h, -20, (IntPtr)want);
+    SetLayeredWindowAttributes(h, 0, 0, 2);
+  }
 }
 "@
 [void][W]::SetProcessDpiAwarenessContext([IntPtr]-4) # positions in real pixels, as shellBay gives them
@@ -25,17 +38,19 @@ $f.Text = "shellBay $token - Google Chrome"
 $f.Opacity = 0; $f.ShowInTaskbar = $false; $f.StartPosition = 'Manual'; $f.Location = New-Object System.Drawing.Point(200, 200); $f.Size = New-Object System.Drawing.Size(700, 500)
 $out = Join-Path $home_ 'pretend-chrome'
 $t = New-Object System.Windows.Forms.Timer; $t.Interval = 100
+$f.Add_HandleCreated({ [W]::Unseen($f.Handle) })
+$f.Add_VisibleChanged({ [W]::Unseen($f.Handle) })
 $t.Add_Tick({
-  $h = $f.Handle; $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
+  $h = $f.Handle; [W]::Unseen($h); $r = New-Object W+R; [void][W]::GetWindowRect($h, [ref]$r)
   $o = [W]::GetWindow($h, 4); $p = New-Object W+P; $c = New-Object W+R
   if ($o -ne [IntPtr]::Zero) { [void][W]::ClientToScreen($o, [ref]$p); [void][W]::GetClientRect($o, [ref]$c) }
-  $state = @{ x = $r.L; y = $r.T; w = $r.Ri - $r.L; h = $r.B - $r.T; owner = [int64]$o; visible = [W]::IsWindowVisible($h); maximized = ($f.WindowState -eq 'Maximized'); ownerX = $p.X; ownerY = $p.Y; ownerW = $c.Ri; ownerH = $c.B; hwnd = [int64]$h }
+  $state = @{ x = $r.L; y = $r.T; w = $r.Ri - $r.L; h = $r.B - $r.T; owner = [int64]$o; visible = [W]::IsWindowVisible($h); maximized = [W]::IsZoomed($h); ownerX = $p.X; ownerY = $p.Y; ownerW = $c.Ri; ownerH = $c.B; hwnd = [int64]$h; alpha = [W]::Alpha($h) }
   ($state | ConvertTo-Json -Compress) | Set-Content -Path "$out.json" -Encoding ascii
   $cmd = "$out.cmd"
   if (Test-Path $cmd) {
     $do = (Get-Content $cmd -Raw).Trim(); Remove-Item $cmd
     if ($do -eq 'move-owner' -and $o -ne [IntPtr]::Zero) { $or = New-Object W+R; [void][W]::GetWindowRect($o, [ref]$or); [void][W]::SetWindowPos($o, [IntPtr]::Zero, $or.L + 100, $or.T + 60, 0, 0, 0x15) }
-    if ($do -eq 'maximize') { $f.WindowState = 'Maximized' }
+    if ($do -eq 'maximize') { [void][W]::ShowWindow($h, 3); [W]::Unseen($h) } # as a double-click on its title bar does
     if ($do -eq 'close') { $f.Close() }
   }
 })

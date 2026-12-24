@@ -139,6 +139,10 @@ export type Event =
   /** A newer version is ready to be put in place. */
   | { t: 'update'; version: string; failed?: string }
   | { t: 'agents'; list: AgentUpdate[] }
+  /** What the Browser tab shows. */
+  | BrowserState
+  /** The Browser tab setting changed. */
+  | { t: 'browserOn'; on: boolean }
   /** The history process cannot run. Sessions are not affected. */
   | { t: 'history'; ok: boolean; text?: string }
   /** How far it is with reading the agents' chats. Zero of zero when it is done. */
@@ -153,7 +157,7 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit'] as const
+export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit', 'browser-allow', 'browser-focus', 'browser-panel'] as const
 /** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]
@@ -197,6 +201,8 @@ export type Bay = {
   browserPopOut(): Promise<BrowserState>
   browserBack(): Promise<BrowserState>
   browserRelease(): Promise<BrowserState>
+  /** Opens shellBay's extension in the Chrome Web Store, in that profile. */
+  browserAdd(profile: string): void
   shellStop(key: string): Promise<boolean>
   /** The web address of a port. Null when nothing answers there. */
   portAddress(host: string, port: number): Promise<string | null>

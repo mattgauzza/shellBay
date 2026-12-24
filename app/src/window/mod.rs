@@ -348,6 +348,9 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         // ends the sessions and the older keeper. A new one starts, and the chats go on by themselves.
         // the window has asked first, and named the sessions that stop
         "renewKeeper" => s.keeper.send(&json!({ "t": "quit" })),
+        "browserAdd" => if let Some(exe) = crate::base::chrome::chrome_exe() {
+            let _ = Command::new(exe).creation_flags(NO_WINDOW).arg(format!("--profile-directory={}", text(a))).arg(format!("https://chromewebstore.google.com/detail/{}", crate::base::chrome::EXTENSION_ID)).spawn();
+        },
         "browserPlace" => if let (Ok(h), Ok(at)) = (window.hwnd(), window.inner_position()) {
             let n = |i: usize| args.get(i).and_then(Value::as_f64).unwrap_or(0.);
             browser::place(h.0 as isize, (at.x, at.y), scale, [n(0), n(1), n(2), n(3)], args.get(4) == Some(&Value::Bool(true)));
@@ -431,7 +434,18 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "shellStop" => slow(move || shellrun::stop(&id)).await,
         "addons" => slow(addons::list).await,
         "browserProfiles" => slow(crate::base::chrome::profiles).await,
-        "browserSetting" => { let home = s.home.clone(); slow(move || { if let Some(on) = args[0].as_bool() { if let Err(e) = browser_setup::set(&home, on) { return json!({ "error": e }) } if !on { browser::release() } } json!(browser_setup::on(&home)) }).await }
+        "browserSetting" => {
+            let (home, s2) = (s.home.clone(), s.clone());
+            slow(move || {
+                if let Some(on) = args[0].as_bool() {
+                    if let Err(e) = browser_setup::set(&home, on) { return json!({ "error": e }) }
+                    if !on { browser::release() }
+                    // every window shows or hides its Browser tab
+                    s2.windows.all(&json!({ "t": "browserOn", "on": browser_setup::on(&home) }));
+                }
+                json!(browser_setup::on(&home))
+            }).await
+        }
         "browserState" => Ok(browser::state()),
         "browserOpen" => {
             let token = s.keeper.ask("browser-panel-open", json!({}), WAIT).await?["token"].as_str().unwrap_or("").to_owned();

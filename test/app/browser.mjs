@@ -6,19 +6,29 @@ import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { EXE, endKeeper, launch, newHome, until } from './drive.mjs'
+import readline from 'node:readline'
+import { EXE, endKeeper, engines, launch, newHome, until } from './drive.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url)), REG = `Software\\shellBayTest-${process.pid}`
 
-async function start() {
+async function start({ agents = false } = {}) {
   const home = newHome()
+  // a pretend Claude that also notes the key shellBay gives its tools, so a test can act as its tools
+  let claude = ''
+  if (agents) {
+    const e = engines(home), cmd = path.join(home, 'bin', 'claude.cmd')
+    fs.writeFileSync(cmd, `@echo %SHELLBAY_SESSION% %SHELLBAY_BROWSER_KEY%>> "${path.join(home, 'keys.txt')}"\r\n` + fs.readFileSync(cmd, 'utf8'))
+    claude = e.claude
+  }
   fs.writeFileSync(path.join(home, 'Local State'), JSON.stringify({ profile: { last_used: 'Default', info_cache: { Default: { name: 'Main', user_name: 'me@example.com' }, 'Profile 2': { name: 'Work', user_name: '' } } } }))
   Object.assign(process.env, { SHELLBAY_CHROME: path.join(here, 'fake-chrome.cmd'), SHELLBAY_BROWSER_REG: REG, SHELLBAY_CHROME_STATE: path.join(home, 'Local State') })
   const app = await launch(home), p = await app.page()
   await until('the window', async () => /Start a session/.test(await p.text()))
   const host = spawn(EXE, ['--browser-host-test'], { env: { ...process.env, SHELLBAY_HOME: home }, stdio: 'ignore' })
   const file = path.join(home, 'pretend-chrome.json')
-  const chrome = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
+  // the stand-in must never be seen on Matt's screen, whatever shellBay does to it
+  let shown = null
+  const chrome = () => { try { const c = JSON.parse(fs.readFileSync(file, 'utf8')); if (c.visible && c.alpha !== 0) shown ??= c; return c } catch { return null } }
   const tell = (what) => fs.writeFileSync(path.join(home, 'pretend-chrome.cmd'), what)
   const end = async () => {
     try { tell('close') } catch {}
@@ -26,8 +36,10 @@ async function start() {
     await endKeeper(home).catch(() => {})
     app.killTree()
     try { execFileSync('reg', ['delete', `HKCU\\${REG}`, '/f'], { stdio: 'ignore' }) } catch {}
+    assert.equal(shown, null, `the stand-in Chrome could be seen: ${JSON.stringify(shown)}`)
   }
-  return { home, app, p, chrome, tell, end }
+  const keyOf = (id) => (fs.existsSync(path.join(home, 'keys.txt')) ? fs.readFileSync(path.join(home, 'keys.txt'), 'utf8') : '').split(/\r?\n/).map((l) => l.trim().split(' ')).find(([s, k]) => s === id && k)?.[1]
+  return { home, app, p, chrome, tell, end, claude, keyOf }
 }
 
 /** Opens the panel's Chrome and places it at 100,50 500×400 in the window. */
@@ -66,6 +78,7 @@ test('Maximising Chrome pops it out of the panel, and Back in the panel sticks i
     await until('Chrome owned', () => t.chrome()?.owner > 0)
     t.tell('maximize')
     await until('it popped out', async () => t.chrome().owner === 0 && (await t.p.eval('return (await bay.browserState()).state')) === 'popped', 10_000)
+      .catch(async () => assert.fail(`Chrome is at ${JSON.stringify(t.chrome())}, the tab says ${JSON.stringify(await t.p.eval('return await bay.browserState()'))}`))
     assert.equal((await t.p.eval('return await bay.browserBack()')).state, 'in-panel')
     await until('it owned again', () => t.chrome().owner > 0)
   } finally { await t.end() }
@@ -95,5 +108,74 @@ test('Turning the Browser tab off removes what it put in the registry', async ()
     assert.ok(!has('NativeMessagingHosts\\com.shellbay.browser'))
     assert.doesNotMatch(execFileSync('reg', ['query', `HKCU\\${REG}`, '/s'], { encoding: 'utf8' }).toString(), /[a-p]{32}/)
     assert.ok(!fs.existsSync(path.join(t.home, 'browser-on')))
+  } finally { await t.end() }
+})
+
+/** shellBay's tools as a chat's agent runs them, with that chat's key. */
+function tools(t, id) {
+  const p = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: t.home, SHELLBAY_SESSION: id, SHELLBAY_BROWSER_KEY: t.keyOf(id) }, stdio: ['pipe', 'pipe', 'inherit'] }), got = new Map()
+  readline.createInterface({ input: p.stdout }).on('line', (l) => { const m = JSON.parse(l); got.set(m.id, m) })
+  let n = 0
+  const call = (name, args = {}) => { const id = ++n; p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n'); return until(`${name} to answer`, () => got.get(id), 30_000).then((m) => m.result) }
+  return { call, end: () => p.kill() }
+}
+const q = JSON.stringify
+const tab = (p, name) => p.eval(`const b = [...document.querySelectorAll('.files .tab-row button')].find((b) => b.textContent === ${q(name)}); if (!b) return false; b.click(); return true`)
+const pressed = (p) => p.eval(`return document.querySelector('.files .tab-row button[aria-pressed=true]')?.textContent ?? ''`)
+
+test('The Browser tab opens Chrome over the panel, at least 520 wide, and an agent\'s click waits for Allow', async () => {
+  const t = await start({ agents: true })
+  try {
+    assert.equal(await t.p.eval('return await bay.browserSetting(true)'), true)
+    const s = await t.p.eval(`return await bay.ask('create',{command:${q(t.claude)},cwd:${q(t.home)}})`)
+    await until('its key', () => t.keyOf(s.id))
+    await until('its row', () => t.p.eval(`const b = document.querySelector('[data-session="${s.id}"]'); b?.click(); return !!b`))
+    await until('the Browser tab', () => tab(t.p, 'Browser'))
+    await until('the profiles', async () => /Main/.test(await t.p.text()) && /me@example\.com/.test(await t.p.text()))
+    await t.p.eval(`[...document.querySelectorAll('.browser button')].find((b) => b.textContent === 'Open Chrome here').click()`)
+    const dpr = await t.p.eval('return devicePixelRatio')
+    await until('Chrome over the panel', async () => {
+      const r = await t.p.eval(`const r = document.querySelector('.browser-view')?.getBoundingClientRect(); return r && [r.left, r.top, r.width, r.height]`), c = t.chrome()
+      return r && c && c.owner > 0 && c.visible && near([c.x, c.y, c.w, c.h], [c.ownerX + Math.round(r[0] * dpr), c.ownerY + Math.round(r[1] * dpr), Math.round(r[2] * dpr), Math.round(r[3] * dpr)])
+    }, 15_000).catch(() => assert.fail(`Chrome is at ${q(t.chrome())}`))
+    assert.ok(await t.p.eval(`return document.querySelector('.files').getBoundingClientRect().width`) >= 520, 'wide enough for Chrome')
+    // a menu over the page puts Chrome out of the way
+    await t.p.eval(`document.body.dataset.over = '1'`)
+    await until('Chrome steps aside', () => t.chrome().visible === false)
+    await t.p.eval(`delete document.body.dataset.over`)
+    await until('Chrome back', () => t.chrome().visible === true)
+
+    const a = tools(t, s.id)
+    const opened = await a.call('browser_open', { url: 'https://example.com/' })
+    assert.equal(opened.isError, false, opened.content[0].text)
+    const clicked = a.call('browser_click', { number: 1 })
+    await until('the card', async () => /Click link "Buy" on example\.com\?/.test(await t.p.text()), 15_000)
+    await t.p.eval(`[...document.querySelectorAll('.browser-ask button')].find((b) => b.textContent === 'Allow').click()`)
+    const r = await clicked
+    assert.equal(r.isError, false, r.content[0].text)
+    assert.match(r.content[0].text, /Clicked link "Buy"/)
+    await until('the card gone', async () => !/Click link "Buy"/.test(await t.p.text()))
+    const asked = fs.readFileSync(path.join(t.home, 'pretend-chrome.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    assert.ok(asked.some((m) => m.cmd === 'click' && !m.check && m.chat === s.id), 'it clicked, as this chat')
+    a.end()
+  } finally { await t.end() }
+})
+
+test('A chat Matt is not looking at opens the browser without taking the view away', async () => {
+  const t = await start({ agents: true })
+  try {
+    assert.equal(await t.p.eval('return await bay.browserSetting(true)'), true)
+    const a = await t.p.eval(`return await bay.ask('create',{command:${q(t.claude)},cwd:${q(t.home)}})`)
+    const b = await t.p.eval(`return await bay.ask('create',{command:${q(t.claude)},cwd:${q(t.home)}})`)
+    await until('their keys', () => t.keyOf(a.id) && t.keyOf(b.id))
+    await until('a picked', () => t.p.eval(`const r = document.querySelector('[data-session="${a.id}"]'); r?.click(); return r?.getAttribute('aria-current') === 'true'`))
+    await until('the Files tab', () => tab(t.p, 'Files'))
+    const other = tools(t, b.id)
+    const r = await other.call('browser_open', { url: 'https://example.com/' })
+    assert.equal(r.isError, false, r.content[0].text)
+    assert.equal(await pressed(t.p), 'Files', 'still on what Matt was looking at')
+    assert.equal(await t.p.eval(`return document.querySelector('[data-session="${a.id}"]').getAttribute('aria-current')`), 'true')
+    assert.match(await t.p.eval(`return document.querySelector('[data-session="${b.id}"]').textContent`), /Using the browser|Done|Idle/)
+    other.end()
   } finally { await t.end() }
 })

@@ -42,7 +42,7 @@ pub fn open(profile: &str, token: &str, owner: isize, tell: &dyn Fn(Value)) -> R
     { let mut g = G.lock().unwrap(); g.state = "opening"; g.profile = profile.to_owned(); }
     tell(state());
     let page = format!("chrome-extension://{}/start.html#{token}", chrome::EXTENSION_ID);
-    std::process::Command::new(&exe).arg(format!("--profile-directory={profile}")).arg("--new-window").arg(&page).spawn().map_err(|e| format!("Chrome didn't start: {e}"))?;
+    { use std::os::windows::process::CommandExt; std::process::Command::new(&exe).arg(format!("--profile-directory={profile}")).arg("--new-window").arg(&page).creation_flags(0x0800_0000).spawn() }.map_err(|e| format!("Chrome didn't start: {e}"))?;
     let end = Instant::now() + Duration::from_secs(15);
     let found = loop {
         if let Some(h) = find(token) { break h }
@@ -72,8 +72,10 @@ fn take(chrome: isize, owner: isize) {
     let mut g = G.lock().unwrap();
     g.known = known;
     g.before = rect(chrome);
-    (g.chrome, g.owner, g.state, g.placed, g.last_active) = (chrome, owner, "in-panel", None, chrome);
+    (g.chrome, g.owner, g.state, g.placed, g.last_active, g.shown) = (chrome, owner, "in-panel", None, chrome, false);
     own(chrome, owner);
+    // out of sight until the Browser tab says where the panel is
+    unsafe { ShowWindow(chrome as HWND, SW_HIDE) };
 }
 
 /// Where the panel is, in CSS pixels inside shellBay's window, whose inside starts at origin (physical pixels) and is scaled by scale. show false hides Chrome.
@@ -94,8 +96,13 @@ fn put(g: &mut Glue, origin: (i32, i32), scale: f64) {
     if g.state != "in-panel" || !alive(g.chrome) { return }
     let Some([x, y, w, h]) = g.css else { return };
     let at = [origin.0 + (x * scale).round() as i32, origin.1 + (y * scale).round() as i32, (w * scale).round() as i32, (h * scale).round() as i32];
-    let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | if g.shown { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-    unsafe { SetWindowPos(g.chrome as HWND, std::ptr::null_mut(), at[0], at[1], at[2], at[3], flags) };
+    let h = g.chrome as HWND;
+    unsafe {
+        if g.shown { SetWindowPos(h, std::ptr::null_mut(), at[0], at[1], at[2], at[3], SWP_NOACTIVATE | SWP_NOOWNERZORDER); }
+        // shown and hidden as a window expects to be, so it knows it can be seen
+        let seen = IsWindowVisible(h) != 0;
+        if g.shown && !seen { ShowWindow(h, SW_SHOWNOACTIVATE); } else if !g.shown && seen { ShowWindow(h, SW_HIDE); }
+    }
     g.placed = g.shown.then_some(at);
 }
 

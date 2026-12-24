@@ -28,7 +28,7 @@ import { markUndone, Reading, type Rewind } from './Reading.tsx'
 import { RewindDialog } from './RewindDialog.tsx'
 import { useAsChat } from './useAsChat.ts'
 import { hostOf, Sidebar } from './Sidebar.tsx'
-import { agentName, answered, closedOnes, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
+import { agentName, answered, closedOnes, current as storeNow, grouped, isAgent, projectKey, useStore, whenDragged, whenShown, type Dragged } from './store.ts'
 import { TextMenu } from './TextMenu.tsx'
 import { Menu } from './Menu.tsx'
 import { noteOf, toldOf, toldOfPast, type Told } from './note.ts'
@@ -338,6 +338,14 @@ export function App({ info }: { info: Info }) {
   // the agents each session started, and the one being read instead of the terminal
   const helpers = useHelpers(sessions, page ? null : now), [helper, setHelper] = useState<{ of: string; one: Helper } | null>(null), reads = helper && helper.of === now?.id ? helper.one : null
   const [tab, setTab] = useState(() => localStorage.getItem('panel') ?? 'files'), turnTo = (t: string) => { setTab(t); localStorage.setItem('panel', t) }
+  // an agent asked for the browser: its own chat shows the Browser tab; for another, Chrome opens in the panel without taking the view away
+  const wanting = alone || project ? null : everything.find((s) => s.browserWant)?.id ?? null
+  useEffect(() => {
+    if (!wanting || !storeNow().browserOn) return
+    if (wanting === now?.id) { setFiles(true); turnTo('browser') }
+    const b = storeNow().browser?.state
+    if (b !== 'in-panel' && b !== 'opening') void bay.browserProfiles().then((all) => { const dir = localStorage.getItem('browser profile') ?? all[0]?.dir; if (dir) void bay.browserOpen(dir).catch(() => {}) })
+  }, [wanting])
   const openHelper = (s: Session, h: Helper | null) => { setPicked(s.id); if (h) setHelper({ of: s.id, one: h }); else { setFiles(true); turnTo('agents') } }
   const [from, setFrom] = useState<{ root: string; n: number } | null>(null), showMore = (root: string) => { setFrom((f) => ({ root, n: (f?.n ?? 0) + 1 })); showPage('history') }
   const showWindow = (pid: number) => void bay.showWindow(pid).then((ok) => { if (!ok) setToast({ text: 'Its window could not be brought forward' }) }, (e) => setToast({ text: e.message }))

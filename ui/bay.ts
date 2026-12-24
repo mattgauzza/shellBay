@@ -57,6 +57,7 @@ const bay: Bay = {
   browserPopOut: () => ask('browserPopOut'),
   browserBack: () => ask('browserBack'),
   browserRelease: () => ask('browserRelease'),
+  browserAdd: (profile) => tell('browserAdd', profile),
   shellStop: (key) => ask('shellStop', key),
   portAddress: (host, port) => ask('portAddress', host, port),
   showWindow: (pid) => ask('showWindow', pid),
