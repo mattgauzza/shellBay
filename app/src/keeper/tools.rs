@@ -191,10 +191,10 @@ async fn browser(from: &str, name: &str, a: &Value) -> Result<Value, String> {
         "browser_read" => { let (pipe, _) = may(from, &key, "read", "", false).await?; Ok(text(s(&chrome(&pipe, from, "read", json!({})).await?["text"]))) }
         "browser_click" => {
             let (pipe, _) = may(from, &key, "read", "", false).await?;
-            let target = json!({ "n": a["number"], "text": a["text"] });
             let t = chrome(&pipe, from, "click", json!({ "n": a["number"], "text": a["text"], "check": true })).await?;
             let (pipe, _) = may(from, &key, "click", &format!("Click {} on {}?", s(&t["target"]), s(&t["host"])), false).await?;
-            let r = chrome(&pipe, from, "click", target).await?;
+            // what the person allowed, which Chrome checks is still there
+            let r = chrome(&pipe, from, "click", json!({ "n": t["n"], "expect": { "target": t["target"], "host": t["host"] } })).await?;
             Ok(text(format!("Clicked {}. Read the page again to see what changed.", s(&r["clicked"]))))
         }
         "browser_type" => {
@@ -204,7 +204,7 @@ async fn browser(from: &str, name: &str, a: &Value) -> Result<Value, String> {
             let words = s(&a["text"]);
             let summary = if password { format!("Type into a password field on {}?", s(&t["host"])) } else { format!("Type \"{}\" into {} on {}?", crate::base::text::clean_line(&words, 60), s(&t["field"]), s(&t["host"])) };
             let (pipe, _) = may(from, &key, "type", &summary, password).await?;
-            let r = chrome(&pipe, from, "type", json!({ "n": a["number"], "text": words, "enter": a["enter"] == true })).await?;
+            let r = chrome(&pipe, from, "type", json!({ "n": t["n"], "text": words, "enter": a["enter"] == true, "passwordOk": password, "expect": { "target": t["field"], "host": t["host"] } })).await?;
             Ok(text(format!("Typed into {}{}.", s(&r["typed"]), if a["enter"] == true { " and pressed Enter" } else { "" })))
         }
         "browser_screenshot" => { let (pipe, _) = may(from, &key, "shot", "", false).await?; Ok(shot_content(&chrome(&pipe, from, "shot", json!({})).await?)) }

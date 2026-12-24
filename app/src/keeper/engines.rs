@@ -111,6 +111,7 @@ impl Keeper {
             (s.note, s.failed) = if shown { (clean_line(&why, 200), true) } else { (String::new(), false) };
             if cut && s.open { s.interrupted = true }
         });
+        self.browser_turn_end(id);
     }
 
     /// Ends an engine that shellBay stops itself, and tells the windows, so what they show of it ends too.

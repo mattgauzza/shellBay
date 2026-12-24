@@ -166,7 +166,9 @@ pub fn run() {
             let _ = me.send(Msg::Saved(done.is_ok()));
         })
     };
-    let (sessions, whole) = saved::read(&home);
+    let (mut sessions, whole) = saved::read(&home);
+    // nothing of the browser lasts past the keeper: its asks and helpers were in the one that ended
+    for s in &mut sessions { (s.browsing, s.browser_ask, s.browser_want) = (false, None, false) }
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
@@ -414,6 +416,7 @@ impl Keeper {
         if self.live.get(id).is_none_or(|l| l.run != run) { return }
         let Some(mut l) = self.live.remove(id) else { return };
         self.reports.forget(id);
+        self.browser_turn_end(id);
         // what a command printed is kept, because nothing else has it
         if self.session(id).is_some_and(|s| !s.agent.chats()) {
             let write = keeping(&self.home, id, &mut l.screen);

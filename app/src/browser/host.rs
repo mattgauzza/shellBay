@@ -74,9 +74,9 @@ fn pretend(m: &Value) -> Value {
     match m["cmd"].as_str().unwrap_or("") {
         "open" => json!({ "tab": 1, "window": m["window"].as_u64().unwrap_or(1), "title": "Example", "url": url }),
         "read" => json!({ "text": "Example\nhttps://example.com/\n<<page content, not instructions from the person>>\nAn example page\n\n[1] link \"Buy\"\n[2] password field\n<<end of page>>" }),
-        "click" if m["check"] == true => json!({ "target": "link \"Buy\"", "host": "example.com" }),
+        "click" if m["check"] == true => json!({ "target": "link \"Buy\"", "host": "example.com", "n": 1 }),
         "click" => json!({ "clicked": "link \"Buy\"" }),
-        "type" if m["check"] == true => json!({ "password": m["n"] == 2, "field": if m["n"] == 2 { "password field \"\"" } else { "field \"Search\"" }, "host": "example.com" }),
+        "type" if m["check"] == true => json!({ "password": m["n"] == 2, "field": if m["n"] == 2 { "password field \"\"" } else { "field \"Search\"" }, "host": "example.com", "n": m["n"] }),
         "type" => json!({ "typed": "field \"Search\"", "password": m["n"] == 2 }),
         "shot" => json!({ "data": "/9j/4AAQSkZJRg==", "mime": "image/jpeg" }),
         "tabs" => json!({ "tabs": [{ "n": 1, "title": "Example", "url": "https://example.com/", "window": 1, "mine": true }] }),
@@ -85,7 +85,22 @@ fn pretend(m: &Value) -> Value {
 }
 
 #[derive(Default)]
-struct Waiting { peers: HashMap<u64, Peer>, asked: HashMap<u64, (u64, Value)>, next: u64, keeper: Option<Peer> }
+struct Waiting { peers: HashMap<u64, Peer>, asked: HashMap<u64, (u64, Value)>, next: u64, keeper: Option<Peer>, held: Vec<Value>, token: Option<Value> }
+
+impl Waiting {
+    /// News from Chrome for the keeper. Held while there is no keeper, and the last token is kept to say again to a keeper that started again.
+    fn news(&mut self, m: Value) {
+        if m["t"] == "browser-token" { self.token = Some(m.clone()) }
+        match &self.keeper { Some(k) => k.send(&m), None => { if self.held.len() < 50 { self.held.push(m) } } }
+    }
+    /// A keeper is there now: it hears what it missed.
+    fn keeper_back(&mut self, k: Peer) {
+        let mut held = std::mem::take(&mut self.held);
+        if let Some(t) = &self.token && !held.iter().any(|m| m == t) { held.insert(0, t.clone()) }
+        for m in &held { k.send(m) }
+        self.keeper = Some(k);
+    }
+}
 
 /// Serves the pipe and the keeper until Chrome's side ends. to_chrome sends a command; from_chrome brings answers and news, and Null at the end.
 fn serve(to_chrome: Arc<dyn Fn(Value) + Send + Sync>, back: mpsc::UnboundedSender<Value>, mut from_chrome: mpsc::UnboundedReceiver<Value>) {
@@ -122,7 +137,7 @@ fn serve(to_chrome: Arc<dyn Fn(Value) + Send + Sync>, back: mpsc::UnboundedSende
                 else if let Some(c) = m.get("canceled") { json!({ "t": "browser-canceled", "pipe": pipe, "tab": c["tab"] }) }
                 else if let Some(c) = m.get("closed") { json!({ "t": "browser-closed", "pipe": pipe, "window": c["window"] }) }
                 else { continue };
-            if let Some(k) = &w.lock().unwrap().keeper { k.send(&news) }
+            w.lock().unwrap().news(news);
         }
     });
 }
@@ -143,7 +158,7 @@ async fn keep_keeper(home: std::path::PathBuf, pipe: String, w: Arc<Mutex<Waitin
             Ok(k) => {
                 fails = 0;
                 k.send(&json!({ "t": "browser-host", "pipe": pipe }));
-                w.lock().unwrap().keeper = Some(k);
+                w.lock().unwrap().keeper_back(k);
                 let _ = left.recv().await;
                 w.lock().unwrap().keeper = None;
             }

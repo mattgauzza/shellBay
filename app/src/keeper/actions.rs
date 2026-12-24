@@ -139,6 +139,7 @@ impl Keeper {
                 let was = self.session(&id).map(|s| s.status).unwrap_or_default();
                 if let Some(l) = self.engines.get_mut(&id) { l.closing.get_or_insert((Instant::now() + UNDO, was)); }
                 self.change(&id, true, |s| { s.open = false; s.closed_at = Some(now()); s.status = Status::Ended });
+                self.browser_turn_end(&id);
                 if let Some(l) = self.live.get_mut(&id) { l.closing.get_or_insert_with(|| Instant::now() + UNDO); }
                 // a closed chat is out of its group, so it does not come back into it when it opens again
                 self.quit_group(&id);

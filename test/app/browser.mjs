@@ -169,7 +169,7 @@ test('The Browser tab opens Chrome over the panel, at least 520 wide, and an age
     assert.match(r.content[0].text, /Clicked link "Buy"/)
     await until('the card gone', async () => !/Click link "Buy"/.test(await t.p.text()))
     const asked = fs.readFileSync(path.join(t.home, 'pretend-chrome.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    assert.ok(asked.some((m) => m.cmd === 'click' && !m.check && m.chat === s.id), 'it clicked, as this chat')
+    assert.ok(asked.some((m) => m.cmd === 'click' && !m.check && m.chat === s.id && m.expect?.target === 'link "Buy"'), 'it clicked what was allowed, as this chat')
     a.end()
   } finally { await t.end() }
 })
@@ -190,5 +190,35 @@ test('A chat Matt is not looking at opens the browser without taking the view aw
     assert.equal(await t.p.eval(`return document.querySelector('[data-session="${a.id}"]').getAttribute('aria-current')`), 'true')
     assert.match(await t.p.eval(`return document.querySelector('[data-session="${b.id}"]').textContent`), /Using the browser|Done|Idle/)
     other.end()
+  } finally { await t.end() }
+})
+
+test('Closing a chat while its click waits for Allow takes the card away and answers no', async () => {
+  const t = await start({ agents: true })
+  try {
+    await opened(t)
+    const s = await t.p.eval(`return await bay.ask('create',{command:${q(t.claude)},cwd:${q(t.home)}})`)
+    await until('its key', () => t.keyOf(s.id))
+    const a = tools(t, s.id)
+    assert.equal((await a.call('browser_open', { url: 'https://example.com/' })).isError, false)
+    const clicked = a.call('browser_click', { number: 1 })
+    const saved = () => JSON.parse(fs.readFileSync(path.join(t.home, 'sessions.json'), 'utf8')).find?.((x) => x.id === s.id) ?? JSON.parse(fs.readFileSync(path.join(t.home, 'sessions.json'), 'utf8')).sessions?.find((x) => x.id === s.id)
+    await until('the card', () => saved()?.browserAsk, 15_000)
+    await t.p.eval(`return await bay.ask('close',{id:${q(s.id)}})`)
+    const r = await Promise.race([clicked, new Promise((ok) => setTimeout(() => ok(null), 8000))])
+    assert.ok(r, 'the click was answered')
+    assert.match(r.content[0].text, /didn't allow/)
+    await until('no card and not using the browser', () => { const x = saved(); return x && !x.browserAsk && !x.browsing })
+    a.end()
+  } finally { await t.end() }
+})
+
+test('After the keeper restarts, the panel is still the browser agents use', async () => {
+  const t = await start()
+  try {
+    await opened(t)
+    assert.notEqual(await t.p.eval(`return await bay.ask('browser-panel',{})`), null)
+    await endKeeper(t.home)
+    await until('the keeper back with the panel', async () => (await t.p.eval(`try { return await bay.ask('browser-panel',{}) } catch { return null }`)) !== null, 30_000)
   } finally { await t.end() }
 })

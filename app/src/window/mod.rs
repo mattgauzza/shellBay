@@ -119,7 +119,11 @@ pub fn run() {
         std::thread::spawn({ let s = s.clone(); move || match folder { Some(f) => s.open_folder(&f), None => { s.windows.open(None, None); } } });
         std::thread::spawn({ let s = s.clone(); move || loop { if !s.quitting.load(Relaxed) { s.left.look(s.keeper_pid()) } std::thread::sleep(LOOK) } });
         // while Chrome shows in the side panel, a light look notices Matt moving or closing it, or switching profile from it
-        std::thread::spawn({ let s = s.clone(); move || loop { if browser::look() { s.windows.all(&browser::state()) } std::thread::sleep(Duration::from_millis(500)) } });
+        std::thread::spawn({ let s = s.clone(); move || loop {
+            if browser::look() { s.windows.all(&browser::state()) }
+            if browser::retie().is_some() { work::spawn(retie_browser(s.clone())); }
+            std::thread::sleep(Duration::from_millis(500))
+        } });
         std::thread::spawn(move || drag::watch(s));
         Ok(())
     }).build(tauri::generate_context!()).expect("the window system did not start");
@@ -229,6 +233,8 @@ impl Shell {
                 // a keeper that started again knows nothing of what windows show
                 let shown = self.showing("", None);
                 if shown["ids"].as_array().is_some_and(|l| !l.is_empty()) { self.keeper.send(&json!({ "t": "showing", "ids": shown["ids"] })) }
+                // nor which Chrome window is the panel's
+                if let Some(token) = browser::token() { self.keeper.send(&json!({ "t": "browser-panel-open", "token": token })) }
             }
             "keeper" => { *self.keeper_runs.lock().unwrap() = text(m.get("runs")).into(); return }
             "session" => {
@@ -565,5 +571,18 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         "note" => slow(move || about::note(&s.home, &id, args[1].as_str().unwrap_or("")).is_ok()).await,
         "paste" => slow(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()).await,
         _ => no(),
+    }
+}
+
+/// The panel took over a window of another profile: the keeper learns which window it is from a start page opened in it, which closes itself.
+/// Chrome opens a page as a tab in the window of that profile Matt used last, which is the one just taken.
+async fn retie_browser(s: Arc<Shell>) {
+    let Some(profile) = crate::base::chrome::profiles().into_iter().next().map(|p| p.dir) else { return };
+    let Ok(r) = s.keeper.ask("browser-panel-open", json!({}), WAIT).await else { return };
+    let token = r["token"].as_str().unwrap_or("").to_owned();
+    browser::retied(&profile, &token);
+    s.windows.all(&browser::state());
+    if let Some(exe) = crate::base::chrome::chrome_exe() {
+        let _ = Command::new(exe).creation_flags(NO_WINDOW).arg(format!("--profile-directory={profile}")).arg(format!("chrome-extension://{}/start.html#{token}.close", crate::base::chrome::EXTENSION_ID)).spawn();
     }
 }

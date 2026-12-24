@@ -158,6 +158,8 @@ impl Keeper {
 
     /// Looks now and then at what sessions do, and puts to sleep the ones that only sit there.
     pub(super) fn sleep_tick(&mut self) {
+        // an ask Matt left too long counts as not allowed, even when nothing asks after it
+        for chat in self.browser.expired(now()) { self.change(&chat, true, |s| s.browser_ask = None) }
         // a short request between looks is use too
         if self.conn_look.elapsed() >= Duration::from_secs(5) {
             self.conn_look = Instant::now();

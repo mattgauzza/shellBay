@@ -29,6 +29,8 @@ pub struct State {
     token: Option<String>,
     keys: HashMap<String, String>,
     asks: HashMap<String, Ask>,
+    /// Tokens helpers reported before the window said it opened them, as after the keeper restarts: the window's own token ties at once.
+    seen: HashMap<String, (String, u64)>,
 }
 
 fn fresh() -> String { crate::base::text::hex(&crate::base::text::random(16)) }
@@ -42,11 +44,21 @@ impl State {
         self.hosts.retain(|_, p| *p != peer);
         if self.panel.as_ref().is_some_and(|p| !self.hosts.contains_key(&p.pipe)) { self.panel = None }
     }
-    /// The window opens a Chrome window with this token, which the extension reports back from it.
-    pub fn panel_open(&mut self) -> String { let t = fresh(); self.token = Some(t.clone()); t }
-    /// The extension saw the token: that window is the panel's. A token not asked for is ignored.
+    /// The window opens a Chrome window with this token, which the extension reports back from it. A window that had one already, before the keeper restarted, gives it again.
+    pub fn panel_open(&mut self, had: Option<&str>) -> String {
+        let t = had.filter(|t| !t.is_empty()).map_or_else(fresh, str::to_owned);
+        self.token = Some(t.clone());
+        if let Some((pipe, window)) = self.seen.remove(&t) { self.tie(&pipe, &t, window); }
+        t
+    }
+    /// The extension saw the token: that window is the panel's. A token not asked for is kept a while, in case the window says it is its own.
     pub fn tie(&mut self, pipe: &str, token: &str, window: u64) -> bool {
-        if self.token.as_deref() != Some(token) || !self.hosts.contains_key(pipe) { return false }
+        if !self.hosts.contains_key(pipe) { return false }
+        if self.token.as_deref() != Some(token) {
+            if self.seen.len() >= 8 { self.seen.clear() }
+            self.seen.insert(token.to_owned(), (pipe.to_owned(), window));
+            return false
+        }
         self.panel = Some(Panel { pipe: pipe.to_owned(), window });
         true
     }
@@ -86,7 +98,7 @@ impl State {
 /// Whether a chat's permission setting lets it change things without asking, so clicks and typing need no ask either.
 pub fn edits_without_asking(command: &str, mode: Option<&str>) -> bool {
     let set = mode.map(str::to_owned).or_else(|| { let w: Vec<&str> = command.split_whitespace().collect(); w.iter().position(|x| *x == "--permission-mode").and_then(|i| w.get(i + 1)).map(|m| m.to_string()) });
-    super::launch::skips_permissions(command) || set.is_some_and(|m| matches!(m.as_str(), "acceptEdits" | "bypassPermissions" | "auto" | "dontAsk" | ":workspace" | ":danger-full-access"))
+    super::launch::skips_permissions(command) || set.is_some_and(|m| matches!(m.as_str(), "acceptEdits" | "bypassPermissions" | "auto" | ":workspace" | ":danger-full-access"))
 }
 
 impl Keeper {
@@ -105,7 +117,7 @@ impl Keeper {
             }
             "browser-closed" => { self.browser.closed(&text("pipe"), m["window"].as_u64().unwrap_or(0)); Ok(Value::Null) }
             "browser-canceled" => Ok(Value::Null),
-            "browser-panel-open" => Ok(json!({ "token": self.browser.panel_open() })),
+            "browser-panel-open" => Ok(json!({ "token": self.browser.panel_open(m["token"].as_str()) })),
             "browser-panel" => Ok(self.browser.panel.as_ref().map_or(Value::Null, |p| json!({ "pipe": p.pipe, "window": p.window }))),
             "browser-panel-want" => {
                 if self.browser.key_for(&from) != key || key.is_empty() { return Some(refuse("Only a chat that shellBay runs can use its browser")) }
@@ -169,7 +181,7 @@ mod tests {
     use super::*;
     const OFF: bool = false;
 
-    fn tied() -> State { let mut b = State::default(); b.host("browser-9", 1); let t = b.panel_open(); b.tie("browser-9", &t, 7); b }
+    fn tied() -> State { let mut b = State::default(); b.host("browser-9", 1); let t = b.panel_open(None); b.tie("browser-9", &t, 7); b }
 
     #[test]
     fn a_wrong_key_is_refused() {
@@ -190,6 +202,7 @@ mod tests {
         assert!(edits_without_asking("claude --permission-mode acceptEdits", None));
         assert!(!edits_without_asking("claude", Some("manual")));
         assert!(edits_without_asking("codex", Some(":workspace")));
+        assert!(!edits_without_asking("claude", Some("dontAsk")), "it refuses what wasn't allowed ahead, so it asks here");
     }
 
     #[test]
@@ -216,7 +229,7 @@ mod tests {
     fn the_token_ties_the_panel() {
         let mut b = State::default();
         b.host("browser-9", 1);
-        let t = b.panel_open();
+        let t = b.panel_open(None);
         assert!(!b.tie("browser-9", "not-it", 3));
         assert_eq!(b.panel, None);
         assert!(b.tie("browser-9", &t, 3));
@@ -239,5 +252,15 @@ mod tests {
         let mut b = tied();
         let k = b.key_for("a");
         assert_eq!(b.check(0, OFF, "a", &k, "read", false, true).unwrap_err(), "The Browser tab is off in shellBay's settings.");
+    }
+
+    #[test]
+    fn the_panel_ties_again_after_the_keeper_restarts() {
+        // the helper says its token before the window says it is the panel's
+        let mut b = State::default();
+        b.host("browser-9", 1);
+        assert!(!b.tie("browser-9", "old", 7));
+        assert_eq!(b.panel_open(Some("old")), "old");
+        assert_eq!(b.panel, Some(Panel { pipe: "browser-9".into(), window: 7 }));
     }
 }
