@@ -7,18 +7,25 @@ use windows_sys::Win32::{Foundation::{HWND, LPARAM, RECT}, UI::WindowsAndMessagi
 
 /// The panel's Chrome window and where it was before shellBay took it.
 #[derive(Default)]
-struct Glue { chrome: isize, owner: isize, before: Option<[i32; 4]>, placed: Option<[i32; 4]>, css: Option<[f64; 4]>, shown: bool, state: &'static str, profile: String, last_active: isize, known: Vec<isize>, token: String, at: Option<((i32, i32), f64)>, retie: bool }
-static G: Mutex<Glue> = Mutex::new(Glue { chrome: 0, owner: 0, before: None, placed: None, css: None, shown: false, state: "none", profile: String::new(), last_active: 0, known: Vec::new(), token: String::new(), at: None, retie: false });
+struct Glue { chrome: isize, owner: isize, before: Option<[i32; 4]>, placed: Option<[i32; 4]>, css: Option<[f64; 4]>, shown: bool, state: &'static str, profile: String, last_active: isize, known: Vec<isize>, token: String, at: Option<((i32, i32), f64)>, retie: bool, zoomed: bool, least: i32 }
+static G: Mutex<Glue> = Mutex::new(Glue { chrome: 0, owner: 0, before: None, placed: None, css: None, shown: false, state: "none", profile: String::new(), last_active: 0, known: Vec::new(), token: String::new(), at: None, retie: false, zoomed: false, least: 0 });
 
 /// What the Browser tab shows: none, opening, in-panel, popped, closed or no-extension.
 /// The token of the panel's window while Chrome is the panel's, so a keeper that started again can be told it.
 pub fn token() -> Option<String> { let g = G.lock().unwrap(); (matches!(g.state, "in-panel" | "popped") && !g.token.is_empty()).then(|| g.token.clone()) }
 
-pub fn state() -> Value { let g = G.lock().unwrap(); json!({ "t": "browser", "state": g.state, "profile": g.profile }) }
+/// least is the width Chrome won't go narrower than, in the page's pixels, once it is known, so the panel can be made that wide.
+pub fn state() -> Value { let g = G.lock().unwrap(); let least = g.at.map_or(0, |(_, s)| (g.least as f64 / s).ceil() as i32); json!({ "t": "browser", "state": g.state, "profile": g.profile, "least": least }) }
 
 fn rect(h: isize) -> Option<[i32; 4]> {
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     (unsafe { GetWindowRect(h as HWND, &mut r) } != 0).then_some([r.left, r.top, r.right - r.left, r.bottom - r.top])
+}
+/// What the glue did, for finding out why Chrome left the panel. Kept short in shellBay's home.
+fn note(what: &str) {
+    let f = crate::base::home::home().join("browser-glue.log");
+    if std::fs::metadata(&f).is_ok_and(|m| m.len() > 200_000) { let _ = std::fs::remove_file(&f); }
+    if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(f) { use std::io::Write; let _ = writeln!(o, "{} {what}", crate::base::now()); }
 }
 fn pid_of(h: isize) -> u32 { let mut p = 0; unsafe { GetWindowThreadProcessId(h as HWND, &mut p) }; p }
 fn alive(h: isize) -> bool { h != 0 && unsafe { IsWindow(h as HWND) } != 0 }
@@ -78,8 +85,13 @@ fn windows_of(pid: u32) -> Vec<isize> {
 /// Takes a Chrome window into the panel, remembering where it was, and which of Chrome's windows were open already.
 fn take(chrome: isize, owner: isize) {
     let known = windows_of(pid_of(chrome));
+    // a maximised window can't sit in the panel: it goes back to its usual size, and is maximised again when it is given back
+    // a minimised one, as Chrome sometimes opens a window behind others, comes back to its usual size too
+    let zoomed = unsafe { IsZoomed(chrome as HWND) } != 0;
+    note(&format!("take {chrome} rect {:?} zoomed {zoomed} minimised {}", rect(chrome), unsafe { IsIconic(chrome as HWND) } != 0));
+    if zoomed || unsafe { IsIconic(chrome as HWND) } != 0 { unsafe { ShowWindow(chrome as HWND, SW_RESTORE) }; }
     let mut g = G.lock().unwrap();
-    g.known = known;
+    (g.known, g.zoomed) = (known, zoomed);
     g.before = rect(chrome);
     (g.chrome, g.owner, g.state, g.placed, g.last_active, g.shown) = (chrome, owner, "in-panel", None, chrome, false);
     own(chrome, owner);
@@ -88,11 +100,14 @@ fn take(chrome: isize, owner: isize) {
 }
 
 /// Where the panel is, in CSS pixels inside shellBay's window, whose inside starts at origin (physical pixels) and is scaled by scale. show false hides Chrome.
-pub fn place(owner: isize, origin: (i32, i32), scale: f64, css: [f64; 4], show: bool) {
+/// Gives true when Chrome turned out wider than the panel, so the page should make the panel wider.
+pub fn place(owner: isize, origin: (i32, i32), scale: f64, css: [f64; 4], show: bool) -> bool {
     let mut g = G.lock().unwrap();
-    if g.owner != owner { return }
+    if g.owner != owner { return false }
     (g.css, g.shown) = (Some(css), show);
+    let was = g.least;
     put(&mut g, origin, scale);
+    g.least > was
 }
 
 /// shellBay's window moved or changed size: Chrome goes with it.
@@ -105,15 +120,21 @@ fn put(g: &mut Glue, origin: (i32, i32), scale: f64) {
     g.at = Some((origin, scale));
     if g.state != "in-panel" || !alive(g.chrome) { return }
     let Some([x, y, w, h]) = g.css else { return };
-    let at = [origin.0 + (x * scale).round() as i32, origin.1 + (y * scale).round() as i32, (w * scale).round() as i32, (h * scale).round() as i32];
+    let mut at = [origin.0 + (x * scale).round() as i32, origin.1 + (y * scale).round() as i32, (w * scale).round() as i32, (h * scale).round() as i32];
+    // wider than the panel can be made, as in a small window: it keeps to the panel's right edge, over some of the chat, not past shellBay's window
+    if g.least > at[2] { at[0] -= g.least - at[2]; at[2] = g.least }
     let h = g.chrome as HWND;
     unsafe {
+        // minimised, as when Matt used Chrome's own button: back to its size first, or it can't be placed
+        if g.shown && IsIconic(h) != 0 { ShowWindow(h, SW_SHOWNOACTIVATE); }
         if g.shown { SetWindowPos(h, std::ptr::null_mut(), at[0], at[1], at[2], at[3], SWP_NOACTIVATE | SWP_NOOWNERZORDER); }
         // shown and hidden as a window expects to be, so it knows it can be seen
         let seen = IsWindowVisible(h) != 0;
         if g.shown && !seen { ShowWindow(h, SW_SHOWNOACTIVATE); } else if !g.shown && seen { ShowWindow(h, SW_HIDE); }
     }
     g.placed = g.shown.then_some(at);
+    // Chrome keeps to its least width, which depends on its toolbar: the panel is made that wide
+    if g.shown && let Some(now) = rect(g.chrome) && now[2] > at[2] + 4 && now[2] > g.least { g.least = now[2] }
 }
 
 /// Gives Chrome's window back as it was: no owner, its old place and size, shown.
@@ -122,6 +143,7 @@ pub fn release() {
     if alive(g.chrome) {
         own(g.chrome, 0);
         if let Some([x, y, w, h]) = g.before { unsafe { SetWindowPos(g.chrome as HWND, std::ptr::null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) }; }
+        if g.zoomed { unsafe { ShowWindow(g.chrome as HWND, SW_SHOWMAXIMIZED) }; }
     }
     *g = Glue { state: "none", profile: std::mem::take(&mut g.profile), ..Glue::default() };
 }
@@ -165,8 +187,11 @@ pub fn look() -> bool {
     let mut g = G.lock().unwrap();
     if g.state != "in-panel" || !g.shown { return false }
     if !alive(g.chrome) { (g.state, g.chrome) = ("closed", 0); return true }
-    let moved = match (rect(g.chrome), g.placed) { (Some(now), Some(was)) => now.iter().zip(was).any(|(a, b)| (a - b).abs() > 4), _ => false };
-    if moved || unsafe { IsZoomed(g.chrome as HWND) } != 0 { drop(g); pop_out(); return true }
+    // minimised with Chrome's own button: it goes back into the panel rather than counting as moved
+    if unsafe { IsIconic(g.chrome as HWND) } != 0 { if let Some((origin, scale)) = g.at { put(&mut g, origin, scale) } return false }
+    // only its place counts: Chrome keeps to its least size when the panel is narrower than that
+    let moved = match (rect(g.chrome), g.placed) { (Some(now), Some(was)) => (now[0] - was[0]).abs() > 4 || (now[1] - was[1]).abs() > 4, _ => false };
+    if moved || unsafe { IsZoomed(g.chrome as HWND) } != 0 { note(&format!("pop out: moved {moved} now {:?} placed {:?} zoomed {}", rect(g.chrome), g.placed, unsafe { IsZoomed(g.chrome as HWND) } != 0)); drop(g); pop_out(); return true }
     let front = unsafe { GetForegroundWindow() } as isize;
     // the panel's own window is owned by shellBay's, so it is told apart from Chrome's other windows by itself
     if front == g.chrome { g.last_active = front; return false }

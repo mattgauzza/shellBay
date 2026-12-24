@@ -152,6 +152,22 @@ fn pointed(facts: &[Fact], cwd: &Path) -> Vec<(PathBuf, bool)> {
     out.into_iter().map(|(_, f, s)| (f, s)).collect()
 }
 
+/// A file the agent named from the folder its commands ran in, not the chat's: "runs/own/knight.jpg" said in prototypes/live.
+/// When it isn't in the chat's folder, a folder the chat already used that ends the same way is where it is.
+fn rebase<'a>(cwd: &Path, file: &Path, known: impl IntoIterator<Item = &'a PathBuf>) -> PathBuf {
+    let Ok(said) = file.strip_prefix(cwd) else { return file.to_owned() };
+    let Some(dir) = said.parent().filter(|d| !d.as_os_str().is_empty()) else { return file.to_owned() };
+    let dir = key(dir);
+    for k in known {
+        let mut at = k.parent();
+        while let Some(a) = at.filter(|a| a.starts_with(cwd) && *a != cwd) {
+            if key(a).ends_with(&format!("\\{dir}")) && let Some(base) = a.to_str().map(|s| &s[..s.len() - dir.len()]) { return Path::new(base).join(said) }
+            at = a.parent();
+        }
+    }
+    file.to_owned()
+}
+
 #[derive(Default)]
 pub struct Watch { logs: Mutex<HashMap<String, Arc<Mutex<Log>>>> }
 impl Watch {
@@ -229,6 +245,7 @@ impl Log {
         if facts.iter().any(|f| matches!(f, Fact::Said { who: Who::You, .. })) { self.turn = self.count }
         let said = facts.iter().map(|f| if let Fact::Said { who: Who::Agent, at, .. } = f { *at } else { 0 }).max().unwrap_or(0);
         for (file, sure) in pointed(&facts, cwd) {
+            let file = if file.exists() { file } else { rebase(cwd, &file, self.uses.values().map(|u| &u.file).chain(self.shown.values().map(|p| &p.file))) };
             self.count += 1;
             let (k, at) = (key(&file), self.count);
             let sure = sure || self.shown.get(&k).is_some_and(|p| p.sure);
@@ -326,6 +343,15 @@ pub fn review(cwd: &str) -> Result<Vec<Compared>, String> {
 mod tests {
     use super::*;
     /// A folder's own settings can name a program that git runs on each changed file.
+    #[test]
+    fn a_path_said_from_a_folder_the_agent_worked_in_is_found_there() {
+        let (cwd, so_far) = (Path::new(r"C:\w"), PathBuf::from(r"C:\w\prototypes\live\runs\own\so-far.jpg"));
+        let said = cwd.join(r"runs\own\knight.jpg");
+        assert_eq!(rebase(cwd, &said, [&so_far]), PathBuf::from(r"C:\w\prototypes\live\runs\own\knight.jpg"), "it worked in prototypes\\live");
+        assert_eq!(rebase(cwd, &cwd.join("knight.jpg"), [&so_far]), cwd.join("knight.jpg"), "a bare name says nothing about its folder");
+        assert_eq!(rebase(cwd, &said, [&PathBuf::from(r"C:\w\other\x.jpg")]), said, "no folder of the chat ends that way");
+    }
+
     #[test]
     fn looking_at_changes_runs_nothing_the_folder_names() {
         let dir = std::env::temp_dir().join(format!("shellbay-test-{}", uuid::Uuid::new_v4()));

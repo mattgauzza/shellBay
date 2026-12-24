@@ -325,5 +325,5 @@ export type AgentUpdate = { agent: string; package: string; version: string; lat
 
 export type ChromeProfile = { dir: string; name: string; email: string; picture: string | null }
 /** What the Browser tab shows. no-extension: Chrome opened, but shellBay's extension is not on in that profile. */
-export type BrowserState = { t: 'browser'; state: 'none' | 'opening' | 'in-panel' | 'popped' | 'closed' | 'no-extension'; profile: string }
+export type BrowserState = { t: 'browser'; state: 'none' | 'opening' | 'in-panel' | 'popped' | 'closed' | 'no-extension'; profile: string; /** The width Chrome won't go narrower than, once known. */ least?: number }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }

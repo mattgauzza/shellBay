@@ -36,6 +36,17 @@ pub fn write_frame(w: &mut impl Write, v: &Value) -> io::Result<()> {
 pub fn wait_after(fails: u32) -> Duration { Duration::from_secs((1u64 << fails.saturating_sub(1).min(3)).min(5)) }
 
 /// Started by Chrome for shellBay's extension.
+/// Chrome starts the helper with Chrome's own environment, so it can't say which shellBay it is for.
+/// The helper's manifest, which Chrome found through the registry, is in that shellBay's home: the helper works from there.
+pub fn find_home() {
+    if std::env::var_os("SHELLBAY_HOME").is_some_and(|v| !v.is_empty()) { return }
+    let root = std::env::var("SHELLBAY_BROWSER_REG").unwrap_or_else(|_| r"Software\Google\Chrome".into());
+    let key = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(format!(r"{root}\NativeMessagingHosts\com.shellbay.browser"));
+    let Some(home) = key.and_then(|k| k.get_value::<String, _>("")).ok().and_then(|m| std::path::Path::new(&m).parent().map(|p| p.to_owned())) else { return };
+    // nothing else runs yet in this process
+    unsafe { std::env::set_var("SHELLBAY_HOME", home) }
+}
+
 pub fn run() {
     if crate::base::start::run_from_copy() { return }
     let (to, from) = mpsc::unbounded_channel();
@@ -124,6 +135,12 @@ fn serve(to_chrome: Arc<dyn Fn(Value) + Send + Sync>, back: mpsc::UnboundedSende
         };
         if wire::serve(&home, &pipe, heard).is_err() { return }
         tokio::spawn(keep_keeper(home.clone(), pipe.clone(), w.clone(), to_chrome.clone()));
+        // with the Browser tab setting off it isn't wanted, and it shouldn't hold shellBay's program open
+        let h = home.clone();
+        tokio::spawn(async move {
+            let mut off = 0;
+            loop { tokio::time::sleep(Duration::from_secs(3)).await; off = if crate::keeper::browser_on(&h) { 0 } else { off + 1 }; if off >= 3 { std::process::exit(0) } }
+        });
         while let Some(m) = from_chrome.recv().await {
             if m.is_null() { break }
             if let Some(n) = m["id"].as_u64() {

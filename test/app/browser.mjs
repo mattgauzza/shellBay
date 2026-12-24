@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import readline from 'node:readline'
@@ -33,13 +34,14 @@ async function start({ agents = false } = {}) {
   const end = async () => {
     try { tell('close') } catch {}
     host.kill()
-    await endKeeper(home).catch(() => {})
+    // the window first: with it still there, it would start the keeper again
     app.killTree()
+    await endKeeper(home).catch(() => {})
     try { execFileSync('reg', ['delete', `HKCU\\${REG}`, '/f'], { stdio: 'ignore' }) } catch {}
     assert.equal(shown, null, `the stand-in Chrome could be seen: ${JSON.stringify(shown)}`)
   }
   const keyOf = (id) => (fs.existsSync(path.join(home, 'keys.txt')) ? fs.readFileSync(path.join(home, 'keys.txt'), 'utf8') : '').split(/\r?\n/).map((l) => l.trim().split(' ')).find(([s, k]) => s === id && k)?.[1]
-  return { home, app, p, chrome, tell, end, claude, keyOf }
+  return { home, app, p, chrome, tell, end, claude, keyOf, host }
 }
 
 /** Opens the panel's Chrome and places it at 100,50 500×400 in the window. */
@@ -108,6 +110,7 @@ test('Turning the Browser tab off removes what it put in the registry', async ()
     assert.ok(!has('NativeMessagingHosts\\com.shellbay.browser'))
     assert.doesNotMatch(execFileSync('reg', ['query', `HKCU\\${REG}`, '/s'], { encoding: 'utf8' }).toString(), /[a-p]{32}/)
     assert.ok(!fs.existsSync(path.join(t.home, 'browser-on')))
+    await until('the helper to end by itself', () => t.host.exitCode !== null, 20_000)
   } finally { await t.end() }
 })
 
@@ -136,7 +139,7 @@ const q = JSON.stringify
 const tab = (p, name) => p.eval(`const b = [...document.querySelectorAll('.files .tab-row button')].find((b) => b.textContent === ${q(name)}); if (!b) return false; b.click(); return true`)
 const pressed = (p) => p.eval(`return document.querySelector('.files .tab-row button[aria-pressed=true]')?.textContent ?? ''`)
 
-test('The Browser tab opens Chrome over the panel, at least 520 wide, and an agent\'s click waits for Allow', async () => {
+test('The Browser tab opens Chrome over the panel, at least 560 wide, and an agent\'s click waits for Allow', async () => {
   const t = await start({ agents: true })
   try {
     assert.equal(await t.p.eval('return await bay.browserSetting(true)'), true)
@@ -145,13 +148,16 @@ test('The Browser tab opens Chrome over the panel, at least 520 wide, and an age
     await until('its row', () => t.p.eval(`const b = document.querySelector('[data-session="${s.id}"]'); b?.click(); return !!b`))
     await until('the Browser tab', () => tab(t.p, 'Browser'))
     await until('the profiles', async () => /Main/.test(await t.p.text()) && /me@example\.com/.test(await t.p.text()))
+    // Chrome won't be narrower than its toolbar needs, here 700 pixels: the panel makes room
+    fs.writeFileSync(path.join(t.home, 'pretend-chrome-least'), String(Math.round(700 * await t.p.eval('return devicePixelRatio'))))
     await t.p.eval(`[...document.querySelectorAll('.browser button')].find((b) => b.textContent === 'Open Chrome here').click()`)
     const dpr = await t.p.eval('return devicePixelRatio')
     await until('Chrome over the panel', async () => {
       const r = await t.p.eval(`const r = document.querySelector('.browser-view')?.getBoundingClientRect(); return r && [r.left, r.top, r.width, r.height]`), c = t.chrome()
-      return r && c && c.owner > 0 && c.visible && near([c.x, c.y, c.w, c.h], [c.ownerX + Math.round(r[0] * dpr), c.ownerY + Math.round(r[1] * dpr), Math.round(r[2] * dpr), Math.round(r[3] * dpr)])
-    }, 15_000).catch(() => assert.fail(`Chrome is at ${q(t.chrome())}`))
-    assert.ok(await t.p.eval(`return document.querySelector('.files').getBoundingClientRect().width`) >= 520, 'wide enough for Chrome')
+      // as wide as the view, or wider when the window is too small for Chrome's least width: then lined up on the panel's right edge
+      return r && c && c.owner > 0 && c.visible && c.w >= Math.round(r[2] * dpr) - 2 && near([c.x + c.w, c.y, c.h], [c.ownerX + Math.round((r[0] + r[2]) * dpr), c.ownerY + Math.round(r[1] * dpr), Math.round(r[3] * dpr)])
+    }, 15_000).catch(async () => assert.fail(`Chrome is at ${q(t.chrome())}, the view ${q(await t.p.eval(`const r = document.querySelector('.browser-view')?.getBoundingClientRect(); return r && [r.left, r.top, r.width, r.height]`))}, the panel ${await t.p.eval(`return document.querySelector('.files').style.width`)}, state ${q(await t.p.eval('return await bay.browserState()'))}`))
+    assert.ok(await t.p.eval(`return parseFloat(document.querySelector('.files').style.width)`) >= 700, 'the panel asks for room for Chrome')
     // a menu over the page puts Chrome out of the way
     await t.p.eval(`document.body.dataset.over = '1'`)
     await until('Chrome steps aside', () => t.chrome().visible === false)
@@ -220,5 +226,59 @@ test('After the keeper restarts, the panel is still the browser agents use', asy
     assert.notEqual(await t.p.eval(`return await bay.ask('browser-panel',{})`), null)
     await endKeeper(t.home)
     await until('the keeper back with the panel', async () => (await t.p.eval(`try { return await bay.ask('browser-panel',{}) } catch { return null }`)) !== null, 30_000)
+  } finally { await t.end() }
+})
+
+test('Chrome\'s helper finds shellBay from where Chrome found it, not from Chrome\'s own settings', async () => {
+  const t = await start()
+  // Chrome starts the helper with its own environment: no SHELLBAY_HOME, and the usual data folder is a decoy here
+  const decoy = fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-decoy-'))
+  try {
+    assert.equal(await t.p.eval('return await bay.browserSetting(true)'), true)
+    t.host.kill()
+    const env = { ...process.env, LOCALAPPDATA: decoy }; delete env.SHELLBAY_HOME
+    const h = spawn(EXE, ['--browser-host-test'], { env, stdio: 'ignore' })
+    try {
+      const s = await t.p.eval(`return await bay.browserOpen('Default')`)
+      assert.equal(s.state, 'in-panel', 'the helper reached this shellBay')
+      assert.deepEqual(fs.readdirSync(decoy), [], 'nothing went to the usual data folder')
+    } finally { h.kill() }
+  } finally { await t.end(); fs.rmSync(decoy, { recursive: true, force: true }) }
+})
+
+test('A Chrome window that opens maximised goes into the panel, and is maximised again when given back', async () => {
+  const t = await start()
+  try {
+    fs.writeFileSync(path.join(t.home, 'pretend-chrome-maximized'), '')
+    const { at } = await opened(t)
+    await until('in the panel, not maximised', () => { const c = t.chrome(); return c && c.owner > 0 && !c.maximized && near([c.x, c.y, c.w, c.h], at(c)) }, 10_000).catch(() => assert.fail(`Chrome is at ${JSON.stringify(t.chrome())}`))
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.equal(await t.p.eval('return (await bay.browserState()).state'), 'in-panel', 'not popped out')
+    await t.p.eval('return await bay.browserRelease()')
+    await until('maximised again', () => t.chrome()?.maximized === true && t.chrome().owner === 0, 10_000)
+  } finally { await t.end() }
+})
+
+test('A Chrome window that is minimised goes into the panel all the same', async () => {
+  const t = await start()
+  try {
+    fs.writeFileSync(path.join(t.home, 'pretend-chrome-minimized'), '')
+    const { at } = await opened(t)
+    await until('in the panel', () => { const c = t.chrome(); return c && c.owner > 0 && near([c.x, c.y, c.w, c.h], at(c)) }, 10_000).catch(() => assert.fail(`Chrome is at ${JSON.stringify(t.chrome())}`))
+    await new Promise((r) => setTimeout(r, 1500))
+    assert.equal(await t.p.eval('return (await bay.browserState()).state'), 'in-panel', 'not popped out')
+  } finally { await t.end() }
+})
+
+test('Chrome keeping to its least width is not taken as Matt moving it', async () => {
+  const t = await start()
+  try {
+    const dpr = await t.p.eval('return devicePixelRatio')
+    // wider than the 500 pixel place opened() gives it
+    fs.writeFileSync(path.join(t.home, 'pretend-chrome-least'), String(Math.round(560 * dpr)))
+    await opened(t)
+    await until('placed', () => t.chrome()?.owner > 0, 10_000)
+    await new Promise((r) => setTimeout(r, 2000))
+    assert.equal(await t.p.eval('return (await bay.browserState()).state'), 'in-panel', `not popped out: ${JSON.stringify(t.chrome())}`)
   } finally { await t.end() }
 })

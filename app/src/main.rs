@@ -20,8 +20,8 @@ fn main() {
         Some("--browser-off") => { let _ = window::browser_setup::set(&base::home::home(), false); }
         Some("--quit") => base::start::quit(),
         // Chrome starts its helper with the extension that asked for it
-        Some(a) if a.starts_with("chrome-extension://") => browser::host::run(),
-        Some("--browser-host-test") => browser::host::run_pretend(),
+        Some(a) if a.starts_with("chrome-extension://") => { browser::host::find_home(); browser::host::run() }
+        Some("--browser-host-test") => { browser::host::find_home(); browser::host::run_pretend() }
         _ => window::run(),
     }
 }

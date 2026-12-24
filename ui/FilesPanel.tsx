@@ -6,7 +6,7 @@ import { TabRow } from './TabRow.tsx'
 import { Ideas } from './Ideas.tsx'
 import { TerminalPeek } from './TerminalPeek.tsx'
 import { useIdeas } from './ideas.ts'
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { FileRow, Helper, Program, ShownFile } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Agents } from './Agents.tsx'
@@ -47,8 +47,8 @@ function Part({ name, rows, open: first = true, row }: { name: string; rows: Fil
 }
 
 const NARROW = 220, USUAL = 290, WIDTH = 'files width'
-/** Chrome will not be narrower than about 500 pixels, so the panel is at least this wide while it shows. */
-const CHROME_WIDEST_LEAST = 520
+/** Chrome will not be narrower than about 515 pixels, so the panel, with its edges, is at least this wide while it shows. */
+const CHROME_WIDEST_LEAST = 560
 /** How wide the panel is. The edge is dragged or moved with the arrow keys, and a double click makes it wide and back. */
 function useWidth(onClose: () => void) {
   const [width, setWidth] = useState(() => Math.max(NARROW, Number(localStorage.getItem(WIDTH)) || USUAL)), panel = useRef<HTMLElement>(null), before = useRef(USUAL)
@@ -102,10 +102,16 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
       </div>
     )
   }
-  const ideas = useIdeas(id), { browserOn } = useStore()
+  const ideas = useIdeas(id), { browserOn, browser } = useStore()
+  // what the panel has around Chrome's place, measured, so Chrome's least width fits inside it
+  const [edges, setEdges] = useState(0)
+  useLayoutEffect(() => {
+    const v = panel.current?.querySelector('.browser-view')
+    if (v && panel.current) setEdges(Math.round(panel.current.getBoundingClientRect().width - v.getBoundingClientRect().width))
+  }, [browser?.least, browser?.state, wanted])
   const tab = wanted === 'running' && !programs.length ? 'files' : wanted, agent = isAgent(session), working = helpers?.filter((h) => h.state === 'working').length
   return (
-    <aside className="files" aria-label="Files" ref={panel} style={{ width: tab === 'browser' && browserOn ? Math.max(width, CHROME_WIDEST_LEAST) : width }}>
+    <aside className="files" aria-label="Files" ref={panel} style={{ width: tab === 'browser' && browserOn ? Math.max(width, CHROME_WIDEST_LEAST, (browser?.least ?? 0) + edges) : width }}>
       <div className="edge" role="separator" aria-orientation="vertical" aria-label="Width of the files panel" aria-valuenow={width} tabIndex={0} title="Drag to change the width. Double-click for wide" {...edge} />
       <header>
         <div><b title={view?.root ?? session.cwd}>{view?.root ?? session.cwd}</b>{view ? view.branch && <span>Branch: {view.branch}</span> : <span>&nbsp;</span>}{account && <span className="whole" title={session.account ? `Your "${session.account}" Claude account` : 'Your default Claude account'}>Claude account: {account}</span>}</div>

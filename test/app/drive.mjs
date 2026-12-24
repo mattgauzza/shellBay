@@ -48,7 +48,7 @@ async function attach(target) {
 export const EXE = process.env.SHELLBAY_EXE ?? path.join(root, 'app/target/debug/shellbay.exe')
 export async function launch(home, exe = EXE) {
   // the tests of chats in a terminal run them there. engines() turns engines on
-  const port = await freePort(), env = { ...process.env, SHELLBAY_HOME: home, SHELLBAY_ENGINE: process.env.SHELLBAY_ENGINE ?? '0', SHELLBAY_QUIET: '1', SHELLBAY_SHELLS: process.env.SHELLBAY_SHELLS ?? '0', SHELLBAY_HISTORY: process.env.SHELLBAY_HISTORY ?? '0', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding ${process.env.BROWSER_ARGS ?? ''}` }
+  const port = await freePort(), env = { ...process.env, SHELLBAY_HOME: home, SHELLBAY_ENGINE: process.env.SHELLBAY_ENGINE ?? '0', ...(process.env.SHELLBAY_SHOW ? {} : { SHELLBAY_QUIET: '1' }), SHELLBAY_SHELLS: process.env.SHELLBAY_SHELLS ?? '0', SHELLBAY_HISTORY: process.env.SHELLBAY_HISTORY ?? '0', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --disable-backgrounding-occluded-windows --disable-renderer-backgrounding ${process.env.BROWSER_ARGS ?? ''}` }
   const log = fs.openSync(path.join(home, 'app-test.log'), 'a')
   const p = spawn(exe, [], { env, stdio: ['ignore', log, log] })
   const pages = async () => (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => [])).filter((t) => t.type === 'page')

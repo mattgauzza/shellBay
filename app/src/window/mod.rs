@@ -359,7 +359,7 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         },
         "browserPlace" => if let (Ok(h), Ok(at)) = (window.hwnd(), window.inner_position()) {
             let n = |i: usize| args.get(i).and_then(Value::as_f64).unwrap_or(0.);
-            browser::place(h.0 as isize, (at.x, at.y), scale, [n(0), n(1), n(2), n(3)], args.get(4) == Some(&Value::Bool(true)));
+            if browser::place(h.0 as isize, (at.x, at.y), scale, [n(0), n(1), n(2), n(3)], args.get(4) == Some(&Value::Bool(true))) { s.windows.all(&browser::state()) }
         },
         "openLink" => open::browse(text(a)),
         "installPage" => if let Some((_, url)) = INSTALL.iter().find(|i| i.0 == text(a)) { open::browse(url) },

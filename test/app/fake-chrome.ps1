@@ -54,5 +54,10 @@ $t.Add_Tick({
     if ($do -eq 'close') { $f.Close() }
   }
 })
+# a test can have it open maximised, as Chrome does when its last window was
+if (Test-Path (Join-Path $home_ 'pretend-chrome-maximized')) { $f.WindowState = 'Maximized' }
+if (Test-Path (Join-Path $home_ 'pretend-chrome-minimized')) { $f.WindowState = 'Minimized' }
+# Chrome won't be narrower than about 500 pixels at 100%: a test gives the least width in real pixels
+$least = Join-Path $home_ 'pretend-chrome-least'; if (Test-Path $least) { $f.MinimumSize = New-Object System.Drawing.Size([int](Get-Content $least -Raw).Trim(), 100) }
 $f.Add_Shown({ if ($url) { Set-Content -Path (Join-Path $home_ 'pretend-chrome-token') -Value $token -Encoding ascii }; $t.Start() })
 [System.Windows.Forms.Application]::Run($f)
