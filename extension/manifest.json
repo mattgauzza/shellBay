@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "shellBay browser",
+  "version": "1.0.0",
+  "description": "Lets the agents you run in shellBay open pages, read them and click in this browser while you watch.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwzL2Z4uBFKqOM6RnmreASSaZ2ZnCpwojl9jgh4KwPEKauykc3eMo4LWQaeZeluykHwb/xcYCBoTbE7tQVdeDAwIrf4CZ1my0ADJ3Tx7wY53VsCXvKd+UrHk/a5aw+LfjDsEsDvNtwU3wsvDpPHKyzQNUpTIBIZf75iEGGibpW4jQQ60E+xP+Kc3CdyPoeTCjm/XgmWp3hph8WkJQ90Hqiwj6+e2z0rYvrkrLoPIVVzYRpOGIe2ofmRBvbOA5xVXOsePB/8/9H5UzCvTjZ/4SEKgV3Fro7cplmqS8KY/oe3eAajplhV2VN4QakUBpVEHgh4YWEzOIbKQvs11KIkvk3wIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["debugger", "tabs", "nativeMessaging"],
+  "background": { "service_worker": "bg.js", "type": "module" },
+  "icons": { "128": "icon128.png" }
+}

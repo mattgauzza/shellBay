@@ -2,6 +2,9 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+/// shellBay's extension, fixed by the key in extension/manifest.json.
+pub const EXTENSION_ID: &str = "bnpmhpeologegdahiiooejcdfbfffcon";
+
 /// One of Chrome's profiles, as its own profile menu shows it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
