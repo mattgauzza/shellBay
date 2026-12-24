@@ -1,0 +1,176 @@
+//! Keeps Matt's own Chrome window stuck over the side panel: owned by shellBay's window, so it stays above it and minimises with it, and placed over the panel.
+//! Chrome is never put inside shellBay's window, which breaks its keyboard and scaling.
+use crate::base::chrome;
+use serde_json::{Value, json};
+use std::{sync::Mutex, time::{Duration, Instant}};
+use windows_sys::Win32::{Foundation::{HWND, LPARAM, RECT}, UI::WindowsAndMessaging::*};
+
+/// The panel's Chrome window and where it was before shellBay took it.
+#[derive(Default)]
+struct Glue { chrome: isize, owner: isize, before: Option<[i32; 4]>, placed: Option<[i32; 4]>, css: Option<[f64; 4]>, shown: bool, state: &'static str, profile: String, last_active: isize, known: Vec<isize> }
+static G: Mutex<Glue> = Mutex::new(Glue { chrome: 0, owner: 0, before: None, placed: None, css: None, shown: false, state: "none", profile: String::new(), last_active: 0, known: Vec::new() });
+
+/// What the Browser tab shows: none, opening, in-panel, popped, closed or no-extension.
+pub fn state() -> Value { let g = G.lock().unwrap(); json!({ "t": "browser", "state": g.state, "profile": g.profile }) }
+
+fn rect(h: isize) -> Option<[i32; 4]> {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    (unsafe { GetWindowRect(h as HWND, &mut r) } != 0).then_some([r.left, r.top, r.right - r.left, r.bottom - r.top])
+}
+fn pid_of(h: isize) -> u32 { let mut p = 0; unsafe { GetWindowThreadProcessId(h as HWND, &mut p) }; p }
+fn alive(h: isize) -> bool { h != 0 && unsafe { IsWindow(h as HWND) } != 0 }
+fn own(chrome: isize, owner: isize) { unsafe { SetWindowLongPtrW(chrome as HWND, GWLP_HWNDPARENT, owner) }; }
+
+/// The visible top-level window whose title holds the token, as Chrome titles shellBay's start page.
+fn find(token: &str) -> Option<isize> {
+    unsafe extern "system" fn each(h: HWND, found: LPARAM) -> i32 {
+        let (want, out) = unsafe { &mut *(found as *mut (String, isize)) };
+        let mut b = [0u16; 512];
+        let n = unsafe { GetWindowTextW(h, b.as_mut_ptr(), 512) };
+        if n > 0 && unsafe { IsWindowVisible(h) } != 0 && String::from_utf16_lossy(&b[..n as usize]).contains(want.as_str()) { *out = h as isize; return 0 }
+        1
+    }
+    let mut look = (token.to_owned(), 0isize);
+    unsafe { EnumWindows(Some(each), &mut look as *mut _ as LPARAM) };
+    (look.1 != 0).then_some(look.1)
+}
+
+/// Opens a Chrome window in the profile with shellBay's start page, and takes it into the panel. tell lets every window know.
+pub fn open(profile: &str, token: &str, owner: isize, tell: &dyn Fn(Value)) -> Result<(), String> {
+    let exe = chrome::chrome_exe().ok_or("Chrome isn't installed on this PC.")?;
+    release();
+    { let mut g = G.lock().unwrap(); g.state = "opening"; g.profile = profile.to_owned(); }
+    tell(state());
+    let page = format!("chrome-extension://{}/start.html#{token}", chrome::EXTENSION_ID);
+    std::process::Command::new(&exe).arg(format!("--profile-directory={profile}")).arg("--new-window").arg(&page).spawn().map_err(|e| format!("Chrome didn't start: {e}"))?;
+    let end = Instant::now() + Duration::from_secs(15);
+    let found = loop {
+        if let Some(h) = find(token) { break h }
+        if Instant::now() > end { let mut g = G.lock().unwrap(); g.state = "closed"; drop(g); tell(state()); return Err("Chrome's window didn't show up.".into()) }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    take(found, owner);
+    tell(state());
+    Ok(())
+}
+
+/// The top-level windows a program has open now.
+fn windows_of(pid: u32) -> Vec<isize> {
+    unsafe extern "system" fn each(h: HWND, found: LPARAM) -> i32 {
+        let (pid, out) = unsafe { &mut *(found as *mut (u32, Vec<isize>)) };
+        if pid_of(h as isize) == *pid { out.push(h as isize) }
+        1
+    }
+    let mut look = (pid, vec![]);
+    unsafe { EnumWindows(Some(each), &mut look as *mut _ as LPARAM) };
+    look.1
+}
+
+/// Takes a Chrome window into the panel, remembering where it was, and which of Chrome's windows were open already.
+fn take(chrome: isize, owner: isize) {
+    let known = windows_of(pid_of(chrome));
+    let mut g = G.lock().unwrap();
+    g.known = known;
+    g.before = rect(chrome);
+    (g.chrome, g.owner, g.state, g.placed, g.last_active) = (chrome, owner, "in-panel", None, chrome);
+    own(chrome, owner);
+}
+
+/// Where the panel is, in CSS pixels inside shellBay's window, whose inside starts at origin (physical pixels) and is scaled by scale. show false hides Chrome.
+pub fn place(owner: isize, origin: (i32, i32), scale: f64, css: [f64; 4], show: bool) {
+    let mut g = G.lock().unwrap();
+    if g.owner != owner { return }
+    (g.css, g.shown) = (Some(css), show);
+    put(&mut g, origin, scale);
+}
+
+/// shellBay's window moved or changed size: Chrome goes with it.
+pub fn follow(owner: isize, origin: (i32, i32), scale: f64) {
+    let mut g = G.lock().unwrap();
+    if g.owner == owner && g.state == "in-panel" { put(&mut g, origin, scale) }
+}
+
+fn put(g: &mut Glue, origin: (i32, i32), scale: f64) {
+    if g.state != "in-panel" || !alive(g.chrome) { return }
+    let Some([x, y, w, h]) = g.css else { return };
+    let at = [origin.0 + (x * scale).round() as i32, origin.1 + (y * scale).round() as i32, (w * scale).round() as i32, (h * scale).round() as i32];
+    let flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | if g.shown { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+    unsafe { SetWindowPos(g.chrome as HWND, std::ptr::null_mut(), at[0], at[1], at[2], at[3], flags) };
+    g.placed = g.shown.then_some(at);
+}
+
+/// Gives Chrome's window back as it was: no owner, its old place and size, shown.
+pub fn release() {
+    let mut g = G.lock().unwrap();
+    if alive(g.chrome) {
+        own(g.chrome, 0);
+        if let Some([x, y, w, h]) = g.before { unsafe { SetWindowPos(g.chrome as HWND, std::ptr::null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) }; }
+    }
+    *g = Glue { state: "none", profile: std::mem::take(&mut g.profile), ..Glue::default() };
+}
+
+/// The window holding Chrome is closing: Chrome goes back first.
+pub fn owner_closing(owner: isize) { if G.lock().unwrap().owner == owner { release() } }
+
+/// Chrome's window opened, but shellBay's extension never reported it: it is not on in that profile.
+pub fn no_extension() { let mut g = G.lock().unwrap(); if g.state == "in-panel" { g.state = "no-extension" } }
+
+/// Lets Chrome's window go free at its own size, until Back in the panel.
+pub fn pop_out() {
+    let mut g = G.lock().unwrap();
+    if !alive(g.chrome) { return }
+    own(g.chrome, 0);
+    if let Some([x, y, w, h]) = g.before { unsafe { SetWindowPos(g.chrome as HWND, std::ptr::null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) }; }
+    (g.state, g.placed) = ("popped", None);
+}
+
+/// Sticks a popped-out Chrome window back over the panel. The page sends where the panel is when it hears the state.
+pub fn back() {
+    let mut g = G.lock().unwrap();
+    if !alive(g.chrome) || g.state != "popped" { return }
+    unsafe { if IsZoomed(g.chrome as HWND) != 0 { ShowWindow(g.chrome as HWND, SW_RESTORE); } }
+    g.before = rect(g.chrome);
+    own(g.chrome, g.owner);
+    g.state = "in-panel";
+}
+
+/// Whether an active window of Chrome takes over the panel: it does when it is new and the panel's window was the last of Chrome's windows Matt used, as when he switches profile from its menu.
+pub fn takes_over(front: isize, panel: isize, last_active: isize, same_program: bool, new: bool) -> bool { same_program && new && front != panel && last_active == panel }
+
+/// The twice-a-second look while Chrome shows in the panel: Matt moving it, maximising it, closing it, or switching profile from it. Gives true when the state changed.
+pub fn look() -> bool {
+    let mut g = G.lock().unwrap();
+    if g.state != "in-panel" || !g.shown { return false }
+    if !alive(g.chrome) { (g.state, g.chrome) = ("closed", 0); return true }
+    let moved = match (rect(g.chrome), g.placed) { (Some(now), Some(was)) => now.iter().zip(was).any(|(a, b)| (a - b).abs() > 4), _ => false };
+    if moved || unsafe { IsZoomed(g.chrome as HWND) } != 0 { drop(g); pop_out(); return true }
+    let front = unsafe { GetForegroundWindow() } as isize;
+    if front != 0 && pid_of(front) == pid_of(g.chrome) && unsafe { GetWindow(front as HWND, GW_OWNER) }.is_null() {
+        let new = !g.known.contains(&front);
+        if new { g.known.push(front) }
+        if takes_over(front, g.chrome, g.last_active, true, new) {
+            let (old, owner) = (g.chrome, g.owner);
+            own(old, 0);
+            if let Some([x, y, w, h]) = g.before { unsafe { SetWindowPos(old as HWND, std::ptr::null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER) }; }
+            drop(g);
+            take(front, owner);
+            return true
+        }
+        g.last_active = front;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_window_of_the_profile_takes_the_panel() {
+        assert!(takes_over(2, 1, 1, true, true), "a new window, and the panel's window was used last: switching profile from it");
+        assert!(!takes_over(2, 1, 3, true, true), "another Chrome window was used last: left alone");
+        assert!(!takes_over(2, 1, 1, true, false), "a window that was open already, which Matt went back to");
+        assert!(!takes_over(2, 1, 1, false, true), "not Chrome");
+        assert!(!takes_over(1, 1, 1, true, true), "the panel's own window");
+    }
+}

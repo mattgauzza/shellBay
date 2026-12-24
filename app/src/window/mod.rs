@@ -17,6 +17,8 @@ pub mod schedule;
 mod servers;
 mod shellrun;
 mod addons;
+mod browser;
+mod browser_setup;
 mod talks;
 mod tray;
 mod update;
@@ -47,7 +49,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How much output may wait for a page before the keeper is made to wait too.
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
-const ASKS: [&str; 25] = ["showing", "sleep-after", "group-limit", "say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
+const ASKS: [&str; 28] = ["browser-allow", "browser-focus", "browser-panel", "showing", "sleep-after", "group-limit", "say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
 const HISTORY: [&str; 18] = ["printed", "days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 /// Agents that are looked for on this PC. The window has their names.
 const AGENTS: [&str; 13] = ["claude", "codex", "copilot", "agy", "gemini", "opencode", "aider", "qwen", "cursor-agent", "crush", "kimi", "droid", "auggie"];
@@ -116,11 +118,18 @@ pub fn run() {
         work::spawn(upgrade::watch(s.clone(), &AGENTS));
         std::thread::spawn({ let s = s.clone(); move || match folder { Some(f) => s.open_folder(&f), None => { s.windows.open(None, None); } } });
         std::thread::spawn({ let s = s.clone(); move || loop { if !s.quitting.load(Relaxed) { s.left.look(s.keeper_pid()) } std::thread::sleep(LOOK) } });
+        // while Chrome shows in the side panel, a light look notices Matt moving or closing it, or switching profile from it
+        std::thread::spawn({ let s = s.clone(); move || loop { if browser::look() { s.windows.all(&browser::state()) } std::thread::sleep(Duration::from_millis(500)) } });
         std::thread::spawn(move || drag::watch(s));
         Ok(())
     }).build(tauri::generate_context!()).expect("the window system did not start");
     // sessions and the tray stay when the last window is closed
-    app.run(|_, e| if let RunEvent::ExitRequested { api, code: None, .. } = e { api.prevent_exit() });
+    app.run(|_, e| match e {
+        RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        // Chrome is given back as it was, never closed with shellBay
+        RunEvent::Exit => browser::release(),
+        _ => {}
+    });
 }
 
 /// One copy for each home. A second one asks the first to come forward, and ends.
@@ -339,6 +348,10 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         // ends the sessions and the older keeper. A new one starts, and the chats go on by themselves.
         // the window has asked first, and named the sessions that stop
         "renewKeeper" => s.keeper.send(&json!({ "t": "quit" })),
+        "browserPlace" => if let (Ok(h), Ok(at)) = (window.hwnd(), window.inner_position()) {
+            let n = |i: usize| args.get(i).and_then(Value::as_f64).unwrap_or(0.);
+            browser::place(h.0 as isize, (at.x, at.y), scale, [n(0), n(1), n(2), n(3)], args.get(4) == Some(&Value::Bool(true)));
+        },
         "openLink" => open::browse(text(a)),
         "installPage" => if let Some((_, url)) = INSTALL.iter().find(|i| i.0 == text(a)) { open::browse(url) },
         // opening a window waits for this thread, so it cannot be done on it
@@ -417,6 +430,27 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }
         "shellStop" => slow(move || shellrun::stop(&id)).await,
         "addons" => slow(addons::list).await,
+        "browserProfiles" => slow(crate::base::chrome::profiles).await,
+        "browserSetting" => { let home = s.home.clone(); slow(move || { if let Some(on) = args[0].as_bool() { if let Err(e) = browser_setup::set(&home, on) { return json!({ "error": e }) } if !on { browser::release() } } json!(browser_setup::on(&home)) }).await }
+        "browserState" => Ok(browser::state()),
+        "browserOpen" => {
+            let token = s.keeper.ask("browser-panel-open", json!({}), WAIT).await?["token"].as_str().unwrap_or("").to_owned();
+            let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+            let (s2, profile) = (s.clone(), id.clone());
+            let opened = slow(move || browser::open(&profile, &token, owner, &|v| s2.windows.all(&v)).err()).await?;
+            if let Some(e) = opened.as_str() { return Err(json!({ "message": e })) }
+            // the extension reports the window from the start page; without it in that profile, nothing comes
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                if !s.keeper.ask("browser-panel", json!({}), WAIT).await?.is_null() { break }
+                if std::time::Instant::now() > end { browser::no_extension(); s.windows.all(&browser::state()); break }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            Ok(browser::state())
+        }
+        "browserPopOut" => { browser::pop_out(); s.windows.all(&browser::state()); Ok(browser::state()) }
+        "browserBack" => { browser::back(); s.windows.all(&browser::state()); Ok(browser::state()) }
+        "browserRelease" => { browser::release(); s.windows.all(&browser::state()); Ok(browser::state()) }
         "addonInstall" => slow(move || addons::install(&id).unwrap_or_else(|e| json!({ "error": e }))).await,
         "serverLook" => slow(move || servers::look(&id)).await,
         "cut" => slow(move || s.left.cut()).await,

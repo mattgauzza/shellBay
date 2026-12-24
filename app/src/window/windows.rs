@@ -95,8 +95,11 @@ impl Windows {
         win.on_window_event(move |e| {
             let shell = app.state::<Arc<Shell>>().inner().clone();
             match e {
-                WindowEvent::CloseRequested { .. } => shell.windows.keep_place(&name, handle),
-                WindowEvent::Moved(_) => shell.windows.moved(&shell, &l),
+                WindowEvent::CloseRequested { .. } => { super::browser::owner_closing(handle); shell.windows.keep_place(&name, handle) }
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    if let WindowEvent::Moved(_) = e { shell.windows.moved(&shell, &l) }
+                    if let Some(w) = app.get_webview_window(&l) && let Ok(at) = w.inner_position() { super::browser::follow(handle, (at.x, at.y), w.scale_factor().unwrap_or(1.)) }
+                }
                 WindowEvent::Destroyed => { let l = l.clone(); std::thread::spawn(move || shell.windows.gone(&shell, &l)); }
                 _ => {}
             }

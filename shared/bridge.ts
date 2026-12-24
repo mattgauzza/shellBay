@@ -185,6 +185,18 @@ export type Bay = {
   /** shellBay's sister apps, and which agents have them. */
   addons(): Promise<Addon[]>
   addonInstall(id: Addon['id']): Promise<Addon[] | { error: string }>
+  /** Matt's Chrome profiles, the one used last first. */
+  browserProfiles(): Promise<ChromeProfile[]>
+  /** The Browser tab setting; given on, turns it on or off first. */
+  browserSetting(on?: boolean): Promise<boolean | { error: string }>
+  browserState(): Promise<BrowserState>
+  /** Opens Chrome in a profile and sticks it over the side panel. */
+  browserOpen(profile: string): Promise<BrowserState>
+  /** Where the panel is, in CSS pixels in this window, and whether Chrome shows there. */
+  browserPlace(x: number, y: number, width: number, height: number, show: boolean): void
+  browserPopOut(): Promise<BrowserState>
+  browserBack(): Promise<BrowserState>
+  browserRelease(): Promise<BrowserState>
   shellStop(key: string): Promise<boolean>
   /** The web address of a port. Null when nothing answers there. */
   portAddress(host: string, port: number): Promise<string | null>
@@ -305,4 +317,7 @@ export type Bay = {
 /** An agent installed with npm. */
 export type AgentUpdate = { agent: string; package: string; version: string; latest: string | null; busy: boolean }
 
+export type ChromeProfile = { dir: string; name: string; email: string; picture: string | null }
+/** What the Browser tab shows. no-extension: Chrome opened, but shellBay's extension is not on in that profile. */
+export type BrowserState = { t: 'browser'; state: 'none' | 'opening' | 'in-panel' | 'popped' | 'closed' | 'no-extension'; profile: string }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }
