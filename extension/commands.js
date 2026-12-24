@@ -39,7 +39,7 @@ function find(n) {
   const r = e.getBoundingClientRect(), label = (e.getAttribute('aria-label') || (e.innerText || e.textContent || '').trim() || e.getAttribute('placeholder') || '').replace(/\s+/g, ' ').slice(0, 60)
   const t = e.tagName.toLowerCase(), what = t === 'a' ? 'link' : t === 'button' || e.type === 'submit' ? 'button' : e.type === 'password' ? 'password field' : t === 'input' || t === 'textarea' ? 'field' : t
   if (t === 'input' || t === 'textarea') e.focus && e.focus()
-  return { x: (r.left || 0) + r.width / 2, y: (r.top || 0) + r.height / 2, what, label, password: e.type === 'password' }
+  return { x: (r.left || 0) + r.width / 2, y: (r.top || 0) + r.height / 2, what, label, password: e.type === 'password', host: new URL(location.href).host }
 }
 
 /** Runs in the page: the number of the first element whose words contain text. */
@@ -113,13 +113,14 @@ export function makeCommands(chrome, notify = () => {}) {
     async click(m) {
       const tab = tabOf(m.chat); await hold(tab)
       const at = await element(tab, m)
+      if (m.check) return { target: `${at.what} "${at.label}"`, host: at.host }
       await mouse(tab, at.x, at.y)
       return { clicked: `${at.what} "${at.label}"` }
     },
     async type(m) {
       const tab = tabOf(m.chat); await hold(tab)
       const at = await element(tab, m)
-      if (m.check) return { password: at.password, field: `${at.what} "${at.label}"` }
+      if (m.check) return { password: at.password, field: `${at.what} "${at.label}"`, host: at.host }
       await mouse(tab, at.x, at.y)
       await cdp(tab, 'Input.insertText', { text: String(m.text ?? '') })
       if (m.enter) for (const type of ['keyDown', 'keyUp']) await cdp(tab, 'Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined })

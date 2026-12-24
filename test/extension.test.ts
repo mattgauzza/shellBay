@@ -18,7 +18,7 @@ function chrome(pages: Record<number, any> = {}, fileAccess = true) {
   const loaded: ((id: number, info: any, tab: any) => void)[] = [], detached: ((s: any, why: string) => void)[] = []
   const calls: any[] = [], attached = new Set<number>()
   const c = {
-    calls, tabs,
+    calls, made: tabs,
     runtime: { lastError: undefined },
     extension: { isAllowedFileSchemeAccess: async () => fileAccess },
     tabs: {
@@ -121,4 +121,12 @@ test('typing_in_a_password_field_says_it_is_one', async () => {
   await run({ chat: 'a', cmd: 'open', url: 'https://example.com/' })
   await run({ chat: 'a', cmd: 'read' })
   assert.equal((await run({ chat: 'a', cmd: 'type', n: 1, text: 'x', check: true })).password, true)
+})
+
+test('click_check_names_what_it_would_click_without_clicking', async () => {
+  const c = chrome({ 1: page([{ tagName: 'a', text: 'Place order' }]) }), run = makeCommands(c)
+  await run({ chat: 'a', cmd: 'open', url: 'https://example.com/' })
+  await run({ chat: 'a', cmd: 'read' })
+  assert.deepEqual(await run({ chat: 'a', cmd: 'click', n: 1, check: true }), { target: 'link "Place order"', host: 'example.com' })
+  assert.ok(!c.calls.some((x) => x[0] === 'Input.dispatchMouseEvent'), 'nothing clicked')
 })

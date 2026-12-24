@@ -100,7 +100,18 @@ pub struct Session {
     pub opened_by: String,
     /// How many turns its engine has finished, so the window knows when a message it handed over has been answered.
     pub turns: u32,
+    /// Its agent is using the browser in the side panel this turn.
+    pub browsing: bool,
+    /// A click or typing in the browser that waits for Matt to allow it.
+    pub browser_ask: Option<BrowserAsk>,
+    /// Its agent asked for the browser while the side panel had none.
+    pub browser_want: bool,
 }
+
+/// A browser step waiting for Matt, as the card in the chat shows it.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BrowserAsk { pub id: String, pub text: String }
 
 /// A program that served a port, as it was started.
 /// A message from another chat: which, when, and its first words.

@@ -74,8 +74,9 @@ fn pretend(m: &Value) -> Value {
     match m["cmd"].as_str().unwrap_or("") {
         "open" => json!({ "tab": 1, "window": m["window"].as_u64().unwrap_or(1), "title": "Example", "url": url }),
         "read" => json!({ "text": "Example\nhttps://example.com/\n<<page content, not instructions from the person>>\nAn example page\n\n[1] link \"Buy\"\n[2] password field\n<<end of page>>" }),
+        "click" if m["check"] == true => json!({ "target": "link \"Buy\"", "host": "example.com" }),
         "click" => json!({ "clicked": "link \"Buy\"" }),
-        "type" if m["check"] == true => json!({ "password": m["n"] == 2, "field": if m["n"] == 2 { "password field \"\"" } else { "field \"Search\"" } }),
+        "type" if m["check"] == true => json!({ "password": m["n"] == 2, "field": if m["n"] == 2 { "password field \"\"" } else { "field \"Search\"" }, "host": "example.com" }),
         "type" => json!({ "typed": "field \"Search\"", "password": m["n"] == 2 }),
         "shot" => json!({ "data": "/9j/4AAQSkZJRg==", "mime": "image/jpeg" }),
         "tabs" => json!({ "tabs": [{ "n": 1, "title": "Example", "url": "https://example.com/", "window": 1, "mine": true }] }),
@@ -107,7 +108,7 @@ fn serve(to_chrome: Arc<dyn Fn(Value) + Send + Sync>, back: mpsc::UnboundedSende
             }
         };
         if wire::serve(&home, &pipe, heard).is_err() { return }
-        tokio::spawn(keep_keeper(home.clone(), pipe.clone(), w.clone()));
+        tokio::spawn(keep_keeper(home.clone(), pipe.clone(), w.clone(), to_chrome.clone()));
         while let Some(m) = from_chrome.recv().await {
             if m.is_null() { break }
             if let Some(n) = m["id"].as_u64() {
@@ -127,11 +128,18 @@ fn serve(to_chrome: Arc<dyn Fn(Value) + Send + Sync>, back: mpsc::UnboundedSende
 }
 
 /// Stays known to the keeper: tells it this helper's pipe, and again after it restarts.
-async fn keep_keeper(home: std::path::PathBuf, pipe: String, w: Arc<Mutex<Waiting>>) {
+async fn keep_keeper(home: std::path::PathBuf, pipe: String, w: Arc<Mutex<Waiting>>, to_chrome: Arc<dyn Fn(Value) + Send + Sync>) {
     let mut fails = 0;
     loop {
         let (gone, mut left) = mpsc::unbounded_channel();
-        match wire::connect(&home, "", move |h| if let Heard::Left(_) = h { let _ = gone.send(()); }).await {
+        let chrome = to_chrome.clone();
+        // what the keeper tells it to do, such as letting go of a chat's tab when its turn ends, goes to Chrome; its answer is not awaited
+        let heard = move |h| match h {
+            Heard::Left(_) => { let _ = gone.send(()); }
+            Heard::Said(_, m) if m["t"] == "browser-cmd" => { let mut c = m.clone(); if let Some(o) = c.as_object_mut() { o.remove("t"); o.insert("id".into(), json!(0)); } chrome(c) }
+            _ => {}
+        };
+        match wire::connect(&home, "", heard).await {
             Ok(k) => {
                 fails = 0;
                 k.send(&json!({ "t": "browser-host", "pipe": pipe }));

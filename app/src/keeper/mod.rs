@@ -1,4 +1,5 @@
 //! The part that owns the terminals. One thread holds everything and takes one thing at a time, so nothing here needs a lock.
+mod browser;
 mod actions;
 pub mod elsewhere;
 pub mod engine;
@@ -118,6 +119,8 @@ struct Keeper {
     group_limit: Option<u32>,
     /// What each chat's agent said it did this turn, with shellBay's wrap_up tool, which is its line in the list when the turn ends.
     recaps: HashMap<String, String>,
+    /// The browser in the side panel: its helpers, its window, the chats' keys and what waits for Matt.
+    browser: browser::State,
     /// When each session last did anything or was asked anything: it sleeps only after it has been still this long.
     idle_since: HashMap<String, i64>,
     /// The last screen of sessions that ended but are still in the list, so an error stays readable.
@@ -166,7 +169,7 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), group_runs: HashMap::new(), group_limit: None, recaps: HashMap::new(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
+    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), group_runs: HashMap::new(), group_limit: None, recaps: HashMap::new(), browser: Default::default(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.engines.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -239,7 +242,7 @@ impl Keeper {
                 if let Some(why) = &self.no_history { p.send(&json!({ "t": "history", "ok": false, "text": why })) }
                 self.peers.insert(p.id, (p, HashSet::new()));
             }
-            Msg::Pipe(Heard::Left(id)) => { self.peers.remove(&id); self.helpers.remove(&id); self.showing.remove(&id); }
+            Msg::Pipe(Heard::Left(id)) => { self.peers.remove(&id); self.browser.host_left(id); self.helpers.remove(&id); self.showing.remove(&id); }
             Msg::Pipe(Heard::Said(id, m)) => self.answer(id, m),
             Msg::Signal(id, s) => self.signal(&id, s, now()),
             Msg::Started { id, run, made } => self.started(&id, run, made),
@@ -330,6 +333,7 @@ impl Keeper {
         let (run, me) = (self.runs, self.me.clone());
         self.starting.insert(id.into(), Starting { run, size, waiting: vec![], early: vec![] });
         let forward = s.remote.as_ref().and_then(|r| self.tunnels.get(r.tunnel.as_deref()?).ok()).map(tunnels::forward);
+        let key = self.browser.key_for(&s.id);
         // Windows may check the program first, which can take seconds
         std::thread::spawn(move || {
             let made = (|| {
@@ -338,7 +342,7 @@ impl Keeper {
                     None => launch::plan(s.agent, &s.command, s.chat_id.as_deref().filter(|_| resume), resume, hooks.map_err(|e| e.to_string())?)?,
                 };
                 let cwd = if s.remote.is_some() { home::user_folder().display().to_string() } else { s.cwd.clone() };
-                let env = launch::env_for(&s, p.env)?;
+                let env = launch::env_for(&s, p.env.into_iter().chain([("SHELLBAY_BROWSER_KEY", key.clone())]).collect())?;
                 let (a, b, x, y) = (me.clone(), me.clone(), s.id.clone(), s.id.clone());
                 let pty = Pty::start(&p.file, &p.args, &cwd, &env, size, move |text| { let _ = a.send(Msg::Output { id: x.clone(), run, text }); }, move |code| { let _ = b.send(Msg::Over { id: y, run, code }); }).map_err(|e| e.to_string())?;
                 Ok((pty, p.chat))

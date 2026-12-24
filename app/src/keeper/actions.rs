@@ -64,6 +64,7 @@ impl Keeper {
             if what == "say" && a.is_ok() { self.matt_wrote(&id) }
             return a
         }
+        if let Some(a) = self.browser_act(peer, what, m) { return a }
         match what {
             "quit" => { self.quit(); return Ok(Value::Null) }
             // a newer version takes over once nothing would be cut off

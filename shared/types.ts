@@ -66,6 +66,12 @@ export type Session = {
   openedBy?: string
   /** How many turns its engine has finished. */
   turns?: number
+  /** Its agent is using the browser in the side panel this turn. */
+  browsing?: boolean
+  /** A click or typing in the browser that waits for Matt to allow it. */
+  browserAsk?: { id: string; text: string } | null
+  /** Its agent asked for the browser while the side panel had none. */
+  browserWant?: boolean
 }
 
 export type Size = { cols: number; rows: number }

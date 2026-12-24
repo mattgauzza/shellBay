@@ -39,15 +39,20 @@ pub struct EngineLive {
 }
 
 impl Keeper {
+    /// The permission mode a chat's agent says it is in now, when it runs as an engine.
+    pub(super) fn engine_mode(&self, id: &str) -> Option<String> {
+        match &self.engines.get(id)?.settings { Some(Event::Now { mode, .. }) if !mode.is_empty() => Some(mode.clone()), _ => None }
+    }
     pub(super) fn start_engine(&mut self, s: Session, resume: bool) {
         let first = self.first.remove(&s.id);
         self.runs += 1;
         let (run, me) = (self.runs, self.me.clone());
+        let key = self.browser.key_for(&s.id);
         self.starting.insert(s.id.clone(), super::Starting { run, size: Size { cols: 120, rows: 30 }, waiting: vec![], early: vec![] });
         std::thread::spawn(move || {
             let made = (|| {
                 let p = launch::engine_plan(s.agent, &s.command, s.chat_id.as_deref().filter(|_| resume), resume)?;
-                let env = launch::env_for(&s, p.env.clone())?;
+                let env = launch::env_for(&s, p.env.iter().cloned().chain([("SHELLBAY_BROWSER_KEY", key.clone())]).collect())?;
                 let (a, b, x, y) = (me.clone(), me.clone(), s.id.clone(), s.id.clone());
                 let proc = Proc::start(&p.file, &p.args, &s.cwd, &env, move |line| { let _ = a.send(Msg::EngineLine { id: x.clone(), run, line }); }, move |code, last| { let _ = b.send(Msg::EngineOver { id: y, run, code, last }); }).map_err(|e| e.to_string())?;
                 let talk = match s.agent { Agent::Codex => Talk::Codex(Codex::new(s.cwd.clone(), s.chat_id.clone().filter(|_| resume), p.model.clone()).with_mode(launch::codex_start_mode(&s.command))), _ => { let mut c = Claude::new(); c.modes = launch::claude_modes(&s); Talk::Claude(c) } };
@@ -175,6 +180,7 @@ impl Keeper {
             Event::TurnEnd { failed } => {
                 // the agent's own recap says it better than its last words
                 let recap = self.recaps.remove(id);
+                self.browser_turn_end(id);
                 self.engine_status(id, true, Status::Done, |s| {
                     s.turns += 1;
                     (s.note, s.failed) = match failed { Some(why) => (clean_line(&why, 200), true), None => (recap.unwrap_or_else(|| clean_line(&last_said(&reply), 200)), false) };

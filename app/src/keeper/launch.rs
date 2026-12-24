@@ -256,7 +256,7 @@ pub fn engine_plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool
             // the permission menu offers bypass, which Claude refuses later unless it was started allowing it. It does not start in it
             if !command.contains("dangerously-skip-permissions") { e.push("--allow-dangerously-skip-permissions".into()) }
             // shellBay's tools, with which it finds the other chats and sends them messages. They ask no permission
-            e.extend(["--mcp-config".into(), tools_config()?, "--allowedTools".into(), "mcp__shellbay__list_chats,mcp__shellbay__send_message,mcp__shellbay__leave_group,mcp__shellbay__remove_from_group,mcp__shellbay__open_terminal,mcp__shellbay__read_terminal,mcp__shellbay__update_plan,mcp__shellbay__wrap_up,mcp__shellbay__offer_chat,mcp__shellbay__read_chat,mcp__shellbay__search_chats".into()]);
+            e.extend(["--mcp-config".into(), tools_config()?, "--allowedTools".into(), "mcp__shellbay__list_chats,mcp__shellbay__send_message,mcp__shellbay__leave_group,mcp__shellbay__remove_from_group,mcp__shellbay__open_terminal,mcp__shellbay__read_terminal,mcp__shellbay__update_plan,mcp__shellbay__wrap_up,mcp__shellbay__offer_chat,mcp__shellbay__read_chat,mcp__shellbay__search_chats,mcp__shellbay__browser_open,mcp__shellbay__browser_read,mcp__shellbay__browser_click,mcp__shellbay__browser_type,mcp__shellbay__browser_screenshot,mcp__shellbay__browser_tabs".into()]);
             (command, e)
         }
         Agent::Codex => {
@@ -275,7 +275,7 @@ pub fn engine_plan(agent: Agent, command: &str, chat: Option<&str>, resume: bool
             // TOML's single quotes, as PowerShell drops double quotes when Codex is a .cmd, as npm installs it. Codex passes on only the settings it is told to
             let me = tools_program();
             if me.contains('\'') { return Err("shellBay is in a folder whose name has a ' in it, which Codex cannot be told".into()) }
-            (run.join(" "), vec!["-c".into(), format!("mcp_servers.shellbay.command='{me}'"), "-c".into(), "mcp_servers.shellbay.args=['--tools']".into(), "-c".into(), "mcp_servers.shellbay.env_vars=['SHELLBAY_SESSION','SHELLBAY_HOME']".into(), "app-server".to_string()])
+            (run.join(" "), vec!["-c".into(), format!("mcp_servers.shellbay.command='{me}'"), "-c".into(), "mcp_servers.shellbay.args=['--tools']".into(), "-c".into(), "mcp_servers.shellbay.env_vars=['SHELLBAY_SESSION','SHELLBAY_HOME','SHELLBAY_BROWSER_KEY']".into(), "app-server".to_string()])
         }
         _ => return Err("Only Claude and Codex run as an engine".into()),
     };
@@ -448,7 +448,7 @@ fn claude_runs_as_an_engine_with_its_own_flags() {
     let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&a[tools + 1]).unwrap()).unwrap();
     assert_eq!(config["mcpServers"]["shellbay"]["args"], serde_json::json!(["--tools"]));
     assert_eq!(config["mcpServers"]["shellbay"]["command"], std::env::current_exe().unwrap().display().to_string());
-    assert!(a.iter().any(|x| x == "mcp__shellbay__list_chats,mcp__shellbay__send_message,mcp__shellbay__leave_group,mcp__shellbay__remove_from_group,mcp__shellbay__open_terminal,mcp__shellbay__read_terminal,mcp__shellbay__update_plan,mcp__shellbay__wrap_up,mcp__shellbay__offer_chat,mcp__shellbay__read_chat,mcp__shellbay__search_chats"), "they need no permission each time");
+    assert!(a.iter().any(|x| x == "mcp__shellbay__list_chats,mcp__shellbay__send_message,mcp__shellbay__leave_group,mcp__shellbay__remove_from_group,mcp__shellbay__open_terminal,mcp__shellbay__read_terminal,mcp__shellbay__update_plan,mcp__shellbay__wrap_up,mcp__shellbay__offer_chat,mcp__shellbay__read_chat,mcp__shellbay__search_chats,mcp__shellbay__browser_open,mcp__shellbay__browser_read,mcp__shellbay__browser_click,mcp__shellbay__browser_type,mcp__shellbay__browser_screenshot,mcp__shellbay__browser_tabs"), "they need no permission each time");
     assert_eq!(a[..12], ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio", "--resume"]);
     assert_eq!(a[12], "00000001-0000-4000-8000-000000000000");
     assert!(p.args.last().unwrap().contains("claude --model haiku --effort high @shellbay"));
@@ -461,7 +461,7 @@ fn codex_runs_as_its_app_server() {
     let a = shellbay_args(&p);
     assert_eq!(a.last().map(String::as_str), Some("app-server"));
     let me = std::env::current_exe().unwrap().display().to_string();
-    assert_eq!(a[..6], ["-c".to_string(), format!("mcp_servers.shellbay.command='{me}'"), "-c".into(), "mcp_servers.shellbay.args=['--tools']".into(), "-c".into(), "mcp_servers.shellbay.env_vars=['SHELLBAY_SESSION','SHELLBAY_HOME']".into()], "shellBay's tools, so it can reach the other chats");
+    assert_eq!(a[..6], ["-c".to_string(), format!("mcp_servers.shellbay.command='{me}'"), "-c".into(), "mcp_servers.shellbay.args=['--tools']".into(), "-c".into(), "mcp_servers.shellbay.env_vars=['SHELLBAY_SESSION','SHELLBAY_HOME','SHELLBAY_BROWSER_KEY']".into()], "shellBay's tools, so it can reach the other chats");
     assert!(a.iter().all(|x| !x.contains('"')), "nothing it is given has a double quote, which PowerShell drops for a .cmd: {a:?}");
     // Codex gives the programs it starts only a few of its settings, so the tools are told which chat they are for
     assert!(a.iter().any(|x| x.contains("SHELLBAY_SESSION")));
