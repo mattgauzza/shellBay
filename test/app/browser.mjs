@@ -43,10 +43,11 @@ async function start() {
   const home = newHome(), e = engines(home), cmd = path.join(home, 'bin', 'claude.cmd')
   // searches go to the test server, and downloads into the test's own folder
   Object.assign(process.env, { SHELLBAY_SEARCH: `${site}/search?q=`, SHELLBAY_DOWNLOADS: path.join(home, 'downloads') })
-  fs.writeFileSync(cmd, `@echo %SHELLBAY_SESSION% %SHELLBAY_BROWSER_KEY%>> "${path.join(home, 'keys.txt')}"\r\n` + fs.readFileSync(cmd, 'utf8'))
+  // each start with a key writes a file of its own: two starts appending to one file at once can lose a line
+  fs.writeFileSync(cmd, `@if not "%SHELLBAY_BROWSER_KEY%"=="" echo %SHELLBAY_BROWSER_KEY%> "${path.join(home, 'key-')}%SHELLBAY_SESSION%.txt"\r\n` + fs.readFileSync(cmd, 'utf8'))
   let app = await launch(home), p = await app.page()
   await until('the window', async () => /Start a session/.test(await p.text()))
-  const keyOf = (id) => (fs.existsSync(path.join(home, 'keys.txt')) ? fs.readFileSync(path.join(home, 'keys.txt'), 'utf8') : '').split(/\r?\n/).map((l) => l.trim().split(' ')).find(([s, k]) => s === id && k)?.[1]
+  const keyOf = (id) => { try { return fs.readFileSync(path.join(home, `key-${id}.txt`), 'utf8').trim() || undefined } catch { return undefined } }
   return {
     home, keyOf, get app() { return app }, get p() { return p },
     async chat() { const s = await p.eval(`return await bay.ask('create',{command:${q(e.claude)},cwd:${q(home)}})`); await until('its key', () => keyOf(s.id), 40_000); return s.id },
