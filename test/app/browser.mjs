@@ -282,3 +282,18 @@ test('Chrome keeping to its least width is not taken as Matt moving it', async (
     assert.equal(await t.p.eval('return (await bay.browserState()).state'), 'in-panel', `not popped out: ${JSON.stringify(t.chrome())}`)
   } finally { await t.end() }
 })
+
+test('With shellBay\'s window closed, browser tools say so', async () => {
+  const t = await start({ agents: true })
+  try {
+    const s = await t.p.eval(`return await bay.ask('create',{command:${q(t.claude)},cwd:${q(t.home)}})`)
+    await until('its key', () => t.keyOf(s.id))
+    t.host.kill()
+    t.app.killTree()
+    const a = tools(t, s.id)
+    const r = await a.call('browser_open', { url: 'https://example.com/' })
+    assert.equal(r.isError, true)
+    assert.equal(r.content[0].text, "shellBay's window is closed, so the browser isn't there. Ask the person to open shellBay.")
+    a.end()
+  } finally { await t.end() }
+})
