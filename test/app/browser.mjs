@@ -279,9 +279,9 @@ test('Back, forward and reload', async () => {
   try {
     await panel(t)
     await goTo(t, `${site}/link-out`)
-    await until('the first page', async () => (await showingUrl(t)).endsWith('/link-out'))
+    await until('the first page loaded', async () => { const s = await t.state(), x = s.tabs.find((x) => x.id === s.showing); return x?.url.endsWith('/link-out') && !x.loading })
     await goTo(t, `${site}/next`)
-    await until('the second page', async () => (await showingUrl(t)).endsWith('/next'))
+    await until('the second page loaded', async () => { const s = await t.state(), x = s.tabs.find((x) => x.id === s.showing); return x?.url.endsWith('/next') && !x.loading })
     assert.ok(await click(t, 'Back'))
     await until('back', async () => (await showingUrl(t)).endsWith('/link-out'))
     assert.ok(await click(t, 'Forward'))

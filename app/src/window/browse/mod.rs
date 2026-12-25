@@ -114,7 +114,8 @@ pub fn leaving(label: &str) {
         let panel = b.panel.lock().unwrap().clone().filter(|l| l != label).and_then(|l| b.app.get_webview_window(&l));
         let to = panel.or_else(|| b.windows().into_iter().find(|w| w.label() != label));
         if let Some(w) = to && let Ok(h) = w.hwnd() {
-            for t in b.tabs.lock().unwrap().iter_mut().filter(|t| t.parent == label) { unsafe { SetParent(t.hwnd as HWND, h.0 as HWND); } t.parent = w.label().to_owned(); }
+            let moving: Vec<isize> = b.tabs.lock().unwrap().iter_mut().filter(|t| t.parent == label).map(|t| { t.parent = w.label().to_owned(); t.hwnd }).collect();
+            for hwnd in moving { unsafe { SetParent(hwnd as HWND, h.0 as HWND); } }
             *b.at.lock().unwrap() = (Some(w.label().to_owned()), None);
             b.lay();
         }
@@ -137,10 +138,8 @@ pub fn place(window: &WebviewWindow, at: Option<Box2>) {
     *b.at.lock().unwrap() = (Some(window.label().to_owned()), at);
     // the page itself is back in its place, so its picture goes
     if at.is_some() { b.still.lock().unwrap().take(); }
-    for t in b.tabs.lock().unwrap().iter_mut().filter(|t| t.parent != window.label()) {
-        unsafe { SetParent(t.hwnd as HWND, parent as HWND); }
-        t.parent = window.label().to_owned();
-    }
+    let moving: Vec<isize> = b.tabs.lock().unwrap().iter_mut().filter(|t| t.parent != window.label()).map(|t| { t.parent = window.label().to_owned(); t.hwnd }).collect();
+    for hwnd in moving { unsafe { SetParent(hwnd as HWND, parent as HWND); } }
     b.lay();
     if back { b.changed() }
 }
@@ -273,12 +272,17 @@ impl Browser {
         self.lay();
     }
     /// The showing tab over its place; every other tab, and the showing one while the panel is hidden, off to the side where it keeps painting.
+    /// The tabs belong to the main thread, and moving one from another thread waits for it; so no lock is held while they move,
+    /// and the moves are posted rather than waited on, or the main thread waiting for a lock and this waiting for it would both stop.
     fn lay(&self) {
         let (at, showing) = (self.at.lock().unwrap().1, *self.showing.lock().unwrap());
         let size = at.unwrap_or(FIRST);
-        for t in self.tabs.lock().unwrap().iter() {
-            let b = if Some(t.id) == showing && let Some(a) = at { a } else { Box2 { x: -(size.width + 200), y: 0, width: size.width, height: size.height } };
-            unsafe { SetWindowPos(t.hwnd as HWND, if Some(t.id) == showing { HWND_TOP } else { HWND_BOTTOM }, b.x, b.y, b.width, b.height, SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+        let moves: Vec<(isize, bool, Box2)> = self.tabs.lock().unwrap().iter().map(|t| {
+            let shown = Some(t.id) == showing && at.is_some();
+            (t.hwnd, Some(t.id) == showing, if shown { at.unwrap() } else { Box2 { x: -(size.width + 200), y: 0, width: size.width, height: size.height } })
+        }).collect();
+        for (hwnd, front, b) in moves {
+            unsafe { SetWindowPos(hwnd as HWND, if front { HWND_TOP } else { HWND_BOTTOM }, b.x, b.y, b.width, b.height, SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS); }
         }
     }
 }
