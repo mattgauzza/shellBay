@@ -399,7 +399,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
     args.resize(args.len().max(3), Value::Null);
     let id = args[0].as_str().unwrap_or("").to_owned();
     match name.as_str() {
-        "info" => slow(move || json!({ "home": s.home, "folder": s.last_folder(), "build": win::build(), "version": env!("CARGO_PKG_VERSION"), "shells": outside::shown(), "keys": s.keys(), "popped": s.windows.holds(&label, "session="), "project": s.windows.holds(&label, "project=") })).await,
+        "info" => slow(move || json!({ "label": label, "browser": s.windows.holds(&label, "browser").is_some(), "home": s.home, "folder": s.last_folder(), "build": win::build(), "version": env!("CARGO_PKG_VERSION"), "shells": outside::shown(), "keys": s.keys(), "popped": s.windows.holds(&label, "session="), "project": s.windows.holds(&label, "project=") })).await,
         "installed" => slow(|| {
             let found = Command::new("where.exe").args(AGENTS).stderr(Stdio::null()).creation_flags(NO_WINDOW).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default();
             let there: std::collections::HashSet<&str> = found.lines().filter_map(|l| std::path::Path::new(l.trim()).file_stem()?.to_str()).collect();
@@ -446,7 +446,9 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             }).await
         }
         "browserState" => Ok(browse::state()),
-        "browserPopOut" | "browserBack" => Ok(browse::state()),
+        // the browser in a window of its own, which only shows it; Back in the panel closes that window, and its tabs go back
+        "browserPopOut" => { let s2 = s.clone(); slow(move || { if let Some(l) = s2.windows.open(Some("browser".into()), None) { browse::popped_into(&l) } browse::state() }).await }
+        "browserBack" => { let s2 = s.clone(); slow(move || { s2.windows.close("browser"); browse::state() }).await }
         "addonInstall" => slow(move || addons::install(&id).unwrap_or_else(|e| json!({ "error": e }))).await,
         "serverLook" => slow(move || servers::look(&id)).await,
         "cut" => slow(move || s.left.cut()).await,

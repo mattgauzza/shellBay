@@ -125,7 +125,7 @@ export type Talk = { from: string; to: string; at: number; said: string }
 /** What a program prints. */
 export type Says = { text: string; /** The file it goes to. Null for a console. */ file: string | null; /** It cannot be read from here. */ hidden: boolean }
 export type Compared = { file: string; name: string; folder: string; added: number | null; removed: number | null; /** Lines as git writes a comparison. Empty when the file is not text. */ text: string; cut: boolean }
-export type Info = { home: string; folder: string; build: number; version: string; /** Other terminals are listed. */ shells: boolean; keys: Record<string, string>; popped: string | null; project: string | null }
+export type Info = { /** This window's own name. */ label: string; /** It shows only the browser, popped out of the side panel. */ browser: boolean; home: string; folder: string; build: number; version: string; /** Other terminals are listed. */ shells: boolean; keys: Record<string, string>; popped: string | null; project: string | null }
 export type Event =
   | { t: 'sessions'; sessions: Session[]; popped: string[]; projects: string[] }
   | { t: 'session'; session: Session }
@@ -320,5 +320,5 @@ export type AgentUpdate = { agent: string; package: string; version: string; lat
 
 /** What the Browser tab shows. no-extension: Chrome opened, but shellBay's extension is not on in that profile. */
 export type BrowserTab = { id: number; title: string; url: string; icon: string; loading: boolean; /** The chat using it, by its title. */ agent: string | null; /** The person stopped agents using it until the chat's turn ends. */ stopped: boolean }
-export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; /** The showing tab is over its place, not out of sight. */ shown: boolean; download: { name: string; path: string } | null; /** A picture of the showing tab, while a menu lies over its place. */ still: string | null; popped: boolean; /** Where words that aren't an address are searched, ending where the words go. */ search: string }
+export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; /** The showing tab is over its place, not out of sight. */ shown: boolean; download: { name: string; path: string } | null; /** A picture of the showing tab, while a menu lies over its place. */ still: string | null; popped: boolean; /** The shellBay window holding the tabs, by its label. */ window: string | null; /** Where words that aren't an address are searched, ending where the words go. */ search: string }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }

@@ -4,6 +4,7 @@ import '@xterm/xterm/css/xterm.css'
 import { Component, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
+import { BrowserWindow } from './Browser.tsx'
 import { startColors } from './colors.ts'
 import './style.css'
 
@@ -26,4 +27,4 @@ startColors()
 // a file let go anywhere else is not opened in the window
 addEventListener('dragover', (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none' } })
 addEventListener('drop', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() })
-void bay.info().then((info) => createRoot(document.getElementById('root')!).render(<Guard><App info={info} /></Guard>))
+void bay.info().then((info) => createRoot(document.getElementById('root')!).render(<Guard>{info.browser ? <BrowserWindow /> : <App info={info} />}</Guard>))

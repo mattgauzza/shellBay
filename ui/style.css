@@ -1240,6 +1240,9 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .browser-agent { color: var(--blue) }
 .browser-agent span, .browser-download span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .browser-agent button, .browser-download button { flex: none; padding: 3px 9px }
+.browser-window { height: 100%; display: flex; flex-direction: column; background: var(--page) }
+.browser-window .bar { padding-left: 14px; background: var(--side) }
+.browser-window .bar h1 { font-size: 13px; font-weight: 600; color: var(--soft) }
 .browser-view { flex: 1; min-height: 0; overflow: hidden; background: var(--term) }
 .browser-view img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left }
 .browser-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; color: var(--soft) }

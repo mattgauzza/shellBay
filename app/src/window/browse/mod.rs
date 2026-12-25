@@ -30,6 +30,10 @@ struct Browser {
     showing: Mutex<Option<TabId>>,
     /// The shellBay window that last showed the browser, and where in it, in real pixels.
     at: Mutex<(Option<String>, Option<Box2>)>,
+    /// The shellBay window the browser popped out into, while it is out.
+    popped: Mutex<Option<String>>,
+    /// The last window that showed the browser in its side panel, where it goes back to.
+    panel: Mutex<Option<String>>,
     /// The chat whose side panel shows the browser, whose tabs come forward.
     looking: Mutex<Option<String>>,
     download: Mutex<Option<(String, String)>>,
@@ -46,7 +50,7 @@ static BROWSER: OnceLock<Arc<Browser>> = OnceLock::new();
 /// Starts the browser in this window process: its pipe, and telling the keeper it is the browser, again each time the keeper comes back.
 /// tell sends a state to every window; names gives a chat's title.
 pub fn start(app: &AppHandle, home: &Path, tell: impl Fn(Value) + Send + Sync + 'static, names: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
-    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), download: Mutex::default(), still: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
+    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), popped: Mutex::default(), panel: Mutex::default(), download: Mutex::default(), still: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
     if BROWSER.set(b.clone()).is_err() { return }
     let home = home.to_owned();
     tauri::async_runtime::spawn(async move {
@@ -95,7 +99,28 @@ async fn keep_keeper(home: PathBuf, pipe: String, b: Arc<Browser>) {
 }
 
 /// The browser's tabs and what shows, for the side panel. Sent to every window on each change.
-pub fn state() -> Value { BROWSER.get().map_or_else(|| json!({ "t": "browser", "tabs": [], "showing": null, "shown": false, "download": null, "still": null, "popped": false, "search": search() }), |b| b.state()) }
+pub fn state() -> Value { BROWSER.get().map_or_else(|| json!({ "t": "browser", "tabs": [], "showing": null, "shown": false, "download": null, "still": null, "popped": false, "search": search(), "window": null }), |b| b.state()) }
+
+/// The browser popped out into this window. Only it shows the tabs until it closes.
+pub fn popped_into(label: &str) { if let Some(b) = BROWSER.get() { *b.popped.lock().unwrap() = Some(label.to_owned()); b.changed() } }
+
+/// A shellBay window is closing. Tabs it holds move to another window first, since Windows takes child windows away with their parent:
+/// the one that last showed the browser in its panel, or any other. With none left they go with it.
+pub fn leaving(label: &str) {
+    let Some(b) = BROWSER.get() else { return };
+    let was_popped = b.popped.lock().unwrap().as_deref() == Some(label);
+    if was_popped { *b.popped.lock().unwrap() = None }
+    if b.tabs.lock().unwrap().iter().any(|t| t.parent == label) {
+        let panel = b.panel.lock().unwrap().clone().filter(|l| l != label).and_then(|l| b.app.get_webview_window(&l));
+        let to = panel.or_else(|| b.windows().into_iter().find(|w| w.label() != label));
+        if let Some(w) = to && let Ok(h) = w.hwnd() {
+            for t in b.tabs.lock().unwrap().iter_mut().filter(|t| t.parent == label) { unsafe { SetParent(t.hwnd as HWND, h.0 as HWND); } t.parent = w.label().to_owned(); }
+            *b.at.lock().unwrap() = (Some(w.label().to_owned()), None);
+            b.lay();
+        }
+    }
+    b.changed();
+}
 
 /// Where the address bar sends words that aren't an address. Tests use a server of their own.
 fn search() -> String { std::env::var("SHELLBAY_SEARCH").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "https://www.google.com/search?q=".into()) }
@@ -104,6 +129,9 @@ fn search() -> String { std::env::var("SHELLBAY_SEARCH").ok().filter(|v| !v.is_e
 pub fn place(window: &WebviewWindow, at: Option<Box2>) {
     let Some(b) = BROWSER.get() else { return };
     let Ok(parent) = window.hwnd().map(|h| h.0 as isize) else { return };
+    // while the browser is out in its own window, a side panel doesn't take it back
+    if b.popped.lock().unwrap().as_deref().is_some_and(|l| l != window.label() && b.app.get_webview_window(l).is_some()) { return }
+    if b.popped.lock().unwrap().as_deref() != Some(window.label()) { *b.panel.lock().unwrap() = Some(window.label().to_owned()) }
     let at = at.filter(|a| a.width > 0 && a.height > 0);
     let back = at.is_some() && b.at.lock().unwrap().1.is_none();
     *b.at.lock().unwrap() = (Some(window.label().to_owned()), at);
@@ -159,7 +187,7 @@ impl Browser {
         }).collect();
         let download = self.download.lock().unwrap().clone().map(|(name, path)| json!({ "name": name, "path": path }));
         let showing = *self.showing.lock().unwrap();
-        json!({ "t": "browser", "tabs": tabs, "showing": showing, "shown": showing.is_some() && self.at.lock().unwrap().1.is_some(), "download": download, "still": self.still.lock().unwrap().clone(), "popped": false, "search": search() })
+        json!({ "t": "browser", "tabs": tabs, "showing": showing, "shown": showing.is_some() && self.at.lock().unwrap().1.is_some(), "download": download, "still": self.still.lock().unwrap().clone(), "popped": self.popped.lock().unwrap().is_some(), "search": search(), "window": self.holder() })
     }
     fn changed(&self) { (self.tell)(self.state()) }
     fn tab(&self, id: TabId) -> Option<Tab> {
@@ -168,14 +196,22 @@ impl Browser {
         if self.app.get_webview_window(&t.label).is_none() { self.tabs.lock().unwrap().retain(|x| x.id != id); return None }
         Some(t)
     }
+    /// shellBay's own windows, the main ones first.
+    fn windows(&self) -> Vec<WebviewWindow> {
+        let mut all: Vec<(String, WebviewWindow)> = self.app.webview_windows().into_iter().filter(|(l, _)| l.starts_with("main") || (l.starts_with('w') && l[1..].chars().all(|c| c.is_ascii_digit()))).collect();
+        all.sort_by(|a, b| (!a.0.starts_with("main"), &a.0).cmp(&(!b.0.starts_with("main"), &b.0)));
+        all.into_iter().map(|(_, w)| w).collect()
+    }
     /// The window tabs go in: the one that last showed the browser, or any shellBay window.
     fn parent(&self) -> Option<WebviewWindow> {
         let wanted = self.at.lock().unwrap().0.clone();
-        wanted.and_then(|l| self.app.get_webview_window(&l)).or_else(|| {
-            let mut all: Vec<(String, WebviewWindow)> = self.app.webview_windows().into_iter().filter(|(l, _)| l.starts_with("main") || (l.starts_with('w') && l[1..].chars().all(|c| c.is_ascii_digit()))).collect();
-            all.sort_by(|a, b| a.0.cmp(&b.0));
-            all.into_iter().next().map(|(_, w)| w)
-        })
+        wanted.and_then(|l| self.app.get_webview_window(&l)).or_else(|| self.windows().into_iter().next())
+    }
+    /// The window Windows says holds the tabs, by its label.
+    fn holder(&self) -> Option<String> {
+        let hwnd = self.tabs.lock().unwrap().first()?.hwnd;
+        let parent = unsafe { GetParent(hwnd as HWND) } as isize;
+        self.windows().into_iter().find(|w| w.hwnd().is_ok_and(|h| h.0 as isize == parent)).map(|w| w.label().to_owned())
     }
     /// A new tab loading url. chat is the chat it was opened for, if any. Must not be called on the main thread.
     fn make(self: &Arc<Self>, url: &str, chat: Option<&str>) -> Result<TabId, String> {

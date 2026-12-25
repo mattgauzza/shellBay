@@ -330,3 +330,60 @@ test('A menu over the panel shows a still picture of the page in its place', asy
     await until('the page again', async () => (await t.state()).shown && !(await t.p.eval(`return !!document.querySelector('.browser-view img')`)))
   } finally { await t.end() }
 })
+
+/** The label of the shellBay window a page is in. */
+const labelOf = async (p) => { await until('its page', () => p.eval(`return typeof bay !== 'undefined'`).catch(() => false)); return p.eval('return (await bay.info()).label') }
+
+test('The tabs follow whichever shellBay window shows the Browser tab', async () => {
+  const t = await start()
+  try {
+    const id = await panel(t)
+    await goTo(t, `${site}/`)
+    await until('the page showing', async () => (await t.state()).shown)
+    const main = await labelOf(t.p)
+    assert.equal((await t.state()).window, main, 'held by the main window')
+    // the chat moves to a separate window, whose side panel shows the Browser tab
+    await t.p.eval(`localStorage.setItem('files alone', '1'); bay.popOut(${q(id)})`)
+    const p2 = await t.app.page((x) => x.url.includes('#session='))
+    await until('its Browser tab', () => tab(p2, 'Browser'))
+    const other = await labelOf(p2)
+    await until('the tabs moved there', async () => (await t.state()).window === other)
+    assert.equal((await t.state()).tabs.length, 1)
+    p2.close()
+  } finally { await t.end() }
+})
+
+test('Pop out gives the browser its own window, and Back in the panel puts it back', async () => {
+  const t = await start()
+  try {
+    await panel(t)
+    await goTo(t, `${site}/`)
+    await until('the page showing', async () => (await t.state()).shown)
+    const main = await labelOf(t.p)
+    assert.ok(await click(t, 'Pop out'))
+    const p2 = await t.app.page((x) => x.url.endsWith('#browser'))
+    const own = await labelOf(p2)
+    await until('in its own window', async () => { const s = await t.state(); return s.popped && s.window === own && s.shown })
+    await until('the panel says where it is', async () => /in its own window/.test(await t.p.eval(`return document.querySelector('.browser')?.textContent ?? ''`)))
+    assert.ok(await click(t, 'Back in the panel'))
+    await until('back in the panel', async () => { const s = await t.state(); return !s.popped && s.window === main && s.tabs.length === 1 })
+    await until('its window gone', async () => !(await t.app.pages()).some((x) => x.url.endsWith('#browser')))
+  } finally { await t.end() }
+})
+
+test('Closing the popped-out window puts the browser back in the panel', async () => {
+  const t = await start()
+  try {
+    await panel(t)
+    await goTo(t, `${site}/`)
+    await until('the page showing', async () => (await t.state()).shown)
+    const main = await labelOf(t.p)
+    assert.ok(await click(t, 'Pop out'))
+    const p2 = await t.app.page((x) => x.url.endsWith('#browser'))
+    await labelOf(p2)
+    await until('popped', async () => (await t.state()).popped)
+    await p2.eval(`bay.window('close')`)
+    await until('back in the panel, its tab still open', async () => { const s = await t.state(); return !s.popped && s.window === main && s.tabs.length === 1 })
+    await until('shown in the panel again', async () => (await t.state()).shown)
+  } finally { await t.end() }
+})

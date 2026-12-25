@@ -2,18 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import type { Session } from '../shared/types.ts'
 import { address } from './address.ts'
 import { useStore } from './store.ts'
+import { WindowButtons } from './WindowButtons.tsx'
 
 /** The Browser tab: shellBay's own browser, with its own sign-ins, where agents open pages while the person watches. The showing tab is a window of its own that lies over the empty part here. */
-export function Browser({ session }: { session: Session }) {
+export function Browser({ session, alone = false }: { session: Session | null; /** In the window of its own it popped out into. */ alone?: boolean }) {
   const { browser } = useStore(), view = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null)
   const tabs = browser?.tabs ?? [], showing = tabs.find((t) => t.id === browser?.showing) ?? null
-  const [typed, setTyped] = useState<string | null>(null), [covered, setCovered] = useState(false)
+  const [typed, setTyped] = useState<string | null>(null), [covered, setCovered] = useState(false), away = !!browser?.popped && !alone
 
   // this chat's tab comes forward when its panel shows
-  useEffect(() => { bay.browserAct('look', session.id) }, [session.id])
+  useEffect(() => { if (session) bay.browserAct('look', session.id) }, [session?.id])
   // the showing tab goes where the empty part is. While a menu or dialog lies over it, a picture of the page takes its place
   useEffect(() => {
-    const el = view.current!
+    const el = view.current
+    if (!el) return
     let was = '', frame = 0, free = true
     const put = () => {
       const r = el.getBoundingClientRect(), hidden = document.body.dataset.over || !(r.width > 0 && r.height > 0)
@@ -32,7 +34,7 @@ export function Browser({ session }: { session: Session }) {
     addEventListener('resize', soon)
     put()
     return () => { cancelAnimationFrame(frame); sized.disconnect(); marked.disconnect(); removeEventListener('resize', soon); bay.browserPlace(0, 0, 0, 0, false) }
-  }, [])
+  }, [away])
   // the showing tab is in sight in the tab row
   useEffect(() => { row.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [showing?.id])
 
@@ -44,6 +46,7 @@ export function Browser({ session }: { session: Session }) {
   }
   const name = (t: { title: string; url: string }) => (t.url === 'about:blank' && (!t.title || t.title === t.url) ? 'New tab' : t.title || t.url)
 
+  if (browser?.popped && !alone) return <Away />
   return (
     <div className="browser">
       <div className="browser-tabs" role="tablist" aria-label="Browser tabs" ref={row}>
@@ -64,6 +67,7 @@ export function Browser({ session }: { session: Session }) {
           value={typed ?? (showing && showing.url !== 'about:blank' ? showing.url : '')}
           onChange={(e) => setTyped(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => setTyped(null)}
           onKeyDown={(e) => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') { setTyped(null); e.currentTarget.blur() } }} />
+        {alone ? <button onClick={() => void bay.browserBack()}>Back in the panel</button> : <button onClick={() => void bay.browserPopOut()}>Pop out</button>}
       </div>
       {showing?.agent && <p className="browser-agent" role="status">
         {showing.stopped ? <span>{showing.agent} can't use this tab until its turn ends.</span> : <><span>{showing.agent} is using this tab.</span><button onClick={() => bay.browserAct('stop-agent', String(showing.id))}>Stop the agent here</button></>}
@@ -73,6 +77,21 @@ export function Browser({ session }: { session: Session }) {
         {covered && browser?.still && !browser.shown ? <img src={browser.still} alt="" />
           : !tabs.length && <p className="browser-note">Pages agents open show here, signed in as you signed in here. Open a new tab to browse yourself.</p>}
       </div>
+    </div>
+  )
+}
+
+/** The side panel while the browser is out in a window of its own. */
+function Away() {
+  return <div className="browser"><div className="browser-note"><p>The browser is in its own window.</p><button onClick={() => void bay.browserBack()}>Back in the panel</button></div></div>
+}
+
+/** A shellBay window that shows only the browser, popped out of the side panel. Closing it puts the browser back. */
+export function BrowserWindow() {
+  return (
+    <div className="browser-window">
+      <div className="bar"><h1>Browser</h1><WindowButtons /></div>
+      <Browser session={null} alone />
     </div>
   )
 }
