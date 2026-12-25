@@ -1,41 +1,78 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Session } from '../shared/types.ts'
+import { address } from './address.ts'
 import { useStore } from './store.ts'
 
 /** The Browser tab: shellBay's own browser, with its own sign-ins, where agents open pages while the person watches. The showing tab is a window of its own that lies over the empty part here. */
 export function Browser({ session }: { session: Session }) {
-  const { browser } = useStore(), view = useRef<HTMLDivElement>(null)
-  const tabs = browser?.tabs ?? [], showing = browser?.showing ?? null
+  const { browser } = useStore(), view = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null)
+  const tabs = browser?.tabs ?? [], showing = tabs.find((t) => t.id === browser?.showing) ?? null
+  const [typed, setTyped] = useState<string | null>(null), [covered, setCovered] = useState(false)
 
   // this chat's tab comes forward when its panel shows
   useEffect(() => { bay.browserAct('look', session.id) }, [session.id])
-  // the showing tab goes where the empty part is, and steps aside while a menu or dialog lies over it
+  // the showing tab goes where the empty part is. While a menu or dialog lies over it, a picture of the page takes its place
   useEffect(() => {
     const el = view.current!
-    let was = '', frame = 0
+    let was = '', frame = 0, free = true
     const put = () => {
-      const r = el.getBoundingClientRect(), free = r.width > 0 && r.height > 0 && !document.body.dataset.over && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el
-      const now = JSON.stringify([r.left, r.top, r.width, r.height, free])
-      if (now !== was) { was = now; bay.browserPlace(r.left, r.top, r.width, r.height, free) }
+      const r = el.getBoundingClientRect(), hidden = document.body.dataset.over || !(r.width > 0 && r.height > 0)
+      const now = !hidden && [...el.querySelectorAll('*'), el].includes(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) as Element)
+      const key = JSON.stringify([r.left, r.top, r.width, r.height, now])
+      if (key === was) return
+      was = key
+      bay.browserPlace(r.left, r.top, r.width, r.height, now)
+      if (free && !now) { setCovered(true); bay.browserAct('still') }
+      if (now) setCovered(false)
+      free = now
     }
     const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(put) }
     const sized = new ResizeObserver(soon), marked = new MutationObserver(soon)
-    sized.observe(el); marked.observe(document.body, { attributes: true, subtree: true, childList: true })
+    sized.observe(el); marked.observe(document.body, { attributes: true, attributeFilter: ['data-over'] })
     addEventListener('resize', soon)
     put()
     return () => { cancelAnimationFrame(frame); sized.disconnect(); marked.disconnect(); removeEventListener('resize', soon); bay.browserPlace(0, 0, 0, 0, false) }
   }, [])
+  // the showing tab is in sight in the tab row
+  useEffect(() => { row.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [showing?.id])
+
+  const go = () => {
+    if (!typed?.trim() || !browser) return
+    const to = address(typed, browser.search)
+    bay.browserAct(showing ? 'go' : 'new', to)
+    setTyped(null)
+  }
+  const name = (t: { title: string; url: string }) => (t.url === 'about:blank' && (!t.title || t.title === t.url) ? 'New tab' : t.title || t.url)
 
   return (
     <div className="browser">
-      <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
-        {tabs.map((t) => <span key={t.id} className="browser-tab" role="tab" aria-selected={t.id === showing}>
-          <button onClick={() => bay.browserAct('show', String(t.id))} title={t.url}>{t.agent && <i className="dot working" role="img" aria-label={`${t.agent} is using this tab`} />}{t.title || t.url}</button>
-          <button className="close" aria-label={`Close ${t.title || t.url}`} onClick={() => bay.browserAct('close', String(t.id))}>×</button>
+      <div className="browser-tabs" role="tablist" aria-label="Browser tabs" ref={row}>
+        {tabs.map((t) => <span key={t.id} className="browser-tab" role="tab" aria-selected={t.id === showing?.id}>
+          <button className="name" onClick={() => bay.browserAct('show', String(t.id))} title={t.url}>
+            {t.agent ? <i className="dot working" role="img" aria-label={`${t.agent} is using this tab`} /> : t.icon ? <img src={t.icon} alt="" onError={(e) => { e.currentTarget.hidden = true }} /> : null}
+            <span>{t.loading && !t.title ? 'Loading' : name(t)}</span>
+          </button>
+          <button className="close" aria-label={`Close ${name(t)}`} title="Close this tab" onClick={() => bay.browserAct('close', String(t.id))}>×</button>
         </span>)}
-        <button onClick={() => bay.browserAct('new')}>New tab</button>
+        <button className="new" onClick={() => bay.browserAct('new')}>New tab</button>
       </div>
-      <div className="browser-view" ref={view}>{!tabs.length && <p className="browser-note">Pages agents open show here, signed in as you signed in here. Open a new tab to browse yourself.</p>}</div>
+      <div className="browser-bar">
+        <button disabled={!showing} onClick={() => bay.browserAct('back')}>Back</button>
+        <button disabled={!showing} onClick={() => bay.browserAct('forward')}>Forward</button>
+        <button disabled={!showing} onClick={() => bay.browserAct('reload')}>Reload</button>
+        <input className="browser-address" aria-label="Address, or words to search" spellCheck={false} placeholder="Type an address, or words to search"
+          value={typed ?? (showing && showing.url !== 'about:blank' ? showing.url : '')}
+          onChange={(e) => setTyped(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => setTyped(null)}
+          onKeyDown={(e) => { if (e.key === 'Enter') go(); else if (e.key === 'Escape') { setTyped(null); e.currentTarget.blur() } }} />
+      </div>
+      {showing?.agent && <p className="browser-agent" role="status">
+        {showing.stopped ? <span>{showing.agent} can't use this tab until its turn ends.</span> : <><span>{showing.agent} is using this tab.</span><button onClick={() => bay.browserAct('stop-agent', String(showing.id))}>Stop the agent here</button></>}
+      </p>}
+      {browser?.download && <p className="browser-download" role="status"><span>Downloaded {browser.download.name}</span><button onClick={() => bay.browserAct('show-download')}>Show in folder</button></p>}
+      <div className="browser-view" ref={view}>
+        {covered && browser?.still && !browser.shown ? <img src={browser.still} alt="" />
+          : !tabs.length && <p className="browser-note">Pages agents open show here, signed in as you signed in here. Open a new tab to browse yourself.</p>}
+      </div>
     </div>
   )
 }

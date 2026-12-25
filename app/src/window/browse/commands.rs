@@ -77,6 +77,8 @@ impl Commands {
     pub fn release(&self, chat: &str) {
         if let Some(t) = self.current.lock().unwrap().get(chat) { self.stopped.lock().unwrap().remove(t); }
     }
+    /// Whether the person stopped agents using this tab.
+    pub fn is_stopped(&self, tab: TabId) -> bool { self.stopped.lock().unwrap().contains(&tab) }
     /// The chat using a tab, for the line that says an agent is working there.
     pub fn user_of(&self, tab: TabId) -> Option<String> { self.current.lock().unwrap().iter().find(|(_, t)| **t == tab).map(|(c, _)| c.clone()) }
 

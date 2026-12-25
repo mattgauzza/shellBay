@@ -1219,17 +1219,29 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .addons .addon p { margin: 4px 0 8px; color: var(--soft); font-size: 13px; line-height: 1.45 }
 .addons .addon .state { display: block; font-size: 13px; color: var(--soft) }
 
-/* the Browser tab: Matt's own Chrome sits over .browser-view, so it stays empty */
+/* the Browser tab: shellBay's own browser. The showing tab is a window over .browser-view, so it stays empty but for a picture while a menu covers it */
 .browser { flex: 1; min-height: 0; display: flex; flex-direction: column }
-.browser-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--line); color: var(--soft) }
-.browser-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.browser-view { flex: 1; min-height: 0; background: var(--term) }
+.browser-tabs { flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; overflow-x: auto; scrollbar-width: none; background: var(--side) }
+.browser-tab { flex: 0 1 180px; min-width: 90px; display: flex; align-items: center; border-radius: 7px 7px 0 0; color: var(--soft) }
+.browser-tab[aria-selected=true] { background: var(--page); color: var(--text) }
+.browser-tab:not([aria-selected=true]):hover { background: var(--on) }
+.browser-tab .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px 4px 6px 10px; border: 0; background: none; color: inherit; text-align: left }
+.browser-tab .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.browser-tab .name img { width: 14px; height: 14px; flex: none }
+.browser-tab .dot { width: 7px; height: 7px; margin: 0 }
+.browser-tab .close { flex: none; width: 22px; height: 22px; margin-right: 4px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--soft); line-height: 1 }
+.browser-tab .close:hover { background: var(--line); color: var(--text) }
+.browser-tabs .new { flex: none; margin: 0 0 4px 4px; padding: 3px 9px; white-space: nowrap }
+.browser-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--page) }
+.browser-bar button { padding: 4px 8px }
+.browser-address { flex: 1; min-width: 0; margin-left: 4px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--term); color: var(--text); font: inherit; user-select: text }
+.browser-address:focus { border-color: var(--edge); outline: none }
+.browser-agent, .browser-download { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 5px 10px; border-bottom: 1px solid var(--line); color: var(--soft) }
+.browser-agent { color: var(--blue) }
+.browser-agent span, .browser-download span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.browser-agent button, .browser-download button { flex: none; padding: 3px 9px }
+.browser-view { flex: 1; min-height: 0; overflow: hidden; background: var(--term) }
+.browser-view img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left }
 .browser-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; color: var(--soft) }
 .browser-note p { margin: 0; line-height: 1.45 }
-.browser .profiles { display: flex; flex-direction: column; gap: 2px; width: 100%; margin: 0; padding: 0; border: 0 }
-.browser .profiles legend { margin-bottom: 4px; color: var(--text); font-weight: 600 }
-.browser .profiles label { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; cursor: pointer }
-.browser .profiles label:hover { background: var(--on) }
-.browser .profiles label span { display: flex; flex-direction: column; min-width: 0 }
-.browser .profiles label span span { color: var(--soft); font-size: .9em; overflow: hidden; text-overflow: ellipsis }
 .browser-ask div { display: flex; gap: 8px }

@@ -33,6 +33,8 @@ struct Browser {
     /// The chat whose side panel shows the browser, whose tabs come forward.
     looking: Mutex<Option<String>>,
     download: Mutex<Option<(String, String)>>,
+    /// A picture of the showing tab, shown in its place while a menu or dialog lies over it.
+    still: Mutex<Option<String>>,
     commands: Commands,
     next: AtomicU32,
     tell: Box<dyn Fn(Value) + Send + Sync>,
@@ -44,7 +46,7 @@ static BROWSER: OnceLock<Arc<Browser>> = OnceLock::new();
 /// Starts the browser in this window process: its pipe, and telling the keeper it is the browser, again each time the keeper comes back.
 /// tell sends a state to every window; names gives a chat's title.
 pub fn start(app: &AppHandle, home: &Path, tell: impl Fn(Value) + Send + Sync + 'static, names: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
-    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), download: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
+    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), download: Mutex::default(), still: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
     if BROWSER.set(b.clone()).is_err() { return }
     let home = home.to_owned();
     tauri::async_runtime::spawn(async move {
@@ -93,22 +95,30 @@ async fn keep_keeper(home: PathBuf, pipe: String, b: Arc<Browser>) {
 }
 
 /// The browser's tabs and what shows, for the side panel. Sent to every window on each change.
-pub fn state() -> Value { BROWSER.get().map_or_else(|| json!({ "t": "browser", "tabs": [], "showing": null, "download": null, "popped": false }), |b| b.state()) }
+pub fn state() -> Value { BROWSER.get().map_or_else(|| json!({ "t": "browser", "tabs": [], "showing": null, "shown": false, "download": null, "still": null, "popped": false, "search": search() }), |b| b.state()) }
+
+/// Where the address bar sends words that aren't an address. Tests use a server of their own.
+fn search() -> String { std::env::var("SHELLBAY_SEARCH").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "https://www.google.com/search?q=".into()) }
 
 /// Where the showing tab goes in this window, in real pixels, or None for out of sight. Tabs held by another window move here.
 pub fn place(window: &WebviewWindow, at: Option<Box2>) {
     let Some(b) = BROWSER.get() else { return };
     let Ok(parent) = window.hwnd().map(|h| h.0 as isize) else { return };
-    *b.at.lock().unwrap() = (Some(window.label().to_owned()), at.filter(|a| a.width > 0 && a.height > 0));
+    let at = at.filter(|a| a.width > 0 && a.height > 0);
+    let back = at.is_some() && b.at.lock().unwrap().1.is_none();
+    *b.at.lock().unwrap() = (Some(window.label().to_owned()), at);
+    // the page itself is back in its place, so its picture goes
+    if at.is_some() { b.still.lock().unwrap().take(); }
     for t in b.tabs.lock().unwrap().iter_mut().filter(|t| t.parent != window.label()) {
         unsafe { SetParent(t.hwnd as HWND, parent as HWND); }
         t.parent = window.label().to_owned();
     }
     b.lay();
+    if back { b.changed() }
 }
 
 /// What the person does in the browser's bar: "new" [address], "show" id, "close" id, "go" address, "back", "forward", "reload",
-/// "stop-agent" id, "show-download", "look" chat. Must not be called on the main thread.
+/// "stop-agent" id, "show-download", "look" chat, "still". Must not be called on the main thread.
 pub fn act(window: &WebviewWindow, what: &str, arg: &str) {
     let Some(b) = BROWSER.get().cloned() else { return };
     if b.at.lock().unwrap().0.is_none() { b.at.lock().unwrap().0 = Some(window.label().to_owned()) }
@@ -130,6 +140,11 @@ pub fn act(window: &WebviewWindow, what: &str, arg: &str) {
         "stop-agent" => if let Some(t) = id { b.commands.stop(t) },
         "show-download" => if let Some((_, path)) = b.download.lock().unwrap().clone() { let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{path}")).spawn(); },
         "look" => { *b.looking.lock().unwrap() = Some(arg.to_owned()).filter(|a| !a.is_empty()); b.focus(arg) }
+        // a picture of the showing tab, which keeps painting off to the side while a menu lies over its place
+        "still" => if let Some(t) = showing {
+            let shot = tauri::async_runtime::block_on(b.cdp(t, "Page.captureScreenshot", json!({ "format": "jpeg", "quality": 80 })));
+            if let Ok(data) = shot && let Some(d) = data["data"].as_str() && b.at.lock().unwrap().1.is_none() { *b.still.lock().unwrap() = Some(format!("data:image/jpeg;base64,{d}")) }
+        },
         _ => {}
     }
     b.changed();
@@ -140,10 +155,11 @@ impl Browser {
         let tabs: Vec<Value> = self.tabs.lock().unwrap().iter().map(|t| {
             let agent = self.commands.user_of(t.id).map(|c| (self.names)(&c).unwrap_or(c));
             let icon = Url::parse(&t.url).ok().filter(|u| u.scheme().starts_with("http")).map(|u| format!("{}/favicon.ico", u.origin().ascii_serialization())).unwrap_or_default();
-            json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icon, "loading": t.loading, "agent": agent })
+            json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icon, "loading": t.loading, "agent": agent, "stopped": self.commands.is_stopped(t.id) })
         }).collect();
         let download = self.download.lock().unwrap().clone().map(|(name, path)| json!({ "name": name, "path": path }));
-        json!({ "t": "browser", "tabs": tabs, "showing": *self.showing.lock().unwrap(), "download": download, "popped": false })
+        let showing = *self.showing.lock().unwrap();
+        json!({ "t": "browser", "tabs": tabs, "showing": showing, "shown": showing.is_some() && self.at.lock().unwrap().1.is_some(), "download": download, "still": self.still.lock().unwrap().clone(), "popped": false, "search": search() })
     }
     fn changed(&self) { (self.tell)(self.state()) }
     fn tab(&self, id: TabId) -> Option<Tab> {
@@ -232,7 +248,10 @@ impl Browser {
 }
 
 /// The person's Downloads folder.
-fn downloads() -> PathBuf { std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).unwrap_or_else(std::env::temp_dir) }
+fn downloads() -> PathBuf {
+    if let Some(d) = std::env::var_os("SHELLBAY_DOWNLOADS").filter(|d| !d.is_empty()) { let _ = std::fs::create_dir_all(&d); return d.into() }
+    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).unwrap_or_else(std::env::temp_dir)
+}
 
 impl Tabs for Browser {
     fn create<'a>(&'a self, url: &'a str, chat: &'a str) -> Fut<'a, Result<TabId, String>> {

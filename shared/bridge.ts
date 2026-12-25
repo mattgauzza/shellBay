@@ -319,6 +319,6 @@ export type Bay = {
 export type AgentUpdate = { agent: string; package: string; version: string; latest: string | null; busy: boolean }
 
 /** What the Browser tab shows. no-extension: Chrome opened, but shellBay's extension is not on in that profile. */
-export type BrowserTab = { id: number; title: string; url: string; icon: string; loading: boolean; /** The chat using it, by its title. */ agent: string | null }
-export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; download: { name: string; path: string } | null; popped: boolean }
+export type BrowserTab = { id: number; title: string; url: string; icon: string; loading: boolean; /** The chat using it, by its title. */ agent: string | null; /** The person stopped agents using it until the chat's turn ends. */ stopped: boolean }
+export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; /** The showing tab is over its place, not out of sight. */ shown: boolean; download: { name: string; path: string } | null; /** A picture of the showing tab, while a menu lies over its place. */ still: string | null; popped: boolean; /** Where words that aren't an address are searched, ending where the words go. */ search: string }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }

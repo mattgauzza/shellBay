@@ -11,6 +11,7 @@ import { EXE, endKeeper, engines, launch, newHome, sleep, until } from './drive.
 
 // ---- the pages
 let server, site = ''
+const hits = {}
 const PAGES = {
   '/': '<title>Home</title><p>Welcome home</p>',
   '/link-out': '<title>Links</title><p>Somewhere else</p><a href="/next">Next</a>',
@@ -21,6 +22,9 @@ const PAGES = {
 before(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x')
+    hits[url.pathname] = (hits[url.pathname] ?? 0) + 1
+    if (url.pathname === '/file.txt') { res.writeHead(200, { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="file.txt"' }); res.end('a file'); return }
+    if (url.pathname === '/search') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(`<title>Search</title><p>${url.searchParams.get('q')}</p>`); return }
     // a page that starts and never finishes
     if (url.pathname === '/slow') { res.writeHead(200, { 'content-type': 'text/html' }); res.write('<title>Slow</title><p>Still coming'); return }
     if (url.pathname === '/cookie-set') { res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'signed=yes; Max-Age=86400; Path=/' }); res.end('<title>Signed in</title><p>Signed in</p>'); return }
@@ -37,6 +41,8 @@ after(() => { server.closeAllConnections?.(); server.close() })
 // ---- shellBay, with pretend agents that note the key shellBay gives their tools, so a test can act as a chat's tools
 async function start() {
   const home = newHome(), e = engines(home), cmd = path.join(home, 'bin', 'claude.cmd')
+  // searches go to the test server, and downloads into the test's own folder
+  Object.assign(process.env, { SHELLBAY_SEARCH: `${site}/search?q=`, SHELLBAY_DOWNLOADS: path.join(home, 'downloads') })
   fs.writeFileSync(cmd, `@echo %SHELLBAY_SESSION% %SHELLBAY_BROWSER_KEY%>> "${path.join(home, 'keys.txt')}"\r\n` + fs.readFileSync(cmd, 'utf8'))
   let app = await launch(home), p = await app.page()
   await until('the window', async () => /Start a session/.test(await p.text()))
@@ -232,5 +238,94 @@ test('With shellBay\'s window closed, browser tools say so', async () => {
     const r = await until('the keeper notices', async () => { const x = await a.call('browser_open', { url: `${site}/` }); return x.isError && x }, 20_000)
     assert.equal(said(r), "shellBay's window is closed, so the browser isn't there. Ask the person to open shellBay.")
     a.end()
+  } finally { await t.end() }
+})
+
+/** A chat picked, with its Browser tab showing. */
+async function panel(t) {
+  const id = await t.chat()
+  await pick(t, id)
+  await until('the Browser tab', () => tab(t.p, 'Browser'))
+  await until('the toolbar', () => t.p.eval(`return !!document.querySelector('.browser-address')`))
+  return id
+}
+const click = (t, name) => t.p.eval(`const b = [...document.querySelectorAll('.browser button')].find((b) => b.textContent === ${q(name)} || b.getAttribute('aria-label') === ${q(name)}); b?.click(); return !!b`)
+async function goTo(t, text) {
+  await t.p.eval(`const i = document.querySelector('.browser-address'); i.focus(); i.select()`)
+  await t.p.type(text)
+  await t.p.key('Enter')
+}
+const showingUrl = async (t) => { const s = await t.state(); return s.tabs.find((x) => x.id === s.showing)?.url ?? '' }
+
+test('The toolbar shows the tabs, and New tab, a tab\'s close button and the address bar work', async () => {
+  const t = await start()
+  try {
+    await panel(t)
+    assert.ok(await click(t, 'New tab'))
+    await until('a tab', async () => (await t.state()).tabs.length === 1)
+    await goTo(t, `${site}/`)
+    await until('its title in the tab row', async () => (await t.p.eval(`return document.querySelector('.browser-tabs').textContent`)).includes('Home'))
+    await goTo(t, 'two words')
+    await until('a search', async () => (await showingUrl(t)).startsWith(`${site}/search?q=two+words`))
+    const id = (await t.state()).showing
+    assert.ok(await click(t, `Close ${(await t.state()).tabs[0].title}`))
+    await until('the tab gone', async () => !(await t.state()).tabs.some((x) => x.id === id))
+  } finally { await t.end() }
+})
+
+test('Back, forward and reload', async () => {
+  const t = await start()
+  try {
+    await panel(t)
+    await goTo(t, `${site}/link-out`)
+    await until('the first page', async () => (await showingUrl(t)).endsWith('/link-out'))
+    await goTo(t, `${site}/next`)
+    await until('the second page', async () => (await showingUrl(t)).endsWith('/next'))
+    assert.ok(await click(t, 'Back'))
+    await until('back', async () => (await showingUrl(t)).endsWith('/link-out'))
+    assert.ok(await click(t, 'Forward'))
+    await until('forward', async () => (await showingUrl(t)).endsWith('/next'))
+    const was = hits['/next']
+    assert.ok(await click(t, 'Reload'))
+    await until('reloaded', () => hits['/next'] > was)
+  } finally { await t.end() }
+})
+
+test('While an agent uses a tab, the toolbar says which chat, with Stop the agent here', async () => {
+  const t = await start()
+  try {
+    const id = await panel(t), a = tools(t, id)
+    assert.equal((await a.call('browser_open', { url: `${site}/` })).isError, false)
+    await until('the agent line', async () => /is using this tab/.test(await t.p.eval(`return document.querySelector('.browser-agent')?.textContent ?? ''`)))
+    assert.ok(await click(t, 'Stop the agent here'))
+    const r = await until('refused', async () => { const x = await a.call('browser_read'); return x.isError && x })
+    assert.equal(said(r), 'The person stopped you using this tab.')
+    a.end()
+  } finally { await t.end() }
+})
+
+test('A download shows its name with Show in folder', async () => {
+  const t = await start()
+  try {
+    await panel(t)
+    await goTo(t, `${site}/`)
+    await until('the page', async () => (await showingUrl(t)).endsWith('/'))
+    await goTo(t, `${site}/file.txt`)
+    await until('the download line', async () => /file\.txt/.test(await t.p.eval(`return document.querySelector('.browser-download')?.textContent ?? ''`)), 20_000)
+    assert.ok(await t.p.eval(`return [...document.querySelectorAll('.browser-download button')].some((b) => b.textContent === 'Show in folder')`))
+    await until('the file', () => fs.existsSync(path.join(t.home, 'downloads', 'file.txt')))
+  } finally { await t.end() }
+})
+
+test('A menu over the panel shows a still picture of the page in its place', async () => {
+  const t = await start()
+  try {
+    await panel(t)
+    await goTo(t, `${site}/`)
+    await until('the page showing', async () => (await t.state()).shown && (await showingUrl(t)).endsWith('/'))
+    await t.p.eval(`document.body.dataset.over = '1'`)
+    await until('a still picture instead', async () => !(await t.state()).shown && await t.p.eval(`return !!document.querySelector('.browser-view img')`))
+    await t.p.eval(`delete document.body.dataset.over`)
+    await until('the page again', async () => (await t.state()).shown && !(await t.p.eval(`return !!document.querySelector('.browser-view img')`)))
   } finally { await t.end() }
 })
