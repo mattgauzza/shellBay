@@ -96,10 +96,13 @@ impl Commands {
         if let Some(e) = r.get("exceptionDetails") { return Err(format!("The page would not run shellBay's reader: {}", e["text"].as_str().unwrap_or("it failed"))) }
         Ok(r["result"]["value"].clone())
     }
-    async fn loaded(&self, tabs: &dyn Tabs, tab: TabId) {
+    /// Waits for a tab's page to finish loading, up to LOAD, then goes on with what is there. A new tab shows a blank page first,
+    /// already finished, which doesn't count unless the blank page is what was asked for.
+    async fn loaded(&self, tabs: &dyn Tabs, tab: TabId, url: &str) {
         let start = Instant::now();
+        let expression = if url == "about:blank" { "document.readyState" } else { "location.href === 'about:blank' ? 'blank' : document.readyState" };
         while start.elapsed() < LOAD {
-            let r = tabs.cdp(tab, "Runtime.evaluate", json!({ "expression": "document.readyState", "returnByValue": true })).await;
+            let r = tabs.cdp(tab, "Runtime.evaluate", json!({ "expression": expression, "returnByValue": true })).await;
             if matches!(&r, Ok(v) if v["result"]["value"] == "complete") || tabs.info(tab).is_none() { return }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -132,7 +135,7 @@ impl Commands {
                 if !file_allowed(&url, &message(m, "folder")) { return Err(OUTSIDE.into()) }
                 let tab = tabs.create(&url, &chat).await?;
                 self.current.lock().unwrap().insert(chat, tab);
-                self.loaded(tabs, tab).await;
+                self.loaded(tabs, tab, &url).await;
                 let now = tabs.info(tab).ok_or("The tab was closed while it loaded.")?;
                 Ok(json!({ "tab": tab, "title": now.title, "url": now.url }))
             }
@@ -237,7 +240,7 @@ mod tests {
                 self.calls.lock().unwrap().push((tab, method.into(), params.clone()));
                 let page = self.tabs.lock().unwrap().iter().find(|t| t.0.id == tab).map(|t| t.1.clone()).ok_or("closed".to_string())?;
                 let e = params["expression"].as_str().unwrap_or_default();
-                let value = if e == "document.readyState" { json!("complete") }
+                let value = if e.contains("document.readyState") { json!("complete") }
                     else if e.contains("return snapshot();") { page["snapshot"].clone() }
                     else if let Some(n) = e.split("return find(").nth(1) { page["find"][n.split(')').next().unwrap()].clone() }
                     else if let Some(t) = e.split("return byText(").nth(1) { page["byText"][serde_json::from_str::<String>(t.split(");").next().unwrap()).unwrap().to_lowercase()].clone() }

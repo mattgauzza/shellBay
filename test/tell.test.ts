@@ -58,7 +58,7 @@ test('an agent reaches other chats through the tools shellBay gives it', async (
   assert.equal(hello.result.serverInfo.name, 'shellbay')
   p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
   const tools = await call(2, 'tools/list')
-  assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['leave_group', 'list_chats', 'offer_chat', 'open_terminal', 'read_chat', 'read_terminal', 'remove_from_group', 'search_chats', 'send_message', 'update_plan', 'wrap_up'])
+  assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['browser_click', 'browser_open', 'browser_read', 'browser_screenshot', 'browser_tabs', 'browser_type', 'leave_group', 'list_chats', 'offer_chat', 'open_terminal', 'read_chat', 'read_terminal', 'remove_from_group', 'search_chats', 'send_message', 'update_plan', 'wrap_up'])
   const list = await call(3, 'tools/call', { name: 'list_chats', arguments: {} })
   assert.match(list.result.content[0].text, /Painter/)
   const sent = await call(4, 'tools/call', { name: 'send_message', arguments: { to: 'Painter', message: 'hello from the tools' } })
@@ -70,9 +70,8 @@ test('an agent reaches other chats through the tools shellBay gives it', async (
   await c.quit()
 })
 
-test('the browser tools come with the Browser tab setting, and only a chat with its key may use them', async () => {
+test('the browser tools come with the Browser tab setting, on unless turned off, and only a chat with its key may use them', async () => {
   const { home, c, a } = await two()
-  fs.writeFileSync(path.join(home, 'browser-on'), '')
   const p = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_SESSION: a, SHELLBAY_BROWSER_KEY: 'not-its-key' }, stdio: ['pipe', 'pipe', 'inherit'] })
   const lines = readline.createInterface({ input: p.stdout! }), got = new Map<number, any>()
   lines.on('line', (l) => { const m = JSON.parse(l); got.set(m.id, m) })

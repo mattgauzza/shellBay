@@ -1,2 +1,275 @@
-//! The browser built into shellBay: its tabs, and what agents ask of them.
+//! The browser built into shellBay: each tab is a WebView2 child window inside a shellBay window, with its own data folder,
+//! so its sign-ins are its own. Agents reach it through the window's pipe and the keeper's checks; the person uses it like any browser.
 pub mod commands;
+
+use super::windows::Box2;
+use crate::base::wire::{self, Heard, Peer};
+use commands::{Commands, Fut, TabId, TabInfo, Tabs};
+use serde_json::{Value, json};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicU32, Ordering::Relaxed}}, time::{Duration, Instant}};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, webview::{DownloadEvent, NewWindowResponse, PageLoadEvent}};
+use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+
+/// Every browser tab's window has a label that begins like this. Nothing of shellBay listens to one.
+pub const LABEL: &str = "browser-";
+/// How long one DevTools call may take before it counts as failed.
+const CALL: Duration = Duration::from_secs(30);
+/// Where tabs are drawn while none is placed yet.
+const FIRST: Box2 = Box2 { x: 0, y: 0, width: 1024, height: 768 };
+/// WebView2 stops painting a view it thinks can't be seen, and then pictures of it never come. A tab not showing is kept off to the side, so these keep it painting.
+const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
+const OWN_PAGES: [&str; 4] = ["chrome", "edge", "devtools", "chrome-extension"];
+
+#[derive(Clone)]
+struct Tab { id: TabId, label: String, parent: String, hwnd: isize, title: String, url: String, loading: bool }
+
+struct Browser {
+    app: AppHandle,
+    data: PathBuf,
+    tabs: Mutex<Vec<Tab>>,
+    showing: Mutex<Option<TabId>>,
+    /// The shellBay window that last showed the browser, and where in it, in real pixels.
+    at: Mutex<(Option<String>, Option<Box2>)>,
+    /// The chat whose side panel shows the browser, whose tabs come forward.
+    looking: Mutex<Option<String>>,
+    download: Mutex<Option<(String, String)>>,
+    commands: Commands,
+    next: AtomicU32,
+    tell: Box<dyn Fn(Value) + Send + Sync>,
+    names: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
+}
+
+static BROWSER: OnceLock<Arc<Browser>> = OnceLock::new();
+
+/// Starts the browser in this window process: its pipe, and telling the keeper it is the browser, again each time the keeper comes back.
+/// tell sends a state to every window; names gives a chat's title.
+pub fn start(app: &AppHandle, home: &Path, tell: impl Fn(Value) + Send + Sync + 'static, names: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
+    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), download: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
+    if BROWSER.set(b.clone()).is_err() { return }
+    let home = home.to_owned();
+    tauri::async_runtime::spawn(async move {
+        let pipe = format!("browser-{}", std::process::id());
+        let peers: Arc<Mutex<HashMap<u64, Peer>>> = Arc::default();
+        let (p2, b2) = (peers.clone(), b.clone());
+        let heard = move |h: Heard| match h {
+            Heard::Joined(p) => { p2.lock().unwrap().insert(p.id, p); }
+            Heard::Left(id) => { p2.lock().unwrap().remove(&id); }
+            Heard::Said(peer, m) => {
+                let (p3, b3) = (p2.clone(), b2.clone());
+                tokio::spawn(async move {
+                    let r = b3.commands.run(&*b3, &m).await;
+                    b3.changed();
+                    if let Some(p) = p3.lock().unwrap().get(&peer) {
+                        p.send(&match r { Ok(v) => json!({ "re": m["re"], "result": v }), Err(e) => json!({ "re": m["re"], "error": e, "code": "refused" }) });
+                    }
+                });
+            }
+        };
+        if wire::serve(&home, &pipe, heard).is_err() { return }
+        keep_keeper(home, pipe, b).await
+    });
+}
+
+/// Tells the keeper this window is the browser, and does what it asks: a chat's turn ended, or its tab should come forward.
+async fn keep_keeper(home: PathBuf, pipe: String, b: Arc<Browser>) {
+    let mut fails = 0u32;
+    loop {
+        let (gone, mut left) = tokio::sync::mpsc::unbounded_channel();
+        let b2 = b.clone();
+        let heard = move |h| match h {
+            Heard::Left(_) => { let _ = gone.send(()); }
+            Heard::Said(_, m) if m["t"] == "browser-cmd" => {
+                let chat = m["chat"].as_str().unwrap_or_default();
+                match m["cmd"].as_str() { Some("release") => b2.commands.release(chat), Some("focus") => b2.focus(chat), _ => {} }
+                b2.changed();
+            }
+            _ => {}
+        };
+        match wire::connect(&home, "", heard).await {
+            Ok(k) => { fails = 0; k.send(&json!({ "t": "browser-host", "pipe": pipe })); let _ = left.recv().await; }
+            Err(_) => { fails += 1; tokio::time::sleep(Duration::from_secs((1u64 << fails.saturating_sub(1).min(3)).min(5))).await }
+        }
+    }
+}
+
+/// The browser's tabs and what shows, for the side panel. Sent to every window on each change.
+pub fn state() -> Value { BROWSER.get().map_or_else(|| json!({ "t": "browser", "tabs": [], "showing": null, "download": null, "popped": false }), |b| b.state()) }
+
+/// Where the showing tab goes in this window, in real pixels, or None for out of sight. Tabs held by another window move here.
+pub fn place(window: &WebviewWindow, at: Option<Box2>) {
+    let Some(b) = BROWSER.get() else { return };
+    let Ok(parent) = window.hwnd().map(|h| h.0 as isize) else { return };
+    *b.at.lock().unwrap() = (Some(window.label().to_owned()), at.filter(|a| a.width > 0 && a.height > 0));
+    for t in b.tabs.lock().unwrap().iter_mut().filter(|t| t.parent != window.label()) {
+        unsafe { SetParent(t.hwnd as HWND, parent as HWND); }
+        t.parent = window.label().to_owned();
+    }
+    b.lay();
+}
+
+/// What the person does in the browser's bar: "new" [address], "show" id, "close" id, "go" address, "back", "forward", "reload",
+/// "stop-agent" id, "show-download", "look" chat. Must not be called on the main thread.
+pub fn act(window: &WebviewWindow, what: &str, arg: &str) {
+    let Some(b) = BROWSER.get().cloned() else { return };
+    if b.at.lock().unwrap().0.is_none() { b.at.lock().unwrap().0 = Some(window.label().to_owned()) }
+    let id = arg.parse::<TabId>().ok();
+    let showing = *b.showing.lock().unwrap();
+    let web = |t: Option<TabId>| t.and_then(|t| b.tab(t)).and_then(|t| b.app.get_webview_window(&t.label));
+    match what {
+        "new" => { if let Ok(t) = b.make(if arg.is_empty() { "about:blank" } else { arg }, None) { b.show(t) } }
+        "show" => if let Some(t) = id { b.show(t) },
+        "close" => if let Some(t) = id { b.close(t) },
+        "go" => match (web(showing), Url::parse(arg)) {
+            (Some(w), Ok(u)) => { let _ = w.navigate(u); }
+            (None, Ok(_)) => { if let Ok(t) = b.make(arg, None) { b.show(t) } }
+            _ => {}
+        },
+        "back" => if let Some(w) = web(showing) { let _ = w.eval("history.back()"); },
+        "forward" => if let Some(w) = web(showing) { let _ = w.eval("history.forward()"); },
+        "reload" => if let Some(w) = web(showing) { let _ = w.reload(); },
+        "stop-agent" => if let Some(t) = id { b.commands.stop(t) },
+        "show-download" => if let Some((_, path)) = b.download.lock().unwrap().clone() { let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{path}")).spawn(); },
+        "look" => { *b.looking.lock().unwrap() = Some(arg.to_owned()).filter(|a| !a.is_empty()); b.focus(arg) }
+        _ => {}
+    }
+    b.changed();
+}
+
+impl Browser {
+    fn state(&self) -> Value {
+        let tabs: Vec<Value> = self.tabs.lock().unwrap().iter().map(|t| {
+            let agent = self.commands.user_of(t.id).map(|c| (self.names)(&c).unwrap_or(c));
+            let icon = Url::parse(&t.url).ok().filter(|u| u.scheme().starts_with("http")).map(|u| format!("{}/favicon.ico", u.origin().ascii_serialization())).unwrap_or_default();
+            json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icon, "loading": t.loading, "agent": agent })
+        }).collect();
+        let download = self.download.lock().unwrap().clone().map(|(name, path)| json!({ "name": name, "path": path }));
+        json!({ "t": "browser", "tabs": tabs, "showing": *self.showing.lock().unwrap(), "download": download, "popped": false })
+    }
+    fn changed(&self) { (self.tell)(self.state()) }
+    fn tab(&self, id: TabId) -> Option<Tab> {
+        let t = self.tabs.lock().unwrap().iter().find(|t| t.id == id).cloned()?;
+        // Windows takes a child window away with the shellBay window that held it
+        if self.app.get_webview_window(&t.label).is_none() { self.tabs.lock().unwrap().retain(|x| x.id != id); return None }
+        Some(t)
+    }
+    /// The window tabs go in: the one that last showed the browser, or any shellBay window.
+    fn parent(&self) -> Option<WebviewWindow> {
+        let wanted = self.at.lock().unwrap().0.clone();
+        wanted.and_then(|l| self.app.get_webview_window(&l)).or_else(|| {
+            let mut all: Vec<(String, WebviewWindow)> = self.app.webview_windows().into_iter().filter(|(l, _)| l.starts_with("main") || (l.starts_with('w') && l[1..].chars().all(|c| c.is_ascii_digit()))).collect();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all.into_iter().next().map(|(_, w)| w)
+        })
+    }
+    /// A new tab loading url. chat is the chat it was opened for, if any. Must not be called on the main thread.
+    fn make(self: &Arc<Self>, url: &str, chat: Option<&str>) -> Result<TabId, String> {
+        let parent = self.parent().ok_or(crate::keeper::BROWSER_CLOSED)?;
+        let url = Url::parse(url).map_err(|_| format!("\"{url}\" is not a web address."))?;
+        let id = self.next.fetch_add(1, Relaxed);
+        let label = format!("{LABEL}{id}");
+        let (b1, b2, b3, b4) = (self.clone(), self.clone(), self.clone(), self.clone());
+        let w = WebviewWindowBuilder::new(&self.app, &label, WebviewUrl::External(url.clone())).parent_raw(parent.hwnd().map_err(|e| e.to_string())?).decorations(false).visible(false).focused(false)
+            .data_directory(self.data.clone()).additional_browser_args(ARGS)
+            .on_navigation(|u| !OWN_PAGES.contains(&u.scheme()))
+            // a sign-in pop-up stays a real pop-up, so the page that opened it hears back; any other new window is a new tab
+            .on_new_window(move |u, features| {
+                if features.size().is_some() || features.position().is_some() { return NewWindowResponse::Allow }
+                let b = b1.clone();
+                std::thread::spawn(move || { if let Ok(t) = b.make(u.as_str(), None) { b.show(t); b.changed() } });
+                NewWindowResponse::Deny
+            })
+            .on_document_title_changed(move |w, title| { b2.edit(w.label(), |t| t.title = title); b2.changed() })
+            .on_page_load(move |w, p| { let url = p.url().to_string(); let loading = matches!(p.event(), PageLoadEvent::Started); b3.edit(w.label(), |t| { t.url = url; t.loading = loading }); b3.changed() })
+            .on_download(move |_, e| {
+                match e {
+                    DownloadEvent::Requested { url, destination } => {
+                        let name = destination.file_name().map(|n| n.to_string_lossy().into_owned()).or_else(|| url.path_segments().and_then(|mut s| s.next_back()).map(str::to_owned)).filter(|n| !n.is_empty()).unwrap_or_else(|| "download".into());
+                        *destination = downloads().join(name);
+                    }
+                    DownloadEvent::Finished { path: Some(path), success: true, .. } => {
+                        *b4.download.lock().unwrap() = Some((path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), path.to_string_lossy().into_owned()));
+                        b4.changed();
+                    }
+                    _ => {}
+                }
+                true
+            })
+            .build().map_err(|e| e.to_string())?;
+        let hwnd = w.hwnd().map_err(|e| e.to_string())?.0 as isize;
+        self.tabs.lock().unwrap().push(Tab { id, label, parent: parent.label().to_owned(), hwnd, title: url.to_string(), url: url.to_string(), loading: true });
+        let looking = self.looking.lock().unwrap().clone();
+        let nothing = self.showing.lock().unwrap().and_then(|s| self.tab(s)).is_none();
+        // the person's view stays theirs: a chat's tab comes forward only for the chat they look at, or when nothing shows
+        if nothing || (chat.is_some() && chat.map(str::to_owned) == looking) { *self.showing.lock().unwrap() = Some(id) }
+        self.lay();
+        self.changed();
+        Ok(id)
+    }
+    fn edit(&self, label: &str, f: impl FnOnce(&mut Tab)) { if let Some(t) = self.tabs.lock().unwrap().iter_mut().find(|t| t.label == label) { f(t) } }
+    fn show(&self, id: TabId) { if self.tab(id).is_some() { *self.showing.lock().unwrap() = Some(id); self.lay() } }
+    fn focus(&self, chat: &str) {
+        let tab = self.tabs.lock().unwrap().iter().rev().map(|t| t.id).find(|t| self.commands.user_of(*t).as_deref() == Some(chat));
+        if let Some(t) = tab { self.show(t) }
+    }
+    fn close(&self, id: TabId) {
+        let Some(t) = self.tab(id) else { return };
+        self.tabs.lock().unwrap().retain(|x| x.id != id);
+        if let Some(w) = self.app.get_webview_window(&t.label) { let _ = w.destroy(); }
+        let mut showing = self.showing.lock().unwrap();
+        if *showing == Some(id) { *showing = self.tabs.lock().unwrap().last().map(|t| t.id) }
+        drop(showing);
+        self.lay();
+    }
+    /// The showing tab over its place; every other tab, and the showing one while the panel is hidden, off to the side where it keeps painting.
+    fn lay(&self) {
+        let (at, showing) = (self.at.lock().unwrap().1, *self.showing.lock().unwrap());
+        let size = at.unwrap_or(FIRST);
+        for t in self.tabs.lock().unwrap().iter() {
+            let b = if Some(t.id) == showing && let Some(a) = at { a } else { Box2 { x: -(size.width + 200), y: 0, width: size.width, height: size.height } };
+            unsafe { SetWindowPos(t.hwnd as HWND, if Some(t.id) == showing { HWND_TOP } else { HWND_BOTTOM }, b.x, b.y, b.width, b.height, SWP_NOACTIVATE | SWP_SHOWWINDOW); }
+        }
+    }
+}
+
+/// The person's Downloads folder.
+fn downloads() -> PathBuf { std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).unwrap_or_else(std::env::temp_dir) }
+
+impl Tabs for Browser {
+    fn create<'a>(&'a self, url: &'a str, chat: &'a str) -> Fut<'a, Result<TabId, String>> {
+        Box::pin(async move {
+            let (b, url, chat) = (BROWSER.get().cloned().ok_or("The browser isn't ready.")?, url.to_owned(), chat.to_owned());
+            tokio::task::spawn_blocking(move || b.make(&url, Some(&chat))).await.map_err(|e| e.to_string())?
+        })
+    }
+    fn cdp<'a>(&'a self, tab: TabId, method: &'a str, params: Value) -> Fut<'a, Result<Value, String>> {
+        Box::pin(async move {
+            const CLOSED: &str = "The tab was closed.";
+            let w = self.tab(tab).and_then(|t| self.app.get_webview_window(&t.label)).ok_or(CLOSED)?;
+            let (tx, mut rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+            let (method, params) = (method.to_owned(), params.to_string());
+            w.with_webview(move |pw| unsafe {
+                use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+                let Ok(core) = pw.controller().CoreWebView2() else { let _ = tx.send(Err(CLOSED.into())); return };
+                let tx = Mutex::new(Some(tx));
+                let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, json| {
+                    if let Some(tx) = tx.lock().unwrap().take() { let _ = tx.send(r.map(|_| json).map_err(|e| e.message())); }
+                    Ok(())
+                }));
+                let _ = core.CallDevToolsProtocolMethod(&windows_core::HSTRING::from(method), &windows_core::HSTRING::from(params), &handler);
+            }).map_err(|e| e.to_string())?;
+            let start = Instant::now();
+            loop {
+                tokio::select! {
+                    r = &mut rx => return r.map_err(|_| CLOSED.to_string())?.and_then(|j| serde_json::from_str(&j).map_err(|e| e.to_string())),
+                    _ = tokio::time::sleep(Duration::from_millis(300)) => {
+                        if self.tab(tab).is_none() { return Err(CLOSED.into()) }
+                        if start.elapsed() > CALL { return Err("The page didn't answer in 30 seconds.".into()) }
+                    }
+                }
+            }
+        })
+    }
+    fn list(&self) -> Vec<TabInfo> { self.tabs.lock().unwrap().iter().map(|t| TabInfo { id: t.id, title: t.title.clone(), url: t.url.clone() }).collect() }
+    fn info(&self, tab: TabId) -> Option<TabInfo> { self.tab(tab).map(|t| TabInfo { id: t.id, title: t.title, url: t.url }) }
+    fn show(&self, tab: TabId) { Browser::show(self, tab); self.changed() }
+}

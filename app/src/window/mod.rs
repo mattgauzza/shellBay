@@ -17,8 +17,8 @@ pub mod schedule;
 mod servers;
 mod shellrun;
 mod addons;
-mod browser;
 pub mod browse;
+mod browser;
 pub mod browser_setup;
 mod talks;
 mod tray;
@@ -119,20 +119,14 @@ pub fn run() {
         work::spawn(upgrade::watch(s.clone(), &AGENTS));
         std::thread::spawn({ let s = s.clone(); move || match folder { Some(f) => s.open_folder(&f), None => { s.windows.open(None, None); } } });
         std::thread::spawn({ let s = s.clone(); move || loop { if !s.quitting.load(Relaxed) { s.left.look(s.keeper_pid()) } std::thread::sleep(LOOK) } });
-        // while Chrome shows in the side panel, a light look notices Matt moving or closing it, or switching profile from it
-        std::thread::spawn({ let s = s.clone(); move || loop {
-            if browser::look() { s.windows.all(&browser::state()) }
-            if browser::retie().is_some() { work::spawn(retie_browser(s.clone())); }
-            std::thread::sleep(Duration::from_millis(500))
-        } });
+        // the browser built into the window, which agents reach through the keeper
+        { let (s1, s2) = (s.clone(), s.clone()); browse::start(&s.app, &s.home, move |v| s1.windows.all(&v), move |id| s2.sessions.lock().unwrap().get(id).map(|x| x.title.clone()).filter(|t| !t.is_empty())); }
         std::thread::spawn(move || drag::watch(s));
         Ok(())
     }).build(tauri::generate_context!()).expect("the window system did not start");
     // sessions and the tray stay when the last window is closed
     app.run(|_, e| match e {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
-        // Chrome is given back as it was, never closed with shellBay
-        RunEvent::Exit => browser::release(),
         _ => {}
     });
 }
@@ -234,8 +228,6 @@ impl Shell {
                 // a keeper that started again knows nothing of what windows show
                 let shown = self.showing("", None);
                 if shown["ids"].as_array().is_some_and(|l| !l.is_empty()) { self.keeper.send(&json!({ "t": "showing", "ids": shown["ids"] })) }
-                // nor which Chrome window is the panel's
-                if let Some(token) = browser::token() { self.keeper.send(&json!({ "t": "browser-panel-open", "token": token })) }
             }
             "keeper" => { *self.keeper_runs.lock().unwrap() = text(m.get("runs")).into(); return }
             "session" => {
@@ -328,7 +320,7 @@ impl Shell {
 
 #[tauri::command]
 fn ready(window: WebviewWindow, app: AppHandle, events: Page) {
-    if window.label().starts_with(web::LABEL) { return }
+    if window.label().starts_with(web::LABEL) || window.label().starts_with(browse::LABEL) { return }
     let s = shell(&app);
     let (state, why) = s.state.lock().unwrap().clone();
     let mut first = vec![json!({ "t": "link", "state": state, "text": why })];
@@ -343,7 +335,7 @@ fn took(window: WebviewWindow, app: AppHandle) { shell(&app).windows.took(window
 /// Things that need no answer. They are done in the order they were sent.
 #[tauri::command]
 fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
-    if window.label().starts_with(web::LABEL) { return } // Tauri refuses a website already
+    if window.label().starts_with(web::LABEL) || window.label().starts_with(browse::LABEL) { return } // Tauri refuses a website already
     let (s, label, scale) = (shell(&app), window.label().to_owned(), window.scale_factor().unwrap_or(1.));
     let (a, b) = (args.first(), args.get(1));
     match name.as_str() {
@@ -355,13 +347,13 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         // ends the sessions and the older keeper. A new one starts, and the chats go on by themselves.
         // the window has asked first, and named the sessions that stop
         "renewKeeper" => s.keeper.send(&json!({ "t": "quit" })),
-        "browserAdd" => if let Some(exe) = crate::base::chrome::chrome_exe() {
-            let _ = Command::new(exe).creation_flags(NO_WINDOW).arg(format!("--profile-directory={}", text(a))).arg(format!("https://chromewebstore.google.com/detail/{}", crate::base::chrome::EXTENSION_ID)).spawn();
-        },
-        "browserPlace" => if let (Ok(h), Ok(at)) = (window.hwnd(), window.inner_position()) {
-            let n = |i: usize| args.get(i).and_then(Value::as_f64).unwrap_or(0.);
-            if browser::place(h.0 as isize, (at.x, at.y), scale, [n(0), n(1), n(2), n(3)], args.get(4) == Some(&Value::Bool(true))) { s.windows.all(&browser::state()) }
-        },
+        // where the showing tab goes, in the page's own pixels; the tabs are child windows, placed in real pixels
+        "browserPlace" => {
+            let n = |i: usize| (args.get(i).and_then(Value::as_f64).unwrap_or(0.) * scale).round() as i32;
+            browse::place(&window, Some(windows::Box2 { x: n(0), y: n(1), width: n(2), height: n(3) }).filter(|_| args.get(4) == Some(&Value::Bool(true))));
+        }
+        // making a tab waits for the main thread, so it cannot be done on it
+        "browserAct" => { let (what, arg) = (text(a).to_owned(), text(b).to_owned()); std::thread::spawn(move || browse::act(&window, &what, &arg)); }
         "openLink" => open::browse(text(a)),
         "installPage" => if let Some((_, url)) = INSTALL.iter().find(|i| i.0 == text(a)) { open::browse(url) },
         // opening a window waits for this thread, so it cannot be done on it
@@ -403,7 +395,7 @@ fn said(r: Result<Value, Value>) -> Result<Value, Value> { let mut v = r?; match
 async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<Value>) -> Result<Value, Value> {
     let (s, label) = (shell(&app), window.label().to_owned());
     let no = || Err(json!({ "message": "Not allowed", "code": "refused" }));
-    if label.starts_with(web::LABEL) { return no() }
+    if label.starts_with(web::LABEL) || label.starts_with(browse::LABEL) { return no() }
     args.resize(args.len().max(3), Value::Null);
     let id = args[0].as_str().unwrap_or("").to_owned();
     match name.as_str() {
@@ -440,38 +432,21 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
         }
         "shellStop" => slow(move || shellrun::stop(&id)).await,
         "addons" => slow(addons::list).await,
-        "browserProfiles" => slow(crate::base::chrome::profiles).await,
         "browserSetting" => {
             let (home, s2) = (s.home.clone(), s.clone());
             slow(move || {
                 if let Some(on) = args[0].as_bool() {
-                    if let Err(e) = browser_setup::set(&home, on) { return json!({ "error": e }) }
-                    if !on { browser::release() }
+                    let off = home.join("browser-off");
+                    let done = if on { fs::remove_file(&off).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) } else { fs::write(&off, "") };
+                    if let Err(e) = done { return json!({ "error": e.to_string() }) }
                     // every window shows or hides its Browser tab
-                    s2.windows.all(&json!({ "t": "browserOn", "on": browser_setup::on(&home) }));
+                    s2.windows.all(&json!({ "t": "browserOn", "on": crate::keeper::browser_on(&home) }));
                 }
-                json!(browser_setup::on(&home))
+                json!(crate::keeper::browser_on(&home))
             }).await
         }
-        "browserState" => Ok(browser::state()),
-        "browserOpen" => {
-            let token = s.keeper.ask("browser-panel-open", json!({}), WAIT).await?["token"].as_str().unwrap_or("").to_owned();
-            let owner = window.hwnd().map(|h| h.0 as isize).unwrap_or(0);
-            let (s2, profile) = (s.clone(), id.clone());
-            let opened = slow(move || browser::open(&profile, &token, owner, &|v| s2.windows.all(&v)).err()).await?;
-            if let Some(e) = opened.as_str() { return Err(json!({ "message": e })) }
-            // the extension reports the window from the start page; without it in that profile, nothing comes
-            let end = std::time::Instant::now() + Duration::from_secs(5);
-            loop {
-                if !s.keeper.ask("browser-panel", json!({}), WAIT).await?.is_null() { break }
-                if std::time::Instant::now() > end { browser::no_extension(); s.windows.all(&browser::state()); break }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            Ok(browser::state())
-        }
-        "browserPopOut" => { browser::pop_out(); s.windows.all(&browser::state()); Ok(browser::state()) }
-        "browserBack" => { browser::back(); s.windows.all(&browser::state()); Ok(browser::state()) }
-        "browserRelease" => { browser::release(); s.windows.all(&browser::state()); Ok(browser::state()) }
+        "browserState" => Ok(browse::state()),
+        "browserPopOut" | "browserBack" => Ok(browse::state()),
         "addonInstall" => slow(move || addons::install(&id).unwrap_or_else(|e| json!({ "error": e }))).await,
         "serverLook" => slow(move || servers::look(&id)).await,
         "cut" => slow(move || s.left.cut()).await,
@@ -575,15 +550,3 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
     }
 }
 
-/// The panel took over a window of another profile: the keeper learns which window it is from a start page opened in it, which closes itself.
-/// Chrome opens a page as a tab in the window of that profile Matt used last, which is the one just taken.
-async fn retie_browser(s: Arc<Shell>) {
-    let Some(profile) = crate::base::chrome::profiles().into_iter().next().map(|p| p.dir) else { return };
-    let Ok(r) = s.keeper.ask("browser-panel-open", json!({}), WAIT).await else { return };
-    let token = r["token"].as_str().unwrap_or("").to_owned();
-    browser::retied(&profile, &token);
-    s.windows.all(&browser::state());
-    if let Some(exe) = crate::base::chrome::chrome_exe() {
-        let _ = Command::new(exe).creation_flags(NO_WINDOW).arg(format!("--profile-directory={profile}")).arg(format!("chrome-extension://{}/start.html#{token}.close", crate::base::chrome::EXTENSION_ID)).spawn();
-    }
-}

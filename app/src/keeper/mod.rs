@@ -22,7 +22,7 @@ mod tunnels;
 
 use crate::{base::{asked::{codex_asked, request}, home, now, text::clean_line, types::*, win, wire::{self, Heard, Peer}}, re};
 pub use launch::agent_of;
-pub use browser::on as browser_on;
+pub use browser::{CLOSED as BROWSER_CLOSED, on as browser_on};
 use pty::Pty;
 use reports::{Codex, Reports, last_words};
 use screen::{FEW, MANY, Said, Screen};

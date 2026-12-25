@@ -1,56 +1,41 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ChromeProfile } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { useStore } from './store.ts'
 
-const PROFILE = 'browser profile'
-
-/** The Browser tab: Matt's own Chrome, kept over this part of the side panel, where the chat's agent opens pages while he watches. */
+/** The Browser tab: shellBay's own browser, with its own sign-ins, where agents open pages while the person watches. The showing tab is a window of its own that lies over the empty part here. */
 export function Browser({ session }: { session: Session }) {
-  const { browser } = useStore(), state = browser?.state ?? 'none', box = useRef<HTMLDivElement>(null)
-  const [profiles, setProfiles] = useState<ChromeProfile[] | null>(null), [error, setError] = useState('')
-  const [pick, setPick] = useState(() => localStorage.getItem(PROFILE) ?? '')
-  useEffect(() => { void bay.browserProfiles().then(setProfiles, () => setProfiles([])) }, [])
+  const { browser } = useStore(), view = useRef<HTMLDivElement>(null)
+  const tabs = browser?.tabs ?? [], showing = browser?.showing ?? null
 
-  // Chrome goes where this box is, and steps aside while a menu or dialog is open over the page
+  // this chat's tab comes forward when its panel shows
+  useEffect(() => { bay.browserAct('look', session.id) }, [session.id])
+  // the showing tab goes where the empty part is, and steps aside while a menu or dialog lies over it
   useEffect(() => {
-    if (state !== 'in-panel') return
-    const el = box.current!
-    const send = () => { const r = el.getBoundingClientRect(); bay.browserPlace(r.left, r.top, r.width, r.height, !document.body.dataset.over && r.width > 0 && r.height > 0) }
-    const sized = new ResizeObserver(send), marked = new MutationObserver(send)
-    sized.observe(el); marked.observe(document.body, { attributes: true, attributeFilter: ['data-over'] })
-    addEventListener('resize', send)
-    send()
-    return () => { sized.disconnect(); marked.disconnect(); removeEventListener('resize', send); bay.browserPlace(0, 0, 0, 0, false) }
-  }, [state])
-  // this chat's own tab comes to the front
-  useEffect(() => { if (state === 'in-panel') void bay.ask('browser-focus', { chat: session.id }).catch(() => {}) }, [session.id, state])
+    const el = view.current!
+    let was = '', frame = 0
+    const put = () => {
+      const r = el.getBoundingClientRect(), free = r.width > 0 && r.height > 0 && !document.body.dataset.over && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el
+      const now = JSON.stringify([r.left, r.top, r.width, r.height, free])
+      if (now !== was) { was = now; bay.browserPlace(r.left, r.top, r.width, r.height, free) }
+    }
+    const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(put) }
+    const sized = new ResizeObserver(soon), marked = new MutationObserver(soon)
+    sized.observe(el); marked.observe(document.body, { attributes: true, subtree: true, childList: true })
+    addEventListener('resize', soon)
+    put()
+    return () => { cancelAnimationFrame(frame); sized.disconnect(); marked.disconnect(); removeEventListener('resize', soon); bay.browserPlace(0, 0, 0, 0, false) }
+  }, [])
 
-  const chosen = pick && profiles?.some((p) => p.dir === pick) ? pick : profiles?.[0]?.dir ?? ''
-  const open = (dir: string) => { localStorage.setItem(PROFILE, dir); setError(''); void bay.browserOpen(dir).catch((e: Error) => setError(e.message)) }
-  const name = profiles?.find((p) => p.dir === browser?.profile)?.name ?? 'Chrome'
-
-  if (state === 'in-panel') return (
-    <div className="browser">
-      <div className="browser-bar"><span title={`Chrome, ${name}`}>{name}</span><button onClick={() => void bay.browserPopOut()}>Pop out</button></div>
-      <div className="browser-view" ref={box} />
-    </div>
-  )
   return (
-    <div className="browser scroll">
-      {state === 'opening' ? <p className="browser-note" role="status">Opening Chrome</p>
-        : state === 'popped' ? <div className="browser-note"><p>Chrome is in its own window.</p><button onClick={() => void bay.browserBack()}>Back in the panel</button></div>
-        : state === 'no-extension' ? <div className="browser-note"><p>shellBay can't control this profile yet. Add its extension in this profile, then open Chrome here again.</p><button className="main" onClick={() => void bay.browserAdd(browser?.profile ?? chosen)}>Add shellBay to this profile</button><button onClick={() => open(browser?.profile ?? chosen)}>Open Chrome here</button></div>
-        : <div className="browser-note">
-          <p>{state === 'closed' ? 'Chrome was closed.' : 'Your own Chrome, signed in as usual. Agents open their pages here while you watch, and you can take over at any time.'}</p>
-          {profiles === null ? null : profiles.length === 0 ? <p className="error">Chrome isn't installed on this PC, or has no profiles yet.</p> : <>
-            <fieldset className="profiles"><legend>Profile</legend>
-              {profiles.map((p) => <label key={p.dir}><input type="radio" name="profile" checked={chosen === p.dir} onChange={() => setPick(p.dir)} /><span><b>{p.name}</b>{p.email && <span>{p.email}</span>}</span></label>)}
-            </fieldset>
-            <button className="main" onClick={() => open(chosen)}>Open Chrome here</button>
-          </>}
-          {error && <p className="error" role="alert">{error}</p>}
-        </div>}
+    <div className="browser">
+      <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
+        {tabs.map((t) => <span key={t.id} className="browser-tab" role="tab" aria-selected={t.id === showing}>
+          <button onClick={() => bay.browserAct('show', String(t.id))} title={t.url}>{t.agent && <i className="dot working" role="img" aria-label={`${t.agent} is using this tab`} />}{t.title || t.url}</button>
+          <button className="close" aria-label={`Close ${t.title || t.url}`} onClick={() => bay.browserAct('close', String(t.id))}>×</button>
+        </span>)}
+        <button onClick={() => bay.browserAct('new')}>New tab</button>
+      </div>
+      <div className="browser-view" ref={view}>{!tabs.length && <p className="browser-note">Pages agents open show here, signed in as you signed in here. Open a new tab to browse yourself.</p>}</div>
     </div>
   )
 }
