@@ -1,10 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
+import type { BrowserTab } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { address } from './address.ts'
 import { useStore } from './store.ts'
 import { WindowButtons } from './WindowButtons.tsx'
 
-/** The Browser tab: shellBay's own browser, with its own sign-ins, where agents open pages while the person watches. The showing tab is a window of its own that lies over the empty part here. */
+/** What a web page's tab is called. A blank page is a new tab. */
+const pageName = (t: BrowserTab) => (t.url === 'about:blank' && (!t.title || t.title === t.url) ? 'New tab' : t.title || t.url)
+
+/** A web page's tab, among the side panel's tabs or in the browser's own window: its picture, or a dot while an agent uses it, and its close button. */
+export function PageTab({ t, on, onPick }: { t: BrowserTab; on: boolean; onPick(): void }) {
+  return (
+    <span className="browser-tab" data-on={on || undefined}>
+      <button className="name" aria-pressed={on} onClick={onPick} title={t.url}>
+        {t.agent ? <i className="dot working" role="img" aria-label={`${t.agent} is using this tab`} /> : t.icon ? <img src={t.icon} alt="" onError={(e) => { e.currentTarget.hidden = true }} /> : null}
+        <span>{t.loading && !t.title ? 'Loading' : pageName(t)}</span>
+      </button>
+      <button className="close" aria-label={`Close ${pageName(t)}`} title="Close this tab" onClick={() => bay.browserAct('close', String(t.id))}>×</button>
+    </span>
+  )
+}
+
+/** Opens a blank web page tab. */
+export function NewPage({ onOpen }: { onOpen?(): void }) {
+  return <button className="new-page" aria-label="New tab" title="New tab" onClick={() => { bay.browserAct('new'); onOpen?.() }}>+</button>
+}
+
+/** The browser view: shellBay's own browser, with its own sign-ins, where agents open pages while the person watches. The showing tab is a window of its own that lies over the empty part here. */
 export function Browser({ session, alone = false }: { session: Session | null; /** In the window of its own it popped out into. */ alone?: boolean }) {
   const { browser } = useStore(), view = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null)
   const tabs = browser?.tabs ?? [], showing = tabs.find((t) => t.id === browser?.showing) ?? null
@@ -39,7 +61,7 @@ export function Browser({ session, alone = false }: { session: Session | null; /
     return () => { cancelAnimationFrame(frame); sized.disconnect(); marked.disconnect(); removeEventListener('resize', soon); removeEventListener('focus', again); bay.browserPlace(0, 0, 0, 0, false) }
   }, [away])
   // the showing tab is in sight in the tab row
-  useEffect(() => { row.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [showing?.id])
+  useEffect(() => { row.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [showing?.id])
 
   const go = () => {
     if (!typed?.trim() || !browser) return
@@ -47,21 +69,14 @@ export function Browser({ session, alone = false }: { session: Session | null; /
     bay.browserAct(showing ? 'go' : 'new', to)
     setTyped(null)
   }
-  const name = (t: { title: string; url: string }) => (t.url === 'about:blank' && (!t.title || t.title === t.url) ? 'New tab' : t.title || t.url)
-
   if (browser?.popped && !alone) return <Away />
   return (
     <div className="browser">
-      <div className="browser-tabs" role="tablist" aria-label="Browser tabs" ref={row}>
-        {tabs.map((t) => <span key={t.id} className="browser-tab" role="tab" aria-selected={t.id === showing?.id}>
-          <button className="name" onClick={() => bay.browserAct('show', String(t.id))} title={t.url}>
-            {t.agent ? <i className="dot working" role="img" aria-label={`${t.agent} is using this tab`} /> : t.icon ? <img src={t.icon} alt="" onError={(e) => { e.currentTarget.hidden = true }} /> : null}
-            <span>{t.loading && !t.title ? 'Loading' : name(t)}</span>
-          </button>
-          <button className="close" aria-label={`Close ${name(t)}`} title="Close this tab" onClick={() => bay.browserAct('close', String(t.id))}>×</button>
-        </span>)}
-        <button className="new" onClick={() => bay.browserAct('new')}>New tab</button>
-      </div>
+      {/* in the side panel the page tabs are among the panel's own tabs */}
+      {alone && <div className="browser-tabs" role="group" aria-label="Web pages" ref={row}>
+        {tabs.map((t) => <PageTab key={t.id} t={t} on={t.id === showing?.id} onPick={() => bay.browserAct('show', String(t.id))} />)}
+        <NewPage />
+      </div>}
       <div className="browser-bar">
         <button disabled={!showing} onClick={() => bay.browserAct('back')}>Back</button>
         <button disabled={!showing} onClick={() => bay.browserAct('forward')}>Forward</button>

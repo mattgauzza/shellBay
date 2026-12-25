@@ -117,7 +117,7 @@ test('A chat Matt is not looking at works in its own tab without taking the view
     await pick(t, mine)
     const m = tools(t, mine)
     assert.equal((await m.call('browser_open', { url: `${site}/` })).isError, false)
-    await until('the Browser tab', () => tab(t.p, 'Browser'))
+    await until('its page tab picked', async () => (await pressed(t.p)) === 'Home')
     const before = (await t.state()).showing
     const o = tools(t, other)
     const r = await o.call('browser_open', { url: `${site}/other` })
@@ -125,7 +125,7 @@ test('A chat Matt is not looking at works in its own tab without taking the view
     const s = await t.state()
     assert.equal(s.showing, before, 'still the tab Matt was looking at')
     assert.equal(s.tabs.length, 2)
-    assert.equal(await pressed(t.p), 'Browser')
+    assert.equal(await pressed(t.p), 'Home')
     assert.equal(await t.p.eval(`return document.querySelector('[data-session="${mine}"]').getAttribute('aria-current')`), 'true')
     m.end(); o.end()
   } finally { await t.end() }
@@ -246,11 +246,13 @@ test('With shellBay\'s window closed, browser tools say so', async () => {
 async function panel(t) {
   const id = await t.chat()
   await pick(t, id)
-  await until('the Browser tab', () => tab(t.p, 'Browser'))
+  // web pages are tabs in the panel's own row, after Files and the rest, with New tab at the end
+  await until('New tab in the row', () => t.p.eval(`const b = document.querySelector('.files .tab-row [aria-label="New tab"]'); b?.click(); return !!b`))
   await until('the toolbar', () => t.p.eval(`return !!document.querySelector('.browser-address')`))
+  await until('the new tab showing', async () => { const s = await t.state(); return s.tabs.length === 1 && s.showing === s.tabs[0].id })
   return id
 }
-const click = (t, name) => t.p.eval(`const b = [...document.querySelectorAll('.browser button')].find((b) => b.textContent === ${q(name)} || b.getAttribute('aria-label') === ${q(name)}); b?.click(); return !!b`)
+const click = (t, name) => t.p.eval(`const b = [...document.querySelectorAll('.files button, .browser button')].find((b) => b.textContent === ${q(name)} || b.getAttribute('aria-label') === ${q(name)}); b?.click(); return !!b`)
 async function goTo(t, text) {
   await t.p.eval(`const i = document.querySelector('.browser-address'); i.focus(); i.select()`)
   await t.p.type(text)
@@ -262,10 +264,17 @@ test('The toolbar shows the tabs, and New tab, a tab\'s close button and the add
   const t = await start()
   try {
     await panel(t)
-    assert.ok(await click(t, 'New tab'))
     await until('a tab', async () => (await t.state()).tabs.length === 1)
+    assert.equal(await pressed(t.p), 'New tab')
+    assert.ok(!(await t.p.eval(`return [...document.querySelectorAll('.files .tab-row button')].some((b) => b.textContent === 'Browser')`)), 'no Browser tab holding tabs of its own')
+    assert.ok(await t.p.eval(`return [...document.querySelectorAll('.files .tab-row button')].some((b) => b.textContent === 'Files')`))
     await goTo(t, `${site}/`)
-    await until('its title in the tab row', async () => (await t.p.eval(`return document.querySelector('.browser-tabs').textContent`)).includes('Home'))
+    await until('its title in the tab row', async () => (await pressed(t.p)) === 'Home')
+    // Files shows the files, and picking the page tab again shows the page
+    assert.ok(await tab(t.p, 'Files'))
+    await until('the page out of sight', async () => !(await t.state()).shown)
+    assert.ok(await tab(t.p, 'Home'))
+    await until('the page again', async () => (await t.state()).shown)
     await goTo(t, 'two words')
     await until('a search', async () => (await showingUrl(t)).startsWith(`${site}/search?q=two+words`))
     const id = (await t.state()).showing
@@ -345,7 +354,7 @@ test('The tabs follow whichever shellBay window shows the Browser tab', async ()
     // the chat moves to a separate window, whose side panel shows the Browser tab
     await t.p.eval(`localStorage.setItem('files alone', '1'); bay.popOut(${q(id)})`)
     const p2 = await t.app.page((x) => x.url.includes('#session='))
-    await until('its Browser tab', () => tab(p2, 'Browser'))
+    await until('its page tab', () => tab(p2, 'Home'))
     // the quiet window opens narrower than the 900 pixels its side panel needs; as if it were wider, the panel shows
     await p2.eval(`document.head.insertAdjacentHTML('beforeend', '<style>@media (max-width: 900px) { .files { display: block !important } }</style>')`)
     const other = await labelOf(p2)

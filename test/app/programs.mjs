@@ -34,7 +34,7 @@ test('a server that was left running is listed with its port and can be stopped'
     assert.doesNotMatch(await of('.files'), /network/, 'only this PC can reach it')
     await p.shot(path.join(shots, 'programs-panel.png'))
     // a chat has one more of these
-    assert.ok(await p.eval(`const v=document.querySelector('.files .views'),b=v.lastElementChild.cloneNode(true);b.innerText='Agents';v.prepend(b);const ok=v.scrollWidth<=v.clientWidth&&[...v.children].every(x=>x.scrollWidth<=x.clientWidth+1);b.remove();return ok`), 'four of them fit')
+    assert.ok(await p.eval(`const v=document.querySelector('.files .views'),b=v.querySelector(':scope > button:not(.new-page)').cloneNode(true);b.innerText='Agents';v.prepend(b);const ok=v.scrollWidth<=v.clientWidth&&[...v.children].every(x=>x.scrollWidth<=x.clientWidth+1);b.remove();return ok`), 'four of them fit')
     const port = Number((await of('.files')).match(/Port (\d+)/)[1])
     assert.equal(await p.eval(`return bay.portAddress('127.0.0.1',${port})`), `http://127.0.0.1:${port}`)
     await press('aside .project', 'shop')

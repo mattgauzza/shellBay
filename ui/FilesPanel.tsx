@@ -1,5 +1,5 @@
 import { FILE } from './where.ts'
-import { Browser } from './Browser.tsx'
+import { Browser, NewPage, PageTab } from './Browser.tsx'
 import { useStore } from './store.ts'
 import { Tools } from './Tools.tsx'
 import { TabRow } from './TabRow.tsx'
@@ -103,7 +103,7 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
       </div>
     )
   }
-  const ideas = useIdeas(id), { browserOn } = useStore()
+  const ideas = useIdeas(id), { browserOn, browser } = useStore()
   const tab = wanted === 'running' && !programs.length ? 'files' : wanted, agent = isAgent(session), working = helpers?.filter((h) => h.state === 'working').length
   return (
     <aside className="files" aria-label="Files" ref={panel} style={{ width: tab === 'browser' && browserOn ? Math.max(width, BROWSER_LEAST) : width }}>
@@ -113,7 +113,9 @@ export function FilesPanel({ session, account, files: { view, isNew, markOpened,
         <button className="icon" onClick={onClose} aria-label="Hide files" title="Hide files"><svg viewBox="0 0 16 16" aria-hidden><path d="m4 4 8 8M12 4l-8 8" /></svg></button>
       </header>
       {session.engine && session.endedAt === null && <button className="to-terminal" title="Show this chat in the agent's own terminal. It goes on with the same chat" disabled={moving} onClick={terminal}>{isWorking(session) ? 'Stop and open in terminal' : 'Open in terminal'}</button>}
-      <TabRow label="Show" now={tab}>{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(session.engine ? [['ideas', ideas.length ? `Ideas ${ideas.length}` : 'Ideas']] : []), ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(session.agent === 'claude' || session.agent === 'codex' ? [['tools', 'Tools']] : []), ...(browserOn ? [['browser', 'Browser']] : []), ...(programs.length ? [['running', `Running ${programs.length}`]] : []), ...(opened.length ? [['opened', opened.length === 1 ? opened[0].title : `Terminals ${opened.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}</TabRow>
+      <TabRow label="Show" now={tab}>{[['files', waiting ? `Files ${waiting}` : 'Files'], ...(session.engine ? [['ideas', ideas.length ? `Ideas ${ideas.length}` : 'Ideas']] : []), ...(isAgent(session) ? [['agents', working ? `Agents ${working}` : 'Agents']] : []), ['usage', 'Usage'], ...(session.agent === 'claude' || session.agent === 'codex' ? [['tools', 'Tools']] : []), ...(programs.length ? [['running', `Running ${programs.length}`]] : []), ...(opened.length ? [['opened', opened.length === 1 ? opened[0].title : `Terminals ${opened.length}`]] : [])].map(([t, name]) => <button key={t} aria-pressed={t === tab} onClick={() => turn(t)}>{name}</button>)}
+        {browserOn && <>{(browser?.tabs ?? []).map((t) => <PageTab key={t.id} t={t} on={tab === 'browser' && t.id === browser?.showing} onPick={() => { bay.browserAct('show', String(t.id)); turn('browser') }} />)}<NewPage onOpen={() => turn('browser')} /></>}
+      </TabRow>
       {tab === 'browser' && browserOn ? <Browser session={session} /> : tab === 'ideas' && session.engine ? <Ideas session={session} /> : tab === 'opened' && opened.length ? <TerminalPeek all={opened} onOpen={(x) => onOpen?.(x)} /> : tab === 'agents' && agent ? <Agents session={session} all={helpers} now={helper} onOpen={onHelper} /> : tab === 'tools' && (session.agent === 'claude' || session.agent === 'codex') ? <Tools session={session} /> : tab === 'usage' ? <Usage session={session} busy={busy} /> : tab === 'running' ? <div className="scroll"><section><h3>In the background</h3><Programs all={programs} onOpen={onProgram} onChange={onPrograms} onError={onError} /></section></div> : !view ? <div className="scroll"><Skeleton label="Looking at the files" rows={8} /></div> : <>
         {view.branch && <div className="changes"><span>{view.changed ? <>Changes <Lines added={view.added} removed={view.removed} /></> : 'No changes'}</span>{view.changed > 0 && <button onClick={onReview}>Review</button>}</div>}
         <div className="scroll">

@@ -1223,15 +1223,12 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .browser { flex: 1; min-height: 0; display: flex; flex-direction: column }
 .browser-tabs { flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 6px 8px 0; overflow-x: auto; scrollbar-width: none; background: var(--side) }
 .browser-tab { flex: 0 1 180px; min-width: 90px; display: flex; align-items: center; border-radius: 7px 7px 0 0; color: var(--soft) }
-.browser-tab[aria-selected=true] { background: var(--page); color: var(--text) }
-.browser-tab:not([aria-selected=true]):hover { background: var(--on) }
 .browser-tab .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px 4px 6px 10px; border: 0; background: none; color: inherit; text-align: left }
 .browser-tab .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .browser-tab .name img { width: 14px; height: 14px; flex: none }
 .browser-tab .dot { width: 7px; height: 7px; margin: 0 }
 .browser-tab .close { flex: none; width: 22px; height: 22px; margin-right: 4px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--soft); line-height: 1 }
 .browser-tab .close:hover { background: var(--line); color: var(--text) }
-.browser-tabs .new { flex: none; margin: 0 0 4px 4px; padding: 3px 9px; white-space: nowrap }
 .browser-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--page) }
 .browser-bar button { padding: 4px 8px }
 .browser-address { flex: 1; min-width: 0; margin-left: 4px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--term); color: var(--text); font: inherit; user-select: text }
@@ -1248,3 +1245,19 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .browser-note { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px; color: var(--soft) }
 .browser-note p { margin: 0; line-height: 1.45 }
 .browser-ask div { display: flex; gap: 8px }
+
+/* the side panel's tabs look like a browser's: web pages sit among them, after Files and the rest. The picked tab is the colour of what it shows */
+.files .tab-row { background: var(--term) }
+.files .tab-row .views { align-items: flex-end; gap: 2px; padding: 6px 8px 0 }
+.files .tab-row .views > button:not(.new-page) { min-height: 30px; padding: 0 12px; border-radius: 7px 7px 0 0; background: none; color: var(--soft); font-weight: 400; box-shadow: none }
+.files .tab-row .views > button:not(.new-page):hover { background: var(--page) }
+.files .tab-row .views > button[aria-pressed=true], .files .tab-row .views > button[aria-pressed=true]:hover { background: var(--side); color: var(--text) }
+.files .tab-row .views:has(:nth-child(5)) > button:not(.new-page) { padding: 0 8px }
+.files .tab-row .browser-tab { flex: 0 1 180px; min-height: 30px }
+.browser-tabs { background: var(--term) }
+.browser-tab[data-on] { background: var(--side); color: var(--text) }
+.browser-tab:not([data-on]):hover { background: var(--page) }
+.browser-bar { background: var(--side) }
+.new-page { flex: none; width: 26px; height: 26px; margin: 0 0 2px 4px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--soft); font-size: 17px; line-height: 1 }
+.new-page:hover { background: var(--page); color: var(--text) }
+.files .tab-row .browser-tab .name, .files .tab-row .browser-tab .name[aria-pressed=true] { min-height: 30px; padding: 0 4px 0 10px; box-shadow: none; font-weight: 400 }
