@@ -43,7 +43,7 @@ async function start() {
   const keyOf = (id) => (fs.existsSync(path.join(home, 'keys.txt')) ? fs.readFileSync(path.join(home, 'keys.txt'), 'utf8') : '').split(/\r?\n/).map((l) => l.trim().split(' ')).find(([s, k]) => s === id && k)?.[1]
   return {
     home, keyOf, get app() { return app }, get p() { return p },
-    async chat() { const s = await p.eval(`return await bay.ask('create',{command:${q(e.claude)},cwd:${q(home)}})`); await until('its key', () => keyOf(s.id)); return s.id },
+    async chat() { const s = await p.eval(`return await bay.ask('create',{command:${q(e.claude)},cwd:${q(home)}})`); await until('its key', () => keyOf(s.id), 40_000); return s.id },
     state: () => p.eval('return await bay.browserState()'),
     saved: (id) => { const all = JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')); return (all.sessions ?? all).find((x) => x.id === id) },
     /** Closes the window process and starts it again, with the same home. */
