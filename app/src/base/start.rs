@@ -39,15 +39,6 @@ fn copy_into(me: &Path, file: &Path) -> Option<PathBuf> {
     file.exists().then(|| file.to_path_buf())
 }
 
-/// Runs this from the keeper's copy of the program when shellBay is installed, so a helper Chrome starts never holds the installed program open and an update can replace it.
-/// True in the one that handed over, which then ends; the copy keeps Chrome's pipes.
-pub fn run_from_copy() -> bool {
-    let (Ok(me), Some(copy)) = (env::current_exe(), own_copy(&home())) else { return false };
-    let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()));
-    if same(&me, &copy) { return false }
-    Command::new(copy).args(env::args_os().skip(1)).creation_flags(DETACHED).spawn().is_ok()
-}
-
 /// Ends this home's sessions and its keeper. The uninstaller does this first.
 pub fn quit() {
     let home = home();

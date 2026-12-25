@@ -1,6 +1,5 @@
 pub mod activity;
 pub mod asked;
-pub mod chrome;
 pub mod home;
 pub mod logs;
 pub mod project;

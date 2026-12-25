@@ -60,6 +60,8 @@ Links that open a new window open as a new tab instead. Downloads go to Matt's D
 - Chrome's profiles, logins or extensions.
 - Several browser profiles.
 - Browser extensions inside the built-in browser.
+- Passkeys. In the sign-in check (2026-12-25) Google's page loaded with no "browser not secure" block and Matt signed in to YouTube Studio with his password, but the Windows passkey prompt failed ("There was a problem signing in with your passkey"). Sign in with a password and the usual second step.
+- Known untried: linkedin.com, facebook.com, reddit.com and a bot-checked research site (researchgate.net was the pick) weren't signed in to during the check. If one refuses, Pop out or a user-agent change is the next thing to try.
 
 **Signing in.** Some sites, Google most of all, refuse sign-in inside built-in browsers or sign in through a pop-up window. The first task of the build is a quick check, with Matt signing in himself, that these work in shellBay's browser: studio.youtube.com (a Google sign-in), linkedin.com, facebook.com and reddit.com. Matt also wants it for research on sites that turn away automated fetches (bot checks such as Cloudflare's), so the check includes one of those too. Pop-ups that a page opens for signing in stay real pop-up windows, not tabs, and close themselves as usual. Any site that still refuses is written down as a known limit.
 

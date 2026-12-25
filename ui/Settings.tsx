@@ -119,7 +119,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
   )
 }
 
-/** The Browser tab: Matt's own Chrome in the side panel, which agents can use. */
+/** The Browser tab: a browser in the side panel that agents can use. */
 function BrowserSetting() {
   const { browserOn } = useStore(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const turn = (on: boolean) => { setBusy(true); setError(''); void setBrowserOn(on).then(setError, (e: Error) => setError(e.message)).finally(() => setBusy(false)) }
@@ -127,7 +127,7 @@ function BrowserSetting() {
     <section>
       <h2>Browser</h2>
       <div className="options">
-        <div className="option"><span><b>Browser tab</b><span>Your own Chrome in the side panel, where Claude and Codex can open pages, read them and click while you watch. Each Chrome profile needs the shellBay extension once.</span>{error && <span className="error" role="alert">{error}</span>}</span><button disabled={busy} onClick={() => turn(!browserOn)}>{browserOn ? 'Turn off' : 'Turn on'}</button></div>
+        <div className="option"><span><b>Browser tab</b><span>A browser in the side panel that agents can use. Claude and Codex open pages there, read them and click while you watch. Sites you sign in to there stay signed in.</span>{error && <span className="error" role="alert">{error}</span>}</span><button disabled={busy} onClick={() => turn(!browserOn)}>{browserOn ? 'Turn off' : 'Turn on'}</button></div>
       </div>
     </section>
   )

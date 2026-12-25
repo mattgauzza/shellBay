@@ -6,7 +6,6 @@
   ${If} $UpdateMode <> 1
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --quit'
     ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --drop-schedule'
-    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --browser-off'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "shellBay"
     DeleteRegKey HKCU "Software\Classes\Directory\shell\shellBay"
     DeleteRegKey HKCU "Software\Classes\Directory\Background\shell\shellBay"
