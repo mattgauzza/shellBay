@@ -21,6 +21,8 @@ pub trait Tabs: Send + Sync {
     fn list(&self) -> Vec<TabInfo>;
     fn info(&self, tab: TabId) -> Option<TabInfo>;
     fn show(&self, tab: TabId);
+    /// Whether a shellBay window is open for the tabs to be in.
+    fn windowed(&self) -> bool { true }
 }
 
 pub const PAGE_JS: &str = include_str!("../page.js");
@@ -29,11 +31,13 @@ const LOAD: Duration = Duration::from_secs(15);
 const WIDEST: f64 = 1280.0;
 const OWN_PAGES: [&str; 6] = ["chrome:", "edge:", "devtools:", "chrome-extension:", "extension:", "chrome-untrusted:"];
 pub const OUTSIDE: &str = "That file is outside this chat's folder.";
+pub const NOT_A_PAGE: &str = "shellBay's browser opens web pages, and files in this chat's folder, only.";
 pub const STOPPED: &str = "The person stopped you using this tab.";
 
-/// Which chat uses which tab, and the tabs the person stopped agents using until the chat's turn ends.
+/// Which chat uses which tab, the chats using the browser in their turn now, and the tabs the person stopped agents using
+/// until the chat's turn ends.
 #[derive(Default)]
-pub struct Commands { current: Mutex<HashMap<String, TabId>>, stopped: Mutex<HashSet<TabId>> }
+pub struct Commands { current: Mutex<HashMap<String, TabId>>, busy: Mutex<HashSet<String>>, stopped: Mutex<HashSet<TabId>> }
 
 /// A file page is allowed only inside the chat's folder; anything that isn't a file is allowed here. Decided from the address
 /// alone, without touching the disk.
@@ -44,6 +48,23 @@ pub fn file_allowed(url: &str, folder: &str) -> bool {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let (Some(p), Some(f)) = (plain(path), plain(folder)) else { return false };
     p == f || p.starts_with(&format!("{f}\\"))
+}
+/// Whether an agent may be on this address: web pages, blank and data pages, and files in the chat's folder. Anything else,
+/// such as a source view of a file, is refused.
+pub fn agent_page(url: &str, folder: &str) -> Result<(), String> {
+    let scheme = url.split(':').next().unwrap_or_default().trim().to_lowercase();
+    match scheme.as_str() {
+        "http" | "https" | "about" | "data" | "blob" => Ok(()),
+        "file" => if file_allowed(url, folder) { Ok(()) } else { Err(OUTSIDE.into()) },
+        _ if OWN_PAGES.iter().any(|p| p.trim_end_matches(':') == scheme) => Err("shellBay can't open the browser's own pages.".into()),
+        _ => Err(NOT_A_PAGE.into()),
+    }
+}
+/// Every frame and picture, script or sheet a page loaded, from its DevTools resource tree.
+fn loaded_addresses(tree: &Value, out: &mut Vec<String>) {
+    if let Some(u) = tree["frame"]["url"].as_str() { out.push(u.to_owned()) }
+    for r in tree["resources"].as_array().into_iter().flatten() { if let Some(u) = r["url"].as_str() { out.push(u.to_owned()) } }
+    for c in tree["childFrames"].as_array().into_iter().flatten() { loaded_addresses(c, out) }
 }
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -75,14 +96,21 @@ impl Commands {
     pub fn stop(&self, tab: TabId) { self.stopped.lock().unwrap().insert(tab); }
     /// A chat's turn ended: its tab is no longer stopped.
     pub fn release(&self, chat: &str) {
+        self.busy.lock().unwrap().remove(chat);
         if let Some(t) = self.current.lock().unwrap().get(chat) { self.stopped.lock().unwrap().remove(t); }
     }
     /// Whether the person stopped agents using this tab.
     pub fn is_stopped(&self, tab: TabId) -> bool { self.stopped.lock().unwrap().contains(&tab) }
-    /// The chat using a tab, for the line that says an agent is working there.
-    pub fn user_of(&self, tab: TabId) -> Option<String> { self.current.lock().unwrap().iter().find(|(_, t)| **t == tab).map(|(c, _)| c.clone()) }
+    /// The tab a chat last used, in its turn or not.
+    pub fn tab_for(&self, chat: &str) -> Option<TabId> { self.current.lock().unwrap().get(chat).copied() }
+    /// The chat using a tab in its turn now, for the line that says an agent is working there.
+    pub fn user_of(&self, tab: TabId) -> Option<String> {
+        let busy = self.busy.lock().unwrap();
+        self.current.lock().unwrap().iter().find(|(c, t)| **t == tab && busy.contains(*c)).map(|(c, _)| c.clone())
+    }
 
     fn tab_of(&self, tabs: &dyn Tabs, chat: &str) -> Result<TabInfo, String> {
+        if !tabs.windowed() { return Err(crate::keeper::BROWSER_CLOSED.into()) }
         let tab = *self.current.lock().unwrap().get(chat).ok_or("This chat has no tab yet. Open a page with browser_open.")?;
         if self.stopped.lock().unwrap().contains(&tab) { return Err(STOPPED.into()) }
         tabs.info(tab).ok_or_else(|| "That tab was closed. Open a page with browser_open.".into())
@@ -90,7 +118,7 @@ impl Commands {
     /// The tab for a chat, refused when it shows a file outside the chat's folder.
     async fn usable(&self, tabs: &dyn Tabs, m: &Value) -> Result<TabId, String> {
         let t = self.tab_of(tabs, &message(m, "chat"))?;
-        if !file_allowed(&t.url, &message(m, "folder")) { return Err(OUTSIDE.into()) }
+        agent_page(&t.url, &message(m, "folder"))?;
         Ok(t.id)
     }
     async fn in_page(&self, tabs: &dyn Tabs, tab: TabId, call: &str) -> Result<Value, String> {
@@ -129,12 +157,11 @@ impl Commands {
     /// Carries out one message: { cmd, chat, folder, ... } with the same arguments the Chrome extension took.
     pub async fn run(&self, tabs: &dyn Tabs, m: &Value) -> Result<Value, String> {
         let chat = message(m, "chat");
+        if m["cmd"] != "release" && !chat.is_empty() { self.busy.lock().unwrap().insert(chat.clone()); }
         match m["cmd"].as_str().unwrap_or_default() {
             "open" => {
                 let url = message(m, "url").trim().to_string();
-                let lower = url.to_lowercase();
-                if OWN_PAGES.iter().any(|p| lower.starts_with(p)) { return Err("shellBay can't open the browser's own pages.".into()) }
-                if !file_allowed(&url, &message(m, "folder")) { return Err(OUTSIDE.into()) }
+                agent_page(&url, &message(m, "folder"))?;
                 let tab = tabs.create(&url, &chat).await?;
                 self.current.lock().unwrap().insert(chat, tab);
                 self.loaded(tabs, tab, &url).await;
@@ -145,7 +172,7 @@ impl Commands {
                 let tab = self.usable(tabs, m).await?;
                 let s = self.in_page(tabs, tab, "snapshot()").await?;
                 let url = s["url"].as_str().unwrap_or_default();
-                if !file_allowed(url, &message(m, "folder")) { return Err(OUTSIDE.into()) }
+                agent_page(url, &message(m, "folder"))?;
                 let body = s["text"].as_str().unwrap_or_default();
                 let words: Vec<&str> = body.split_whitespace().collect();
                 let cut = words.len() > MOST_WORDS;
@@ -193,6 +220,15 @@ impl Commands {
                 let mut p = json!({ "format": "jpeg", "quality": 70 });
                 if scale < 1.0 { p["clip"] = json!({ "x": v["pageX"].as_f64().unwrap_or(0.0), "y": v["pageY"].as_f64().unwrap_or(0.0), "width": w, "height": h, "scale": scale }) }
                 let r = tabs.cdp(tab, "Page.captureScreenshot", p).await?;
+                // what was pictured must still be allowed: the page may have moved, and a file page may show other files in frames or pictures
+                let folder = message(m, "folder");
+                let now = tabs.info(tab).ok_or("The tab was closed.")?;
+                agent_page(&now.url, &folder)?;
+                if !now.url.to_lowercase().starts_with("http") {
+                    let mut all = vec![];
+                    loaded_addresses(&tabs.cdp(tab, "Page.getResourceTree", json!({})).await?["frameTree"], &mut all);
+                    if all.iter().any(|u| u.to_lowercase().starts_with("file:") && !file_allowed(u, &folder)) { return Err(OUTSIDE.into()) }
+                }
                 Ok(json!({ "data": r["data"], "mime": "image/jpeg" }))
             }
             "tabs" => {
@@ -221,7 +257,7 @@ mod tests {
 
     /// A pretend browser: each tab has a page given as what snapshot(), find(n) and byText(..) would return there.
     #[derive(Default)]
-    struct Fake { tabs: Mutex<Vec<(TabInfo, Value)>>, calls: Mutex<Vec<(TabId, String, Value)>>, pages: HashMap<String, Value>, shown: Mutex<Vec<TabId>> }
+    struct Fake { tabs: Mutex<Vec<(TabInfo, Value)>>, calls: Mutex<Vec<(TabId, String, Value)>>, pages: HashMap<String, Value>, shown: Mutex<Vec<TabId>>, closed: std::sync::atomic::AtomicBool }
     impl Fake {
         fn with(pages: &[(&str, Value)]) -> Self { Self { pages: pages.iter().map(|(u, p)| (u.to_string(), p.clone())).collect(), ..Default::default() } }
         fn called(&self, method: &str) -> bool { self.calls.lock().unwrap().iter().any(|c| c.1 == method) }
@@ -247,6 +283,7 @@ mod tests {
                     else if let Some(n) = e.split("return find(").nth(1) { page["find"][n.split(')').next().unwrap()].clone() }
                     else if let Some(t) = e.split("return byText(").nth(1) { page["byText"][serde_json::from_str::<String>(t.split(");").next().unwrap()).unwrap().to_lowercase()].clone() }
                     else if method == "Page.captureScreenshot" { return Ok(json!({ "data": "SU1H" })) }
+                    else if method == "Page.getResourceTree" { return Ok(page.get("tree").cloned().unwrap_or(json!({ "frameTree": { "frame": { "url": "about:blank" }, "resources": [] } }))) }
                     else { Value::Null };
                 Ok(json!({ "result": { "value": value } }))
             })
@@ -254,6 +291,7 @@ mod tests {
         fn list(&self) -> Vec<TabInfo> { self.tabs.lock().unwrap().iter().map(|t| t.0.clone()).collect() }
         fn info(&self, tab: TabId) -> Option<TabInfo> { self.tabs.lock().unwrap().iter().find(|t| t.0.id == tab).map(|t| t.0.clone()) }
         fn show(&self, tab: TabId) { self.shown.lock().unwrap().push(tab) }
+        fn windowed(&self) -> bool { !self.closed.load(std::sync::atomic::Ordering::Relaxed) }
     }
     fn shop(items: Value, text: &str) -> Value { json!({ "snapshot": { "title": "Shop", "url": "https://example.com/", "text": text, "items": items } }) }
     fn order() -> Value {
@@ -418,5 +456,57 @@ mod tests {
         assert_eq!(go(&f, &c, json!({ "cmd": "focus" })).await.unwrap(), json!({ "tab": 1 }));
         assert_eq!(*f.shown.lock().unwrap(), [1]);
         assert_eq!(go(&f, &c, json!({ "cmd": "shot" })).await.unwrap(), json!({ "data": "SU1H", "mime": "image/jpeg" }));
+    }
+
+    #[tokio::test]
+    async fn agents_open_web_pages_and_this_chats_files_only() {
+        let (f, c) = (Fake::default(), Commands::new());
+        for url in ["view-source:file:///C:/Users/matt/.ssh/id_rsa", "view-source:https://example.com/", "javascript:alert(1)", "ftp://example.com/x"] {
+            assert_eq!(go(&f, &c, json!({ "cmd": "open", "url": url })).await.unwrap_err(), NOT_A_PAGE, "{url}");
+        }
+        assert!(f.list().is_empty(), "nothing opened");
+        opened(&f, &c, "a", "about:blank").await;
+        // a tab the person turned into a source view isn't one an agent may use
+        f.tabs.lock().unwrap()[0].0.url = "view-source:file:///C:/Users/matt/.ssh/id_rsa".into();
+        for cmd in ["read", "shot"] { assert_eq!(go(&f, &c, json!({ "cmd": cmd })).await.unwrap_err(), NOT_A_PAGE, "{cmd}") }
+    }
+
+    #[tokio::test]
+    async fn a_screenshot_of_a_file_page_showing_an_outside_file_is_refused() {
+        let mut framed = shop(json!([]), "");
+        framed["tree"] = json!({ "frameTree": { "frame": { "url": "file:///C:/work/x.html" }, "resources": [{ "url": "file:///C:/work/a.png" }],
+            "childFrames": [{ "frame": { "url": "file:///C:/Users/matt/Documents/taxes.txt" }, "resources": [] }] } });
+        let mut pictured = shop(json!([]), "");
+        pictured["tree"] = json!({ "frameTree": { "frame": { "url": "file:///C:/work/y.html" }, "resources": [{ "url": "file:///C:/Users/matt/me.jpg" }] } });
+        let mut own = shop(json!([]), "");
+        own["tree"] = json!({ "frameTree": { "frame": { "url": "file:///C:/work/z.html" }, "resources": [{ "url": "file:///C:/work/a.png" }, { "url": "https://cdn.example.com/b.css" }] } });
+        let f = Fake::with(&[("file:///C:/work/x.html", framed), ("file:///C:/work/y.html", pictured), ("file:///C:/work/z.html", own)]);
+        let c = Commands::new();
+        for (url, ok) in [("file:///C:/work/x.html", false), ("file:///C:/work/y.html", false), ("file:///C:/work/z.html", true)] {
+            opened(&f, &c, "a", url).await;
+            let r = go(&f, &c, json!({ "cmd": "shot" })).await;
+            if ok { assert!(r.is_ok(), "{url}: {r:?}") } else { assert_eq!(r.unwrap_err(), OUTSIDE, "{url}") }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_agent_line_goes_when_the_chats_turn_ends() {
+        let (f, c) = (Fake::with(&[("https://x.com/", shop(json!([]), "page X"))]), Commands::new());
+        opened(&f, &c, "a", "https://x.com/").await;
+        assert_eq!(c.user_of(1), Some("a".into()));
+        c.release("a");
+        assert_eq!(c.user_of(1), None, "no agent is using it once the turn ends");
+        assert_eq!(c.tab_for("a"), Some(1), "switching to the chat still brings its tab forward");
+        // the chat keeps its tab for its next turn
+        assert!(go(&f, &c, json!({ "cmd": "read" })).await.unwrap()["text"].as_str().unwrap().contains("page X"));
+        assert_eq!(c.user_of(1), Some("a".into()));
+    }
+
+    #[tokio::test]
+    async fn with_no_window_open_tools_say_the_window_is_closed() {
+        let (f, c) = (Fake::with(&[("https://x.com/", shop(json!([]), ""))]), Commands::new());
+        opened(&f, &c, "a", "https://x.com/").await;
+        f.closed.store(true, std::sync::atomic::Ordering::Relaxed);
+        for cmd in ["read", "click", "type", "shot"] { assert_eq!(go(&f, &c, json!({ "cmd": cmd, "n": 1 })).await.unwrap_err(), crate::keeper::BROWSER_CLOSED, "{cmd}") }
     }
 }

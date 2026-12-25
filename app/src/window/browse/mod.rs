@@ -17,7 +17,7 @@ const CALL: Duration = Duration::from_secs(30);
 /// Where tabs are drawn while none is placed yet.
 const FIRST: Box2 = Box2 { x: 0, y: 0, width: 1024, height: 768 };
 /// WebView2 stops painting a view it thinks can't be seen, and then pictures of it never come. A tab not showing is kept off to the side, so these keep it painting.
-const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
+const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
 const OWN_PAGES: [&str; 4] = ["chrome", "edge", "devtools", "chrome-extension"];
 
 #[derive(Clone)]
@@ -118,6 +118,10 @@ pub fn leaving(label: &str) {
             for hwnd in moving { unsafe { SetParent(hwnd as HWND, h.0 as HWND); } }
             *b.at.lock().unwrap() = (Some(w.label().to_owned()), None);
             b.lay();
+        } else {
+            // no window left: Windows takes the tabs with this one
+            b.tabs.lock().unwrap().retain(|t| t.parent != label);
+            *b.showing.lock().unwrap() = None;
         }
     }
     b.changed();
@@ -130,6 +134,8 @@ fn search() -> String { std::env::var("SHELLBAY_SEARCH").ok().filter(|v| !v.is_e
 pub fn place(window: &WebviewWindow, at: Option<Box2>) {
     let Some(b) = BROWSER.get() else { return };
     let Ok(parent) = window.hwnd().map(|h| h.0 as isize) else { return };
+    let holder = b.at.lock().unwrap().0.clone().filter(|l| b.app.get_webview_window(l).is_some());
+    if !takes(window.label(), holder.as_deref(), at.filter(|a| a.width > 0 && a.height > 0)) { return }
     // while the browser is out in its own window, a side panel doesn't take it back
     if b.popped.lock().unwrap().as_deref().is_some_and(|l| l != window.label() && b.app.get_webview_window(l).is_some()) { return }
     if b.popped.lock().unwrap().as_deref() != Some(window.label()) { *b.panel.lock().unwrap() = Some(window.label().to_owned()) }
@@ -226,7 +232,10 @@ impl Browser {
             .on_new_window(move |u, features| {
                 if features.size().is_some() || features.position().is_some() { return NewWindowResponse::Allow }
                 let b = b1.clone();
-                std::thread::spawn(move || { if let Ok(t) = b.make(u.as_str(), None) { b.show(t); b.changed() } });
+                std::thread::spawn(move || {
+                    let from = *b.showing.lock().unwrap();
+                    if let Ok(t) = b.make(u.as_str(), None) { if new_tab_shows(id, from) { b.show(t) } b.changed() }
+                });
                 NewWindowResponse::Deny
             })
             .on_document_title_changed(move |w, title| { b2.edit(w.label(), |t| t.title = title); b2.changed() })
@@ -259,8 +268,7 @@ impl Browser {
     fn edit(&self, label: &str, f: impl FnOnce(&mut Tab)) { if let Some(t) = self.tabs.lock().unwrap().iter_mut().find(|t| t.label == label) { f(t) } }
     fn show(&self, id: TabId) { if self.tab(id).is_some() { *self.showing.lock().unwrap() = Some(id); self.lay() } }
     fn focus(&self, chat: &str) {
-        let tab = self.tabs.lock().unwrap().iter().rev().map(|t| t.id).find(|t| self.commands.user_of(*t).as_deref() == Some(chat));
-        if let Some(t) = tab { self.show(t) }
+        if let Some(t) = self.commands.tab_for(chat) { self.show(t) }
     }
     fn close(&self, id: TabId) {
         let Some(t) = self.tab(id) else { return };
@@ -331,4 +339,36 @@ impl Tabs for Browser {
     fn list(&self) -> Vec<TabInfo> { self.tabs.lock().unwrap().iter().map(|t| TabInfo { id: t.id, title: t.title.clone(), url: t.url.clone() }).collect() }
     fn info(&self, tab: TabId) -> Option<TabInfo> { self.tab(tab).map(|t| TabInfo { id: t.id, title: t.title, url: t.url }) }
     fn show(&self, tab: TabId) { Browser::show(self, tab); self.changed() }
+    fn windowed(&self) -> bool { !self.windows().is_empty() }
+}
+
+/// Whether a window placing the browser takes the tabs: when it shows them, or when they are its own or no window's.
+/// A window hiding its Browser tab leaves them with another window showing them.
+fn takes(this: &str, holder: Option<&str>, at: Option<Box2>) -> bool { at.is_some() || holder.is_none_or(|h| h == this) }
+/// Whether a tab a link opened comes forward: only when the tab it came from is the one showing, so a chat in the background
+/// doesn't take the view away.
+fn new_tab_shows(opener: TabId, showing: Option<TabId>) -> bool { showing.is_none_or(|s| s == opener) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const SOME: Option<Box2> = Some(Box2 { x: 0, y: 0, width: 400, height: 300 });
+
+    #[test]
+    fn tabs_keep_smartscreen() { assert!(!ARGS.contains("SmartScreen"), "the browser visits any site, so its phishing and download checks stay on") }
+
+    #[test]
+    fn a_window_hiding_its_panel_leaves_the_tabs_where_another_shows_them() {
+        assert!(!takes("w2", Some("main"), None), "w2 switched away from Browser while main shows it");
+        assert!(takes("w2", Some("main"), SOME), "w2 shows the Browser tab, so the tabs come to it");
+        assert!(takes("main", Some("main"), None), "the window holding them hides them");
+        assert!(takes("w2", None, None), "nothing holds them yet");
+    }
+
+    #[test]
+    fn a_link_opening_a_new_tab_comes_forward_only_from_the_showing_tab() {
+        assert!(new_tab_shows(3, Some(3)));
+        assert!(!new_tab_shows(3, Some(1)), "a background chat's link doesn't take the view away");
+        assert!(new_tab_shows(3, None));
+    }
 }

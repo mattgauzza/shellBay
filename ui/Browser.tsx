@@ -31,9 +31,12 @@ export function Browser({ session, alone = false }: { session: Session | null; /
     const soon = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(put) }
     const sized = new ResizeObserver(soon), marked = new MutationObserver(soon)
     sized.observe(el); marked.observe(document.body, { attributes: true, attributeFilter: ['data-over'] })
+    // another window may have taken the tabs; coming back to this one brings them back
+    const again = () => { was = ''; soon() }
     addEventListener('resize', soon)
+    addEventListener('focus', again)
     put()
-    return () => { cancelAnimationFrame(frame); sized.disconnect(); marked.disconnect(); removeEventListener('resize', soon); bay.browserPlace(0, 0, 0, 0, false) }
+    return () => { cancelAnimationFrame(frame); sized.disconnect(); marked.disconnect(); removeEventListener('resize', soon); removeEventListener('focus', again); bay.browserPlace(0, 0, 0, 0, false) }
   }, [away])
   // the showing tab is in sight in the tab row
   useEffect(() => { row.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [showing?.id])

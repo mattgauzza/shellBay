@@ -346,6 +346,8 @@ test('The tabs follow whichever shellBay window shows the Browser tab', async ()
     await t.p.eval(`localStorage.setItem('files alone', '1'); bay.popOut(${q(id)})`)
     const p2 = await t.app.page((x) => x.url.includes('#session='))
     await until('its Browser tab', () => tab(p2, 'Browser'))
+    // the quiet window opens narrower than the 900 pixels its side panel needs; as if it were wider, the panel shows
+    await p2.eval(`document.head.insertAdjacentHTML('beforeend', '<style>@media (max-width: 900px) { .files { display: block !important } }</style>')`)
     const other = await labelOf(p2)
     await until('the tabs moved there', async () => (await t.state()).window === other)
     assert.equal((await t.state()).tabs.length, 1)
