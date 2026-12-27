@@ -48,7 +48,11 @@ fn usual_tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "command": { "type": "string", "description": "What it runs, as typed in PowerShell" }, "name": { "type": "string", "description": "A short name for it in the list, such as \"Dev server\"" }, "folder": { "type": "string", "description": "Where it runs, when not this chat's folder" } }, "required": ["command"] } },
         { "name": "read_terminal", "description": "Reads the last lines a terminal in shellBay printed, found by its name as list_chats or open_terminal gives it. Use it to see whether a server started or why a build failed.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The terminal's name" }, "lines": { "type": "number", "description": "How many of its last lines, 60 unless you say" } }, "required": ["name"] } },
-        { "name": "remove_from_group", "description": "Takes another chat out of this chat's group, and tells it so. Use it when the person you work for tells you to remove that chat.", "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The other chat's name" } }, "required": ["name"] } }
+        { "name": "remove_from_group", "description": "Takes another chat out of this chat's group, and tells it so. Use it when the person you work for tells you to remove that chat.", "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The other chat's name" } }, "required": ["name"] } },
+        { "name": "show_artifact", "description": "Shows the person something visual you made, such as a report, chart, mockup, diagram or small app, as a page in shellBay's side panel. Make it as one HTML file in the artifacts folder of this chat's folder (styles and scripts inside the file), then show it with this. Use it instead of describing a visual in words. It stays on this PC; publish it only if the person asks.",
+          "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "The HTML file, such as artifacts/report.html" } }, "required": ["path"] } },
+        { "name": "publish_artifact", "description": "Publishes an HTML file from this chat's folder to claude.ai as an artifact the person can open and share, and gives its link. Only when the person asks to publish or share it. Give the link of one published before to put up a new version of it. It uses the person's Claude account and takes up to a couple of minutes.",
+          "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "The HTML file, such as artifacts/report.html" }, "title": { "type": "string", "description": "Its title on claude.ai" }, "link": { "type": "string", "description": "The claude.ai link of the artifact to update, for a new version of it" } }, "required": ["path", "title"] } }
     ])
 }
 
@@ -208,6 +212,32 @@ async fn browser(from: &str, name: &str, a: &Value) -> Result<Value, String> {
     }
 }
 
+/// The artifact tools: a page shown in the side panel, or published to claude.ai.
+async fn artifact(from: &str, name: &str, a: &Value, browser_on: bool) -> Result<String, String> {
+    let folder = ask("chat-folder", json!({ "from": from })).await?["folder"].as_str().unwrap_or("").to_owned();
+    let file = super::artifacts::inside(std::path::Path::new(&folder), a["path"].as_str().unwrap_or(""))?;
+    let shown = file.display().to_string().trim_start_matches(r"\\?\").to_owned();
+    match name {
+        "show_artifact" => {
+            if !browser_on { return Ok(format!("The Browser tab is off in shellBay's settings, so the page isn't shown there. It is at {shown}.")) }
+            let key = std::env::var("SHELLBAY_BROWSER_KEY").unwrap_or_default();
+            ask("browser-panel-want", json!({ "from": from, "key": key })).await?;
+            let to = may(from, &key, "open", "", false).await?;
+            let url = format!("file:///{}", shown.replace('\\', "/").replace(' ', "%20").replace('#', "%23"));
+            let r = chrome(&to, from, "open", json!({ "url": url })).await?;
+            Ok(format!("Showing \"{}\" in shellBay's side panel. Publish it with publish_artifact only if the person asks.", r["title"].as_str().unwrap_or(&shown)))
+        }
+        "publish_artifact" => {
+            let title = a["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("Give the artifact a title.")?.to_owned();
+            let link = a["link"].as_str().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned);
+            if link.as_deref().is_some_and(|l| !l.starts_with("https://claude.ai/")) { return Err("The link to update must be a claude.ai artifact link.".into()) }
+            let url = tokio::task::spawn_blocking(move || super::artifacts::publish(&file, &title, link.as_deref())).await.map_err(|e| e.to_string())??;
+            Ok(format!("Published: {url}"))
+        }
+        _ => Err(format!("shellBay has no tool called {name}")),
+    }
+}
+
 /// One message in, its answer out. None for a notification. browser is whether the Browser tab setting is on.
 fn answer(rt: &tokio::runtime::Runtime, from: &str, m: &Value, browser_on: bool) -> Option<Value> {
     let id = m.get("id")?.clone();
@@ -218,6 +248,7 @@ fn answer(rt: &tokio::runtime::Runtime, from: &str, m: &Value, browser_on: bool)
             let name = m["params"]["name"].as_str().unwrap_or("");
             let said = |t: String| json!([{ "type": "text", "text": t }]);
             let (content, wrong) = if from.is_empty() { (said("Only a chat that shellBay runs can use these tools".into()), true) }
+                else if name.ends_with("_artifact") { match rt.block_on(artifact(from, name, &m["params"]["arguments"], browser_on)) { Ok(t) => (said(t), false), Err(e) => (said(e), true) } }
                 else if name.starts_with("browser_") {
                     if !browser_on { (said("The Browser tab is off in shellBay's settings.".into()), true) }
                     else { match rt.block_on(browser(from, name, &m["params"]["arguments"])) { Ok(c) => (c, false), Err(e) => (said(e), true) } }
@@ -245,7 +276,7 @@ pub fn run() {
 fn it_says_what_it_offers_and_refuses_what_it_does_not_know() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let names = |browser| { let r = answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }), browser).unwrap(); r["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str().map(str::to_owned)).collect::<Vec<_>>() };
-    let usual = ["list_chats", "send_message", "update_plan", "wrap_up", "offer_chat", "read_chat", "search_chats", "leave_group", "open_terminal", "read_terminal", "remove_from_group"];
+    let usual = ["list_chats", "send_message", "update_plan", "wrap_up", "offer_chat", "read_chat", "search_chats", "leave_group", "open_terminal", "read_terminal", "remove_from_group", "show_artifact", "publish_artifact"];
     assert_eq!(names(false), usual);
     assert_eq!(names(true), usual.iter().copied().chain(["browser_open", "browser_read", "browser_click", "browser_type", "browser_screenshot", "browser_tabs"]).collect::<Vec<_>>(), "with the Browser tab on");
     assert!(answer(&rt, "s1", &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), false).is_none());

@@ -4,6 +4,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import http from 'node:http'
 import path from 'node:path'
 import readline from 'node:readline'
@@ -59,7 +60,10 @@ async function start() {
   }
 }
 function tools(t, id) {
-  const p = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: t.home, SHELLBAY_SESSION: id, SHELLBAY_BROWSER_KEY: t.keyOf(id) }, stdio: ['pipe', 'pipe', 'inherit'] }), got = new Map()
+  // a pretend Claude Code for publishing, so no test ever publishes to a real account
+  const publisher = path.join(t.home, 'pretend-publisher.cmd')
+  fs.writeFileSync(publisher, '@echo https://claude.ai/artifact/PRETEND1> "%SHELLBAY_PUBLISH_LINK%"\r\n')
+  const p = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: t.home, SHELLBAY_SESSION: id, SHELLBAY_BROWSER_KEY: t.keyOf(id), SHELLBAY_PUBLISHER: publisher }, stdio: ['pipe', 'pipe', 'inherit'] }), got = new Map()
   readline.createInterface({ input: p.stdout }).on('line', (l) => { const m = JSON.parse(l); got.set(m.id, m) })
   let n = 0
   const call = (name, args = {}, ms = 40_000) => { const id = ++n; p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n'); return until(`${name} to answer`, () => got.get(id), ms).then((m) => m.result) }
@@ -226,6 +230,30 @@ test('Logins stay after shellBay restarts', async () => {
     const id = await t.chat(), a = tools(t, id)
     assert.equal((await a.call('browser_open', { url: `${site}/cookie-read` })).isError, false)
     assert.match(said(await a.call('browser_read')), /cookie:signed=yes/)
+    a.end()
+  } finally { await t.end() }
+})
+
+test('An agent shows a page it made in its artifacts folder, and publishes it when asked', async () => {
+  const t = await start()
+  try {
+    const id = await t.chat()
+    await pick(t, id)
+    fs.mkdirSync(path.join(t.home, 'artifacts'), { recursive: true })
+    fs.writeFileSync(path.join(t.home, 'artifacts', 'report.html'), '<title>Weekly report</title><h1>Weekly report</h1>')
+    const a = tools(t, id)
+    const shown = await a.call('show_artifact', { path: 'artifacts/report.html' })
+    assert.equal(shown.isError, false, said(shown))
+    assert.match(said(shown), /Weekly report/)
+    await until('its page tab picked and showing', async () => (await pressed(t.p)) === 'Weekly report' && (await t.state()).shown)
+    const outside = path.join(os.tmpdir(), `shellbay-outside-${process.pid}.html`)
+    fs.writeFileSync(outside, '<title>Private</title>')
+    const refused = await a.call('show_artifact', { path: outside })
+    assert.equal(refused.isError, true)
+    assert.match(said(refused), /outside this chat's folder/)
+    fs.rmSync(outside, { force: true })
+    const published = await a.call('publish_artifact', { path: 'artifacts/report.html', title: 'Weekly report' }, 60_000)
+    assert.equal(said(published), 'Published: https://claude.ai/artifact/PRETEND1')
     a.end()
   } finally { await t.end() }
 })

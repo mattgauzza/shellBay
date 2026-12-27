@@ -58,7 +58,7 @@ test('an agent reaches other chats through the tools shellBay gives it', async (
   assert.equal(hello.result.serverInfo.name, 'shellbay')
   p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
   const tools = await call(2, 'tools/list')
-  assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['browser_click', 'browser_open', 'browser_read', 'browser_screenshot', 'browser_tabs', 'browser_type', 'leave_group', 'list_chats', 'offer_chat', 'open_terminal', 'read_chat', 'read_terminal', 'remove_from_group', 'search_chats', 'send_message', 'update_plan', 'wrap_up'])
+  assert.deepEqual(tools.result.tools.map((t: any) => t.name).sort(), ['browser_click', 'browser_open', 'browser_read', 'browser_screenshot', 'browser_tabs', 'browser_type', 'leave_group', 'list_chats', 'offer_chat', 'open_terminal', 'publish_artifact', 'read_chat', 'read_terminal', 'remove_from_group', 'search_chats', 'send_message', 'show_artifact', 'update_plan', 'wrap_up'])
   const list = await call(3, 'tools/call', { name: 'list_chats', arguments: {} })
   assert.match(list.result.content[0].text, /Painter/)
   const sent = await call(4, 'tools/call', { name: 'send_message', arguments: { to: 'Painter', message: 'hello from the tools' } })

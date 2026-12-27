@@ -1,4 +1,5 @@
 //! The part that owns the terminals. One thread holds everything and takes one thing at a time, so nothing here needs a lock.
+mod artifacts;
 mod browser;
 mod actions;
 pub mod elsewhere;
