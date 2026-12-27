@@ -20,8 +20,8 @@ test('what an agent started is under it, and two agents that talk are joined', a
   })
   // only what it starts says whose it is, as with a script in Git Bash
   fs.writeFileSync(path.join(shop, 'server.mjs'), `import { spawn } from 'node:child_process'\nspawn(process.execPath,['listen.mjs'],{stdio:'ignore',windowsHide:true,env:{...process.env,CLAUDE_CODE_SESSION_ID:'${id(1)}'}}).on('exit',()=>process.exit())`)
-  fs.writeFileSync(path.join(shop, 'listen.mjs'), `import http from 'node:http'\nhttp.createServer((q,s)=>s.end('hi')).listen(0,'127.0.0.1')\nsetTimeout(()=>process.exit(),180000)`)
-  // a shell of the agent starts it and ends
+  fs.writeFileSync(path.join(shop, 'listen.mjs'), `import http from 'node:http'\nimport fs from 'node:fs'\nhttp.createServer((q,s)=>s.end('hi')).listen(0,'127.0.0.1')\nsetTimeout(()=>process.exit(),180000)\nsetInterval(()=>{if(!fs.existsSync('listen.mjs'))process.exit()},1000)`)
+  // a shell of the agent starts it and ends. It ends when the test's home is deleted, or after three minutes
   execFileSync('powershell', ['-NoProfile', '-Command', `Start-Process node -ArgumentList server.mjs -WindowStyle Hidden -WorkingDirectory '${shop}'`], { stdio: 'ignore', windowsHide: true, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'CLAUDE_CODE_SESSION_ID')) })
   Object.assign(process.env, { CLAUDE_CONFIG_DIR: claude, CODEX_HOME: path.join(home, 'x'), COPILOT_HOME: path.join(home, 'p') })
   const app = await launch(home)

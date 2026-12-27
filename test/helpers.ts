@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { after } from 'node:test'
 import os from 'node:os'
 import path from 'node:path'
 import { ensureKeeper } from './client/ensure.ts'
@@ -12,7 +13,15 @@ process.env.SHELLBAY_ENGINE ??= '0'
 // No test may read this computer's real chats. Tests of the history turn it on for their own folders.
 process.env.SHELLBAY_HISTORY ??= '0'
 
-export const newHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-test-'))
+// Each test file's homes go when the file ends, after its own clean-up has ended the app and its keeper.
+const homes: string[] = []
+// A folder a program still runs in cannot go, and deleting it then leaves what is in it, so files go first, at every depth: a pretend
+// server ends when its log does. A keeper that is still ending can write its sessions once more, so a home is gone when it stays gone.
+const empty = (h: string): void => { try { for (const f of fs.readdirSync(h, { withFileTypes: true })) { const at = path.join(h, f.name); if (f.isDirectory()) empty(at); else try { fs.rmSync(at, { force: true }) } catch {} } } catch {} try { fs.rmdirSync(h) } catch {} }
+after(async () => {
+  for (const end = Date.now() + 15_000; homes.some((h) => fs.existsSync(h)) && Date.now() < end; await new Promise((r) => setTimeout(r, 500))) homes.forEach(empty)
+})
+export const newHome = () => { const h = fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-test-')); homes.push(h); return h }
 export const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export async function until<T>(what: string, ok: () => T | Promise<T>, ms = 20_000): Promise<NonNullable<T>> {

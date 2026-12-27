@@ -12,7 +12,16 @@ process.env.SHELLBAY_POWERSHELL ??= path.join(os.tmpdir(), 'shellbay-powershell'
 process.env.SHELLBAY_ENGINE ??= '0'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-export const newHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-test-'))
+// Each test file's homes go when the file ends, after its own clean-up has ended the app and its keeper.
+const homes = []
+// A folder a program still runs in cannot go, and deleting it then leaves what is in it, so files go first, at every depth: a pretend
+// server ends when its log does. A keeper that is still ending can write its sessions once more, so a home is gone when it stays gone.
+const empty = (h) => { try { for (const f of fs.readdirSync(h, { withFileTypes: true })) { const at = path.join(h, f.name); if (f.isDirectory()) empty(at); else try { fs.rmSync(at, { force: true }) } catch {} } } catch {} try { fs.rmdirSync(h) } catch {} }
+// when the test file ends, after its own clean-up; this file is not a test file, so it waits here rather than in a test's hook
+process.on('exit', () => {
+  for (const end = Date.now() + 15_000; homes.some((h) => fs.existsSync(h)) && Date.now() < end; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500)) homes.forEach(empty)
+})
+export const newHome = () => { const h = fs.mkdtempSync(path.join(os.tmpdir(), 'shellbay-test-')); homes.push(h); return h }
 export const alive = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
 export async function until(what, ok, ms = 20_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const v = await ok(); if (v) return v }

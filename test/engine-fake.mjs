@@ -37,9 +37,9 @@ async function claude(m) {
   if (text.includes('quit')) { say('Starting.'); process.stderr.write('Error: the account has no credit left\n'); await sleep(200); process.exit(0) }
   if (text.includes('pause')) { await sleep(3000); say('Hello from the engine.'); return end() }
   if (text.includes('serve')) {
-    // a server started from a shell, as an agent runs one, which needs what that shell gave it. It will not start where a file named "refuse" is
+    // a server started from a shell, as an agent runs one, which ends when its test's log is deleted (or after five minutes), so no test leaves it running, which needs what that shell gave it. It will not start where a file named "refuse" is
     const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)) }) })
-    fs.writeFileSync('server.js', `const fs=require('fs'),port=+process.argv[2];if(process.env.FAKE_NEEDS!=='yes'||fs.existsSync('refuse'))process.exit(1);require('http').createServer((q,r)=>r.end('up')).listen(port,'127.0.0.1',()=>{if(process.env.ENGINE_FAKE_LOG)fs.appendFileSync(process.env.ENGINE_FAKE_LOG,'SERVE '+port+' '+process.pid+'\\n')})`)
+    fs.writeFileSync('server.js', `const fs=require('fs'),port=+process.argv[2];if(process.env.FAKE_NEEDS!=='yes'||fs.existsSync('refuse'))process.exit(1);require('http').createServer((q,r)=>r.end('up')).listen(port,'127.0.0.1',()=>{if(process.env.ENGINE_FAKE_LOG)fs.appendFileSync(process.env.ENGINE_FAKE_LOG,'SERVE '+port+' '+process.pid+'\\n')});const born=Date.now();setInterval(()=>{if(Date.now()-born>300000||(process.env.ENGINE_FAKE_LOG&&!fs.existsSync(process.env.ENGINE_FAKE_LOG)))process.exit(0)},1000)`)
     spawn('cmd.exe', ['/d', '/c', `node server.js ${port}`], { stdio: 'ignore', windowsHide: true, env: { ...process.env, FAKE_NEEDS: 'yes' } })
     // and a helper of its own that listens too, which is not something it was asked to run
     spawn(process.execPath, ['-e', `require('net').createServer().listen(0,'127.0.0.1',function(){require('fs').appendFileSync(process.env.ENGINE_FAKE_LOG,'HELPER '+this.address().port+'\\n')});setInterval(()=>{},1e6)`], { stdio: 'ignore', windowsHide: true })
