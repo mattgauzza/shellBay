@@ -2,7 +2,7 @@
 //! With them one chat finds the others and sends them messages. Which chat asks comes from SHELLBAY_SESSION, which shellBay gives each one.
 use crate::base::{home::home, wire::{self, Heard}};
 use serde_json::{json, Value};
-use std::{io::{BufRead, Write}, time::Duration};
+use std::{io::{BufRead, Write}, sync::atomic::{AtomicBool, Ordering::Relaxed}, time::Duration};
 
 /// The browser tools, given when the Browser tab setting is on.
 fn browser_tools() -> Value {
@@ -49,7 +49,7 @@ fn usual_tools() -> Value {
         { "name": "read_terminal", "description": "Reads the last lines a terminal in shellBay printed, found by its name as list_chats or open_terminal gives it. Use it to see whether a server started or why a build failed.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The terminal's name" }, "lines": { "type": "number", "description": "How many of its last lines, 60 unless you say" } }, "required": ["name"] } },
         { "name": "remove_from_group", "description": "Takes another chat out of this chat's group, and tells it so. Use it when the person you work for tells you to remove that chat.", "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The other chat's name" } }, "required": ["name"] } },
-        { "name": "show_artifact", "description": "Shows the person something visual you made, such as a report, chart, mockup, diagram or small app, as a page in shellBay's side panel. Make it as one HTML file in the artifacts folder of this chat's folder (styles and scripts inside the file), then show it with this. Use it instead of describing a visual in words. It stays on this PC; publish it only if the person asks.",
+        { "name": "show_artifact", "description": "Shows the person something visual you made, such as a report, chart, mockup, diagram or small app, as a page in shellBay's side panel. Make it as one self-contained HTML file in the artifacts folder of this chat's folder, then show it with this; the first time, it answers with a guide to follow. Use it instead of describing a visual in words. It stays on this PC; publish it only if the person asks.",
           "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "The HTML file, such as artifacts/report.html" } }, "required": ["path"] } },
         { "name": "publish_artifact", "description": "Publishes an HTML file from this chat's folder to claude.ai as an artifact the person can open and share, and gives its link. Only when the person asks to publish or share it. Give the link of one published before to put up a new version of it. It uses the person's Claude account and takes up to a couple of minutes.",
           "inputSchema": { "type": "object", "properties": { "path": { "type": "string", "description": "The HTML file, such as artifacts/report.html" }, "title": { "type": "string", "description": "Its title on claude.ai" }, "link": { "type": "string", "description": "The claude.ai link of the artifact to update, for a new version of it" } }, "required": ["path", "title"] } }
@@ -212,6 +212,11 @@ async fn browser(from: &str, name: &str, a: &Value) -> Result<Value, String> {
     }
 }
 
+/// How to make a good page, given once per chat with the first one shown, so chats that make none pay nothing for it.
+const GUIDE: &str = include_str!("artifact-guide.md");
+static GUIDED: AtomicBool = AtomicBool::new(false);
+fn guided(given: &AtomicBool, answer: String) -> String { if given.swap(true, Relaxed) { answer } else { format!("{answer}\n\n{GUIDE}") } }
+
 /// The artifact tools: a page shown in the side panel, or published to claude.ai.
 async fn artifact(from: &str, name: &str, a: &Value, browser_on: bool) -> Result<String, String> {
     let folder = ask("chat-folder", json!({ "from": from })).await?["folder"].as_str().unwrap_or("").to_owned();
@@ -225,7 +230,7 @@ async fn artifact(from: &str, name: &str, a: &Value, browser_on: bool) -> Result
             let to = may(from, &key, "open", "", false).await?;
             let url = format!("file:///{}", shown.replace('\\', "/").replace(' ', "%20").replace('#', "%23"));
             let r = chrome(&to, from, "open", json!({ "url": url })).await?;
-            Ok(format!("Showing \"{}\" in shellBay's side panel. Publish it with publish_artifact only if the person asks.", r["title"].as_str().unwrap_or(&shown)))
+            Ok(guided(&GUIDED, format!("Showing \"{}\" in shellBay's side panel. Publish it with publish_artifact only if the person asks.", r["title"].as_str().unwrap_or(&shown))))
         }
         "publish_artifact" => {
             let title = a["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("Give the artifact a title.")?.to_owned();
@@ -288,4 +293,13 @@ fn it_says_what_it_offers_and_refuses_what_it_does_not_know() {
 fn a_screenshot_answers_as_an_image() {
     let c = shot_content(&json!({ "data": "/9j/AAA", "mime": "image/jpeg" }));
     assert_eq!(c, json!([{ "type": "image", "data": "/9j/AAA", "mimeType": "image/jpeg" }]));
+}
+
+#[test]
+fn the_artifact_guide_comes_with_the_first_page_only() {
+    let first = AtomicBool::new(false);
+    let a = guided(&first, "Showing \"Report\".".into());
+    assert!(a.starts_with("Showing \"Report\"."), "{a}");
+    for rule in ["self-contained", "560", "placeholder", "<title>", "same file"] { assert!(a.contains(rule), "the guide says {rule}: {a}") }
+    assert_eq!(guided(&first, "Showing \"Report\".".into()), "Showing \"Report\".", "once per chat");
 }
