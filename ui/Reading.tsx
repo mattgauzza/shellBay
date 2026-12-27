@@ -6,7 +6,7 @@ import { ChangeCard, Offer, Summarized, Todo } from './Change.tsx'
 import type { Session } from '../shared/types.ts'
 import { Command, Steps } from './Steps.tsx'
 import { Find } from './Find.tsx'
-import { wholeFile } from './links.ts'
+import { linkFiles, wholeFile } from './links.ts'
 import { quotesIn } from './attach.ts'
 import { shellParts } from './shellmode.ts'
 import { agentName } from './store.ts'
@@ -208,7 +208,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     return href && onFile && (/^file:\/\/\//i.test(href) || !/^[a-z][a-z0-9+.-]+:|^#/i.test(href)) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
   }
   const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => !className && onFile && typeof children === 'string' && !children.includes('\n') && wholeFile(children) ? <button className="link code-file" title={`Open ${children.trim()}`} onClick={() => onFile(children.trim())}><code>{children}</code></button> : !className && typeof children === 'string' && copyable(children) ? <span className="copyable"><code>{children}</code><CopyLink href={children} what="it" /></span> : <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
-  const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{t}</Markdown>
+  const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{linkFiles(t)}</Markdown>
   return (
     <div className="reading-view" ref={view} onKeyDownCapture={(e) => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); if (!finding) fromHere.current = document.activeElement as HTMLElement | null; setFinding((n) => n + 1) } }}>
       {picked && onQuote && <div className={`quote-it ${picked.under ? 'under' : ''}`} style={{ left: picked.x, top: picked.y }} onMouseDown={(e) => e.preventDefault()}>

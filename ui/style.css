@@ -60,8 +60,11 @@ section h2 { font-size: 13px; font-weight: 600; color: var(--soft); overflow: hi
 .place .fold { width: 22px; min-height: 28px; flex: none }
 .place .fold svg { width: 14px; transition: transform .12s }
 .place .fold[aria-expanded=true] svg { transform: rotate(90deg) }
-.place h2 { font-size: 14px }
-.place.quiet h2 { font-weight: 500 }
+.place h2 { font-size: 15.5px }
+.place h2 .project { font-weight: 700 }
+.place.quiet h2 .project { font-weight: 600 }
+/* an open project is set off from the one above it, so its chats read as its own */
+.place:has(.fold[aria-expanded=true]):not(:first-child) { padding-top: 8px; border-top: 1px solid var(--line) }
 .place .session { padding-left: 22px }
 .dots { display: flex; gap: 5px; padding-right: 6px }
 /* what is over is one quiet line */

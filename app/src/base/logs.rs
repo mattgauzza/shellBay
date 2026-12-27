@@ -131,7 +131,7 @@ impl Said {
 fn claude(m: &Value, o: &mut Said) {
     let kind = s(&m["type"]);
     for (k, name, own) in [("ai-title", "aiTitle", false), ("custom-title", "customTitle", true)] { if kind == k && !s(&m[name]).is_empty() { o.out.push(Fact::Title { text: s(&m[name]).into(), own }) } }
-    o.say(Who::You, &queued(m));
+    o.say_with_pictures(&queued(m));
     for path in queued_pictures(m) { let at = o.at; o.out.push(Fact::Picture { path, at }) }
     if let Some((from, text)) = heard(m) { let at = o.at; return o.out.push(Fact::Heard { from, text, at }) }
     // Claude says where a pasted picture came from in a line of its own after the message
@@ -242,6 +242,11 @@ mod tests {
         assert_eq!(facts.iter().filter_map(|f| match f { Fact::Picture { path, .. } => Some(path.as_str()), _ => None }).collect::<Vec<_>>(), ["C:/Users/s/AppData/Local/shellBay data/attached/17-image.png"]);
         let codex = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"\"C:/Users/s/AppData/Local/shellBay data/attached/18-image.png\" and this"}]}}"#;
         assert!(lines_of(Agent::Codex, codex).iter().any(|f| matches!(f, Fact::Picture { path, .. } if path.ends_with("18-image.png"))), "for Codex too");
+        // the same, sent while Claude worked: still a picture, not its path
+        let mid = r#"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"@\"C:/Users/s/AppData/Local/shellBay data/attached/19-image.png\"  and why"}}"#;
+        let facts = lines_of(Agent::Claude, mid);
+        assert!(facts.iter().any(|f| matches!(f, Fact::Said { who: Who::You, text, .. } if text == "[Image #1] and why")), "its words, with the picture's tag: {facts:?}");
+        assert_eq!(facts.iter().filter_map(|f| match f { Fact::Picture { path, .. } => Some(path.as_str()), _ => None }).collect::<Vec<_>>(), ["C:/Users/s/AppData/Local/shellBay data/attached/19-image.png"]);
         // pictures that were sent, as each agent writes them down
         // Claude puts what was pasted between tags
         assert_eq!(said(Agent::Claude, r#"{"type":"user","message":{"content":"\n\n<pasted_content id=\"3aa0\">\nOne wrong call\n\nInsomnia\n</pasted_content id=\"3aa0\">\n"}}"#), ["You One wrong call\n\nInsomnia"]);
