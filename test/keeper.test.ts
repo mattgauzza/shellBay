@@ -447,6 +447,9 @@ test('a message to a sleeping chat wakes it once, and a server that cannot come 
 
 test('a sleeping chat is still asleep after the keeper starts again, and wakes as it was', async () => {
   const { home, c, id, server } = await asleep()
+  // it writes its list down a moment after the change, and only what is written down outlives it
+  const saved = () => { try { return JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((s: { id: string }) => s.id === id)?.status } catch { return undefined } }
+  await until('it to be written down asleep', () => saved() === 'asleep')
   process.kill(keeperPid(home))
   await new Promise<void>((r) => c.peer.onClose(r))
   const was = process.env.SHELLBAY_ENGINE
