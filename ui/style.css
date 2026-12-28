@@ -724,7 +724,10 @@ input[role=switch]:disabled { opacity: .45 }
 
 /* a project's own page */
 .card h3 > button:first-child, .part h3 > button { min-height: 0; padding: 0; border: 0; background: none; font-weight: inherit; text-align: left }
-.card h3 > button:first-child:hover, .part h3 > button:hover { text-decoration: underline }
+.card h3 > button:first-child:hover { text-decoration: underline }
+/* a project in search lights up as the chats under it do, so it reads as something to open */
+.part h3 > button { margin: -3px -8px; padding: 3px 8px; border-radius: 6px }
+.part h3 > button:hover { background: var(--on) }
 .home .start .two { display: flex; gap: 8px }
 .project-page > header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; max-width: 1180px; margin: 18px 0 14px }
 .project-page h1::before { content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 10px; border-radius: 4px; background: var(--group) }
