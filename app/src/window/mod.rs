@@ -444,6 +444,17 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
             }).await
         }
         "browserState" => Ok(browse::state()),
+        // shellBay's own tools, in groups the person can turn off for chats started after
+        "ownTools" => { let home = s.home.clone(); slow(move || crate::keeper::tools::groups(&home)).await }
+        "ownToolSet" => {
+            let (home, s2) = (s.home.clone(), s.clone());
+            slow(move || {
+                if let Err(e) = crate::keeper::tools::set_group(&home, args[0].as_str().unwrap_or(""), args[1].as_bool().unwrap_or(true)) { return json!({ "error": e }) }
+                // the Browser group is the Browser tab setting, so every window shows or hides that tab
+                s2.windows.all(&json!({ "t": "browserOn", "on": crate::keeper::browser_on(&home) }));
+                crate::keeper::tools::groups(&home)
+            }).await
+        }
         // the browser in a window of its own, which only shows it; Back in the panel closes that window, and its tabs go back
         "browserPopOut" => { let s2 = s.clone(); slow(move || { if let Some(l) = s2.windows.open(Some("browser".into()), None) { browse::popped_into(&l) } browse::state() }).await }
         "browserBack" => { let s2 = s.clone(); slow(move || { s2.windows.close("browser"); browse::state() }).await }

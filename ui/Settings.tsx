@@ -15,7 +15,7 @@ const LOOKING = 'Looking for a newer version.'
 type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number): void; update: { version: string } | null; onStorage(): void; onSupport(): void; onRenew(): void; onError(text: string): void }
 
 const Line = ({ name, why, children }: { name: string; why?: string; children: ReactNode }) => <label className="option"><span><b>{name}</b>{why && <span>{why}</span>}</span>{children}</label>
-const Switch = ({ on, set }: { on: boolean | null; set(on: boolean): void }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null} onChange={(e) => set(e.target.checked)} />
+export const Switch = ({ on, set, label }: { on: boolean | null; set(on: boolean): void; label?: string }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null} aria-label={label} onChange={(e) => set(e.target.checked)} />
 /** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
 const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.'], ['codex', 'Codex', 'shellBay asks it to continue.'], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.']] as const
 

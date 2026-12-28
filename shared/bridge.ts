@@ -191,6 +191,9 @@ export type Bay = {
   addonInstall(id: Addon['id']): Promise<Addon[] | { error: string }>
   /** The Browser tab setting; given on, turns it on or off first. */
   browserSetting(on?: boolean): Promise<boolean | { error: string }>
+  /** shellBay's own tools, in groups that can be turned off for chats started after. */
+  ownTools(): Promise<OwnTools[]>
+  ownToolSet(key: string, on: boolean): Promise<OwnTools[] | { error: string }>
   browserState(): Promise<BrowserState>
   /** Where the showing tab goes, in CSS pixels in this window, and whether it shows there. Tabs held by another window move here. */
   browserPlace(x: number, y: number, width: number, height: number, show: boolean): void
@@ -321,4 +324,6 @@ export type AgentUpdate = { agent: string; package: string; version: string; lat
 /** What the Browser tab shows. no-extension: Chrome opened, but shellBay's extension is not on in that profile. */
 export type BrowserTab = { id: number; title: string; url: string; icon: string; loading: boolean; /** The chat using it, by its title. */ agent: string | null; /** The person stopped agents using it until the chat's turn ends. */ stopped: boolean }
 export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; /** The showing tab is over its place, not out of sight. */ shown: boolean; download: { name: string; path: string } | null; /** A picture of the showing tab, while a menu lies over its place. */ still: string | null; popped: boolean; /** The shellBay window holding the tabs, by its label. */ window: string | null; /** Where words that aren't an address are searched, ending where the words go. */ search: string }
+/** A group of shellBay's own tools: its key, title, what it lets an agent do, its tools, and whether chats are given it. */
+export type OwnTools = { key: string; title: string; what: string; tools: string[]; on: boolean }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }

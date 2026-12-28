@@ -1025,6 +1025,10 @@ dialog.renew .buttons { display: flex; justify-content: flex-end; gap: 8px }
 .files .connected-tools li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px }
 .files .connected-tools li small { grid-column: 1 / -1; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .files .connected-tools .state { color: var(--soft) }
+/* what each group of shellBay's own tools lets an agent do wraps, as it is the reason to keep it or not */
+.files .connected-tools .own-tools li { align-items: center }
+.files .connected-tools .own-tools li small { white-space: normal }
+.files .connected-tools .own-tools li.off b { color: var(--soft) }
 .files .connected-tools .on .state { color: var(--green) }
 .files .connected-tools .sign-in .state { color: var(--amber) }
 .files .connected-tools .failed .state { color: var(--red) }

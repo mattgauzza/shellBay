@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { Addon, Tool } from '../shared/bridge.ts'
+import type { Addon, OwnTools, Tool } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Skeleton } from './Skeleton.tsx'
-import { agentName } from './store.ts'
+import { Switch } from './Settings.tsx'
+import { agentName, useStore } from './store.ts'
 
 /** What was found for each session, so going back to the tab does not check again. */
 const seen = new Map<string, Tool[]>()
@@ -20,6 +21,7 @@ export function Tools({ session: s }: { session: Session }) {
   const sorted = [...(list ?? [])].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state) || a.name.localeCompare(b.name))
   return (
     <div className="scroll connected-tools">
+      <Own />
       <Addons />
       <section>
         <h3>Connected tools</h3>
@@ -67,6 +69,33 @@ function Addons() {
         )
       })}</div>
       {wrong && <p role="alert">{wrong}</p>}
+    </section>
+  )
+}
+
+/** shellBay's own tools, in groups that can each be turned off for chats started after. */
+function Own() {
+  const [list, setList] = useState<OwnTools[] | null>(null), [busy, setBusy] = useState(''), [wrong, setWrong] = useState('')
+  // the Browser group is the Browser tab setting, which Settings can change too
+  const { browserOn } = useStore()
+  useEffect(() => { void bay.ownTools().then(setList, (e: Error) => setWrong(e.message)) }, [browserOn])
+  const turn = (key: string, on: boolean) => {
+    setBusy(key); setWrong('')
+    void bay.ownToolSet(key, on).then((r) => { if ('error' in r) setWrong(r.error); else setList(r) }, (e: Error) => setWrong(e.message)).finally(() => setBusy(''))
+  }
+  if (!list) return wrong ? <p role="alert">{wrong}</p> : null
+  return (
+    <section className="own-tools">
+      <h3>Built into shellBay</h3>
+      <p>What shellBay gives every chat. A chat that started before a change keeps the tools it started with.</p>
+      {wrong && <p role="alert">{wrong}</p>}
+      <ul>{list.map((g) => (
+        <li key={g.key} className={g.on ? 'on' : 'off'}>
+          <b>{g.title}</b>
+          <Switch on={busy === g.key ? null : g.on} set={(on) => turn(g.key, on)} label={g.on ? `Turn ${g.title} off` : `Turn ${g.title} on`} />
+          <small title={g.tools.join(', ')}>{g.what}</small>
+        </li>
+      ))}</ul>
     </section>
   )
 }
