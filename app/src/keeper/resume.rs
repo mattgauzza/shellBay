@@ -6,11 +6,11 @@ use std::{fs, io::{Read, Seek, SeekFrom}, path::Path, time::Duration};
 
 pub const ASK: &str = "The usage limit is over. Continue where you stopped.";
 /// The clocks may differ a little. In milliseconds.
-const MARGIN: i64 = 60_000;
+pub(super) const MARGIN: i64 = 60_000;
 /// How long it tries when the agent does not listen at first.
 const TRIES: i64 = 10 * 60_000;
 /// How often it continues before the person has to type something themselves.
-const IN_A_ROW: u8 = 3;
+pub(super) const IN_A_ROW: u8 = 3;
 const FILE: &str = "resume.json";
 
 /// Waiting for a limit to end. "asked" is when the request was put in the agent's box.
@@ -77,8 +77,16 @@ impl Keeper {
     pub(super) fn wait(&mut self, id: &str, at: Option<i64>) {
         let Some(agent) = self.session(id).map(|s| s.agent) else { return };
         let on = choices(&self.home).get(agent.name()) != Some(&Value::Bool(false));
+        let later = |t: i64| if let Some(ms) = std::env::var("SHELLBAY_LIMIT_ENDS").ok().and_then(|t| t.parse::<i64>().ok()) { now() + ms /* for tests */ } else { t + MARGIN };
+        // a chat run as an engine is asked as any message is, once its time comes
+        if let Some(l) = self.engines.get_mut(id) {
+            let at = at.filter(|_| on && l.resumed < IN_A_ROW).map(later);
+            if at.is_none() && l.wait.is_none() { return }
+            l.wait = at;
+            return self.change(id, true, |s| s.resumes_at = at);
+        }
         let Some(l) = self.live.get_mut(id) else { return };
-        let at = at.filter(|_| on && l.resumed < IN_A_ROW).map(|t| if let Some(ms) = std::env::var("SHELLBAY_LIMIT_ENDS").ok().and_then(|t| t.parse::<i64>().ok()) { now() + ms /* for tests */ } else { t + MARGIN });
+        let at = at.filter(|_| on && l.resumed < IN_A_ROW).map(later);
         if at.is_none() && l.wait.is_none() { return }
         l.wait = at.map(|at| Wait { at, asked: None });
         self.change(id, true, |s| s.resumes_at = at);

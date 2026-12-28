@@ -48,6 +48,8 @@ async function claude(m) {
   }
   if (text.includes('die')) { say('Starting.'); await sleep(200); process.exit(3) }
   if (text.includes('fail')) return out({ type: 'result', subtype: 'success', is_error: true, result: 'Usage limit reached' })
+  // its usage limit used up, as the real one reports it: the limit, rejected, then the turn failing
+  if (text.includes('spent')) { say('Starting.'); out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.floor(Date.now() / 1000) + 3600, unifiedWindows: { five_hour: { utilization: 1, resetsAt: Math.floor(Date.now() / 1000) + 3600, status: 'rejected' } } } }); return out({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit" }) }
   if (text.includes('question')) {
     const input = { questions: [
       { question: 'Which colour do you prefer?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue', description: 'Cool' }] },

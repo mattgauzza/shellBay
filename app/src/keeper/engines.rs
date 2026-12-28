@@ -36,6 +36,8 @@ pub struct EngineLive {
     reply: String,
     /// When it ends after being closed, and its status before, for undo.
     pub closing: Option<(Instant, Status)>,
+    /// The limits it last reported, when it goes on by itself after a limit, and how often it has in a row.
+    limits: Value, pub(super) wait: Option<i64>, pub(super) resumed: u8,
 }
 
 impl Keeper {
@@ -75,7 +77,7 @@ impl Keeper {
                 if self.quitting || self.session(id).is_none() { proc.kill() } else {
                     for l in talk.opening() { proc.send(&l) }
                     let queued = first.into_iter().chain(self.told_early.remove(id).unwrap_or_default()).map(Ask::Say).collect();
-                    self.engines.insert(id.into(), EngineLive { run, proc, talk, backlog: VecDeque::new(), choices: None, settings: None, wants: None, queued, reply: String::new(), closing: None });
+                    self.engines.insert(id.into(), EngineLive { run, proc, talk, backlog: VecDeque::new(), choices: None, settings: None, wants: None, queued, reply: String::new(), closing: None, limits: Value::Null, wait: None, resumed: 0 });
                     if chat.is_some() { self.change(id, true, |s| s.chat_id = chat) }
                     self.flush_queued(id);
                 }
@@ -154,7 +156,7 @@ impl Keeper {
             Event::Refused { .. } => { l.wants = None; l.backlog.push_back(e.clone()) }
             // one reply is one event for a window that comes later
             Event::Text { d } => { l.reply.push_str(d); if let Some(Event::Text { d: was }) = l.backlog.back_mut() { was.push_str(d) } else { l.backlog.push_back(e.clone()) } }
-            Event::Limits { .. } => {}
+            Event::Limits { v } => l.limits = v.clone(),
             _ => l.backlog.push_back(e.clone()),
         }
         while l.backlog.len() > BACKLOG { l.backlog.pop_front(); }
@@ -179,17 +181,31 @@ impl Keeper {
             }
             Event::Asked { .. } => if self.engine_now(id) == Some(Status::NeedsYou) { self.engine_status(id, false, Status::Working, |s| s.note.clear()) },
             Event::TurnEnd { failed } => {
+                // a turn its usage limit stopped goes on by itself when the limit ends
+                let ends = self.engines.get(id).filter(|_| failed.is_some()).and_then(|l| used_up_until(&l.limits)).filter(|t| *t > crate::base::now());
                 // the agent's own recap says it better than its last words
                 let recap = self.recaps.remove(id);
                 self.browser_turn_end(id);
                 self.engine_status(id, true, Status::Done, |s| {
                     s.turns += 1;
                     (s.note, s.failed) = match failed { Some(why) => (clean_line(&why, 200), true), None => (recap.unwrap_or_else(|| clean_line(&last_said(&reply), 200)), false) };
-                })
+                });
+                if ends.is_some() { self.wait(id, ends) }
             }
             // the window reads limits as Claude's status line gives them
             Event::Limits { v } => { let l = as_status_line(&v); if l.as_object().is_some_and(|o| !o.is_empty()) { self.change(id, false, |s| s.limits = Some(l)) } }
             _ => {}
+        }
+    }
+
+    /// Asks each engine chat whose usage limit has ended to go on, once it is free to take a message.
+    pub(super) fn engines_go_on(&mut self, at: i64) {
+        let due: Vec<String> = self.engines.iter().filter(|(_, l)| l.closing.is_none() && l.wait.is_some_and(|w| at >= w)).map(|(id, _)| id.clone()).collect();
+        for id in due {
+            if !matches!(self.session(&id).map(|s| s.status), Some(Status::Done | Status::Idle)) { continue }
+            if let Some(l) = self.engines.get_mut(&id) { l.wait = None; l.resumed += 1 }
+            self.change(&id, true, |s| s.resumes_at = None);
+            self.engine_ask(&id, Ask::Say(super::resume::ASK.into()));
         }
     }
 
@@ -219,6 +235,9 @@ impl Keeper {
             "attach" => Ok(json!({ "engine": l.choices.iter().chain(&l.settings).chain(&l.backlog).collect::<Vec<_>>(), "n": SEQ.load(Ordering::Relaxed) })),
             "say" => {
                 let Some(t) = text("text") else { return Some(refuse("There is nothing to send")) };
+                // what the person sends counts them in again, and goes instead of the request to go on
+                if let Some(l) = self.engines.get_mut(id) { l.resumed = 0 }
+                self.wait(id, None);
                 self.engine_ask(id, Ask::Say(t));
                 Ok(Value::Null)
             }
@@ -264,4 +283,27 @@ fn engine_limits_read_as_the_status_line_does() {
     assert_eq!(as_status_line(&one), json!({ "five_hour": { "used_percentage": 50.0, "resets_at": 10 } }));
     let codex = json!({ "primary": { "usedPercent": 7.0, "windowDurationMins": 10080, "resetsAt": 20 }, "secondary": { "used_percent": 40.0, "window_minutes": 300, "resets_at": 30 } });
     assert_eq!(as_status_line(&codex), json!({ "seven_day": { "used_percentage": 7.0, "resets_at": 20 }, "five_hour": { "used_percentage": 40.0, "resets_at": 30 } }));
+}
+
+/// When the limits an agent reported that are used up end, in milliseconds: Claude's, rejected, and Codex's, at 100 percent.
+fn used_up_until(v: &Value) -> Option<i64> {
+    let mut ends: Vec<i64> = vec![];
+    if v["status"] == "rejected" && let Some(t) = v["resetsAt"].as_i64() { ends.push(t) }
+    if let Some(w) = v["unifiedWindows"].as_object() { ends.extend(w.values().filter(|x| x["status"] == "rejected" || x["utilization"].as_f64().is_some_and(|u| u >= 1.0)).filter_map(|x| x["resetsAt"].as_i64())) }
+    for x in [&v["primary"], &v["secondary"]] {
+        if x["usedPercent"].as_f64().or(x["used_percent"].as_f64()).is_some_and(|u| u >= 100.0) { if let Some(t) = x["resetsAt"].as_i64().or(x["resets_at"].as_i64()) { ends.push(t) } }
+    }
+    ends.into_iter().max().map(|t| t * 1000)
+}
+
+#[test]
+fn a_limit_used_up_says_when_it_ends() {
+    let claude = json!({ "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 100, "unifiedWindows": { "five_hour": { "utilization": 1.0, "resetsAt": 100, "status": "rejected" }, "seven_day": { "utilization": 0.4, "resetsAt": 900, "status": "allowed" } } });
+    assert_eq!(used_up_until(&claude), Some(100_000));
+    assert_eq!(used_up_until(&json!({ "status": "rejected", "resetsAt": 70 })), Some(70_000));
+    assert_eq!(used_up_until(&json!({ "status": "allowed", "utilization": 0.3, "resetsAt": 70 })), None);
+    let codex = json!({ "primary": { "usedPercent": 100.0, "resetsAt": 20 }, "secondary": { "used_percent": 40.0, "resets_at": 30 } });
+    assert_eq!(used_up_until(&codex), Some(20_000));
+    assert_eq!(used_up_until(&json!({ "primary": { "usedPercent": 100.0, "resetsAt": 20 }, "secondary": { "used_percent": 100.0, "resets_at": 30 } })), Some(30_000), "both used up: the later");
+    assert_eq!(used_up_until(&json!({})), None);
 }

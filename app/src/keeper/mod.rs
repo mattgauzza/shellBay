@@ -469,6 +469,7 @@ impl Keeper {
         self.sleep_tick();
         let mut closed = vec![];
         for (id, l) in self.engines.iter_mut() { if l.closing.is_some_and(|(t, _)| Instant::now() >= t) { l.closing = None; l.proc.kill(); closed.push(id.clone()) } }
+        self.engines_go_on(at);
         for id in self.live.keys().cloned().collect::<Vec<_>>() {
             let Some((agent, weak)) = self.session(&id).map(|s| (s.agent, s.weak)) else { continue };
             let Some(l) = self.live.get_mut(&id) else { continue };

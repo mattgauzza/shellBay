@@ -541,3 +541,20 @@ test('waking does not show a chat as interrupted, even for a moment', async () =
   watching.peer.close()
   await c.quit()
 })
+
+test('an engine chat that hits its usage limit goes on by itself when the limit ends, unless its agent is set not to', async () => {
+  const { c, now, say, told, home } = await engine('claude', undefined, { SHELLBAY_LIMIT_ENDS: '1500' })
+  await say('spent')
+  await until('it to say when it goes on', () => !!now().resumesAt)
+  await until('it to go on', () => told().includes('SAID "The usage limit is over. Continue where you stopped."'), 15_000)
+  await until('it to be done again', () => now().status === 'done' && !now().resumesAt)
+  // set not to, it waits for the person
+  await c.ask('resumes', { agent: 'claude', on: false })
+  await say('spent')
+  await until('the turn to end', () => now().status === 'done' && now().failed)
+  await sleep(2500)
+  assert.ok(!now().resumesAt, 'no time to go on')
+  assert.equal(told().split('SAID "The usage limit is over').length - 1, 1, 'it went on only the first time')
+  assert.ok(fs.existsSync(path.join(home, 'resume.json')))
+  await c.quit()
+})
