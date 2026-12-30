@@ -8,11 +8,14 @@ import { WindowButtons } from './WindowButtons.tsx'
 /** What a web page's tab is called. A blank page is a new tab. */
 const pageName = (t: BrowserTab) => (t.url === 'about:blank' && (!t.title || t.title === t.url) ? 'New tab' : t.title || t.url)
 
+/** The web pages of a chat: its own and those its agent uses. Another chat's never show. */
+export const pagesOf = (all: BrowserTab[] | undefined, chat: string | null | undefined) => (all ?? []).filter((t) => !t.chats.length || (!!chat && t.chats.includes(chat)))
+
 /** A web page's tab, among the side panel's tabs or in the browser's own window: its picture, or a dot while an agent uses it, and its close button. */
 export function PageTab({ t, on, onPick }: { t: BrowserTab; on: boolean; onPick(): void }) {
   return (
     <span className="browser-tab" data-on={on || undefined}>
-      <button className="name" aria-pressed={on} onClick={onPick} title={t.url}>
+      <button className="name" aria-pressed={on} onClick={onPick} title={pageName(t) === t.url ? t.url : `${pageName(t)}\n${t.url}`}>
         {t.agent ? <i className="dot working" role="img" aria-label={`${t.agent} is using this tab`} /> : t.icon ? <img src={t.icon} alt="" onError={(e) => { e.currentTarget.hidden = true }} /> : null}
         <span>{t.loading && !t.title ? 'Loading' : pageName(t)}</span>
       </button>
@@ -21,18 +24,20 @@ export function PageTab({ t, on, onPick }: { t: BrowserTab; on: boolean; onPick(
   )
 }
 
-/** Opens a blank web page tab. */
-export function NewPage({ onOpen }: { onOpen?(): void }) {
-  return <button className="new-page" aria-label="New tab" title="New tab" onClick={() => { bay.browserAct('new'); onOpen?.() }}>+</button>
+/** Opens a blank web page tab for a chat. */
+export function NewPage({ chat, onOpen }: { chat: string | null; onOpen?(): void }) {
+  return <button className="new-page" aria-label="New tab" title="New tab" onClick={() => { bay.browserAct('new-for', chat ?? ''); onOpen?.() }}>+</button>
 }
 
 /** The browser view: shellBay's own browser, with its own sign-ins, where agents open pages while the person watches. The showing tab is a window of its own that lies over the empty part here. */
 export function Browser({ session, alone = false }: { session: Session | null; /** In the window of its own it popped out into. */ alone?: boolean }) {
   const { browser } = useStore(), view = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null)
-  const tabs = browser?.tabs ?? [], showing = tabs.find((t) => t.id === browser?.showing) ?? null
+  // popped out, it shows the pages of the chat it was last shown for
+  const chat = session?.id ?? browser?.looking ?? null, tabs = pagesOf(browser?.tabs, chat), showing = tabs.find((t) => t.id === browser?.showing) ?? null
   const [typed, setTyped] = useState<string | null>(null), [covered, setCovered] = useState(false), away = !!browser?.popped && !alone
 
   // this chat's tab comes forward when its panel shows
+  const chatNow = useRef(session?.id); chatNow.current = session?.id
   useEffect(() => { if (session) bay.browserAct('look', session.id) }, [session?.id])
   // the showing tab goes where the empty part is. While a menu or dialog lies over it, a picture of the page takes its place
   useEffect(() => {
@@ -54,7 +59,7 @@ export function Browser({ session, alone = false }: { session: Session | null; /
     const sized = new ResizeObserver(soon), marked = new MutationObserver(soon)
     sized.observe(el); marked.observe(document.body, { attributes: true, attributeFilter: ['data-over'] })
     // another window may have taken the tabs; coming back to this one brings them back
-    const again = () => { was = ''; soon() }
+    const again = () => { if (chatNow.current) bay.browserAct('look', chatNow.current); was = ''; soon() }
     addEventListener('resize', soon)
     addEventListener('focus', again)
     put()
@@ -75,7 +80,7 @@ export function Browser({ session, alone = false }: { session: Session | null; /
       {/* in the side panel the page tabs are among the panel's own tabs */}
       {alone && <div className="browser-tabs" role="group" aria-label="Web pages" ref={row}>
         {tabs.map((t) => <PageTab key={t.id} t={t} on={t.id === showing?.id} onPick={() => bay.browserAct('show', String(t.id))} />)}
-        <NewPage />
+        <NewPage chat={chat} />
       </div>}
       <div className="browser-bar">
         <button disabled={!showing} onClick={() => bay.browserAct('back')}>Back</button>

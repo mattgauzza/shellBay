@@ -3,7 +3,7 @@ import type { Load, Used } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Skeleton } from './Skeleton.tsx'
 import { agentName, isAgent } from './store.ts'
-import { limitsOf } from './limits.ts'
+import { limitName, limitsOf } from './limits.ts'
 
 const EVERY_MS = 3000
 /** Asks again every few seconds while the window is in view. A slow answer never piles up. */
@@ -53,6 +53,77 @@ function ago(at: number) {
 }
 const Bar = ({ part, label }: { part: number; label: string }) => <meter min={0} max={100} high={85} value={part} aria-label={label} />
 
+type ShadowReport = {
+  adaptive?: boolean; direct?: boolean; live?: boolean; paused: boolean; skipped: number; saveError: boolean
+  vocabulary?: { available: boolean; terms: number; hints: number; uses: number; cost: number; avoided: number; skipped: number; error: boolean }
+  today: null | { term_deliveries?: number; group_letters?: number; group_tokens?: number; delivered: number; saved: number; learned: number; count: number; shorter: number; failures: number; original: number; proposed: number; micros: number }
+  windows: { name: string; reset: number; start: number; end: number; first: number; last: number; samples: number }[]
+}
+
+function ShadowUsage({ session }: { session: Session }) {
+  const [revision, refresh] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const { value: data, looked } = useWatched<ShadowReport>(() => bay.ask('aal-shadow', { id: session.id }), session.id + ':' + revision)
+  if (!data) return looked ? <section><h3>AAL shadow mode</h3><p>Tracking unavailable. The session keeper may need an update.</p></section> : null
+  const d = data.today, vocab = data.vocabulary
+  const toggle = async (change: { adaptive?: boolean; direct?: boolean; live?: boolean; paused?: boolean }) => {
+    setBusy(true)
+    try { await bay.ask('aal-shadow', { id: session.id, ...change }); setError(''); refresh(n => n + 1) }
+    catch (e) { setError((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  return <section className="aal-shadow">
+    <div className="row"><h3>Adaptive Agent Language</h3><b>{data.paused ? 'Paused' : data.live ? 'Live' : 'Shadow'}</b></div>
+    {data.live === undefined ? <p>Finish the update to enable live AAL.</p> : <div className="row">
+      <button className="link" disabled={busy || data.paused} onClick={() => toggle({ live: !data.live })}>{data.live ? 'Use shadow mode' : 'Enable live AAL'}</button>
+      <button className="link" disabled={busy} onClick={() => toggle({ paused: !data.paused })}>{data.paused ? 'Resume tracking' : 'Pause tracking'}</button>
+    </div>}
+    <p>{data.paused ? 'Tracking and compression paused for all chats.' : data.live ? 'Learns repeated agent message formats locally. Sends shorter versions only after an exact reconstruction check.' : 'Agents get original messages. No extra AI calls.'}</p>
+    {data.direct !== undefined && <>
+      <label><input type="checkbox" checked={data.direct} disabled={busy || !data.live || data.paused}
+        onChange={e => toggle({ direct: e.target.checked })} /> Ask agents to write concise handoffs (experimental)</label>
+      <p>Applies to new agent sessions in live mode across all projects. Running agents may retain earlier instructions. Check critical details. The account totals below cover delivery compression only.</p>
+    </>}
+    {vocab && <>
+      <h4>Empirical vocabulary</h4>
+      <label><input type="checkbox" checked={!!data.adaptive} disabled={busy || (!data.adaptive && (!data.live || data.paused || !data.direct || !vocab.available))}
+        onChange={e => toggle({ adaptive: e.target.checked })} /> Learn shortcuts from agent messages</label>
+      <p>Applies to all local chats in live mode with concise handoffs enabled. Stores repeated phrases on this computer, separately for each working folder. Agents see a shortcut when they use its phrase.</p>
+      {!vocab.available && <p>Requires the Empirical CLI with AAL and Node.js. Restart the session keeper after installing.</p>}
+      {vocab.error && <p>Learning failed. Use full words until the next successful update.</p>}
+      {!!vocab.skipped && <p>{vocab.skipped} learning updates skipped across all folders.</p>}
+      {data.adaptive && <>
+        <div className="row"><span>Terms loaded for this folder</span><b>{vocab.terms}</b></div>
+        <div className="row"><span>Hints offered / shortcuts used</span><b>{vocab.hints} / {vocab.uses}</b></div>
+        <div className="row"><span>Estimated sender tokens saved after hints</span><b>{vocab.avoided - vocab.cost}</b></div>
+        <p>Since the keeper started, shortcuts replaced an estimated {vocab.avoided} tokens and hints cost {vocab.cost}. Negative totals mean the hints cost more than they saved.</p>
+      </>}
+    </>}
+    <h4>{agentName(session)} account today (UTC)</h4>
+    {d ? <>
+      {!!d.group_letters && <div className="row"><span>Average group message body</span><b>{Math.round((d.group_tokens ?? 0) / d.group_letters)} estimated tokens across {d.group_letters} deliveries</b></div>}
+      <div className="row"><span>Sent shorter</span><b>{d.delivered ?? 0} of {d.count} deliveries</b></div>
+      <div className="row"><span>With a vocabulary key</span><b>{d.term_deliveries ?? 0}</b></div>
+      <div className="row"><span>With learned field labels</span><b>{d.learned ?? 0}</b></div>
+      <div className="row"><span>Estimated tokens avoided</span><b>{(d.saved ?? 0).toLocaleString()}</b></div>
+      <div className="row"><span>Shorter candidates</span><b>{d.shorter} of {d.count} deliveries</b></div>
+      <div className="row"><span>Original tokens</span><b>{d.original.toLocaleString()}</b></div>
+      <div className="row"><span>Estimated tokens with AAL</span><b>{d.proposed.toLocaleString()}</b></div>
+      <div className="row"><span>Potential reduction</span><b>{d.original ? (100 * (1 - d.proposed / d.original)).toFixed(1) : 0}%</b></div>
+      <div className="row"><span>Reconstruction failures</span><b>{d.failures}</b></div>
+      <div className="row"><span>Background work per delivery</span><b>{(d.micros / d.count / 1000).toFixed(2)} ms</b></div>
+      <p>Estimates use o200k_base for both agents. Potential reduction includes shadow comparisons. Subscription savings are unknown.</p>
+    </> : <p>No incoming agent messages measured today.</p>}
+    <h4>Plan usage observed</h4>
+    {data.windows.map(w => <div key={w.name + w.reset}>
+      <div className="row"><span>{limitName(w.name)}</span><b>{w.samples > 1 && <>{w.first}% to </>}{w.last}%</b></div>
+      <p>Since {stamp(w.start)}. Resets {stamp(w.reset)}.</p>
+    </div>)}
+    <p>{data.windows.length ? 'Plan usage can include activity outside shellBay.' : 'Waiting for the provider to report usage and a reset time.'} Local tracking keeps up to 30 days of counts and plan readings.</p>
+    {!!data.skipped && <p>Skipped {data.skipped} observations since startup.</p>}
+    {(data.saveError || error) && <p role="alert">{error || 'Could not save the tracking history.'}</p>}
+  </section>
+}
+
 /** What a chat has used, and what its programs use now. */
 export function Usage({ session: s, busy }: { session: Session; busy: Busy | null }) {
   const agent = isAgent(s), { value: u, looked } = useWatched<Used | null>(() => bay.used(s.id), `${s.id} ${s.chatId}`, !agent)
@@ -76,6 +147,7 @@ export function Usage({ session: s, busy }: { session: Session; busy: Busy | nul
         {limitsOf(s.agent, s.limits ?? null, u.limits, null).map((l) => <div key={l.name}><div className="row"><span>{l.name}</span><b>{Math.round(l.used)}% used</b></div><Bar part={l.used} label={`${l.name}: ${Math.round(l.used)}% used`} />{l.resets && <p>Starts over {when.format(l.resets)}</p>}</div>)}
         {!limitsOf(s.agent, s.limits ?? null, u.limits, null).length && <p>{s.agent === 'claude' ? 'Claude says this after its first answer. Type /usage in the chat to see it now.' : 'Codex has not said yet.'}</p>}
       </section>}
+      {agent && !s.remote && s.agent !== 'copilot' && <ShadowUsage key={s.id} session={s} />}
       <section>
         <h3>This session on this PC</h3>
         {s.endedAt !== null ? <p>{s.status === 'asleep' ? 'It is asleep. It starts again, with the programs it ran, when you open it.' : 'It is not running.'}</p> : !busy ? <Skeleton label="Looking at what it uses" rows={3} two={false} title={false} /> : <>

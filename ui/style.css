@@ -1263,11 +1263,14 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .files .tab-row .views > button:not(.new-page):hover { background: var(--page) }
 .files .tab-row .views > button[aria-pressed=true], .files .tab-row .views > button[aria-pressed=true]:hover { background: var(--side); color: var(--text) }
 .files .tab-row .views:has(:nth-child(5)) > button:not(.new-page) { padding: 0 8px }
-.files .tab-row .browser-tab { flex: 0 1 180px; min-height: 30px }
+/* as wide as its name, up to a point; the row scrolls when they do not all fit */
+.files .tab-row .browser-tab { flex: 0 0 auto; max-width: 180px; min-height: 30px }
 .browser-tabs { background: var(--term) }
 .browser-tab[data-on] { background: var(--side); color: var(--text) }
 .browser-tab:not([data-on]):hover { background: var(--page) }
 .browser-bar { background: var(--side) }
 .new-page { flex: none; width: 26px; height: 26px; margin: 0 0 2px 4px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--soft); font-size: 17px; line-height: 1 }
+/* the side panel's rules for its own tabs would widen these, so a long name would run past its tab */
+.files .tab-row .views .browser-tab .close { flex: none; min-height: 0; padding: 0 }
 .new-page:hover { background: var(--page); color: var(--text) }
-.files .tab-row .browser-tab .name, .files .tab-row .browser-tab .name[aria-pressed=true] { min-height: 30px; padding: 0 4px 0 10px; box-shadow: none; font-weight: 400 }
+.files .tab-row .browser-tab .name, .files .tab-row .browser-tab .name[aria-pressed=true] { flex: 1 1 auto; min-width: 0; min-height: 30px; padding: 0 4px 0 10px; box-shadow: none; font-weight: 400 }

@@ -337,3 +337,40 @@ test('Ideas: messages built in the side panel are sent, or queued to go when the
   } finally { app.killTree(); await endKeeper(home) }
 })
 
+
+test('Switch project from the composer and resume the same chat', async () => {
+  const home = newHome(), { codex, claude, log } = engines(home), dest = path.join(home, 'target-project')
+  fs.mkdirSync(dest)
+  const app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    await p.eval(`await bay.ask('create',{command:'ping -n 60 127.0.0.1',cwd:${q(dest)}})`)
+    for (const command of [codex, claude]) {
+      const s = await p.eval(`return await bay.ask('create',{command:${q(command)},cwd:${q(home)}})`)
+      await until('the session', () => p.eval(`return !!document.querySelector('[data-session=${q(s.id)}]')`))
+      await p.eval(`document.querySelector('[data-session=${q(s.id)}]').click()`)
+      await until('composer', () => p.eval("return !!document.querySelector('.composer textarea:not([disabled])')"))
+      await p.eval(`await bay.ask('say',{id:${q(s.id)},text:'hello'})`)
+      await until('reply', async () => /Hello from the engine/.test(await p.text()))
+      const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find(x => x.id === s.id)
+      await until('chat saved', () => saved()?.started && saved().chatId)
+      const chat = saved().chatId
+      await p.eval(`document.querySelector('.composer button[title^="Switch project"]').click()`)
+      await until('search focused', () => p.eval("return document.activeElement.id==='folder'"))
+      await p.eval("document.execCommand('insertText', false, 'target-proj')")
+      await until('one match', () => p.eval("return document.querySelectorAll('#projects li:not(.new)').length===1 && document.querySelector('#projects b')?.innerText==='target-project'"))
+      await p.key('Enter')
+      await until('new folder', () => saved()?.cwd === dest)
+      assert.equal(saved().chatId, chat)
+      await until('resumed', () => fs.readFileSync(log, 'utf8').split('\n').some(l => l.includes(chat) && (command === codex ? l.includes('thread/resume') && JSON.parse(l).params.cwd === dest : l.includes('--resume'))))
+      await until('ready in destination', () => p.eval(`return !!document.querySelector('.composer textarea:not([disabled])') && document.querySelector('.composer button[title^="Switch project"]')?.innerText==='target-project'`))
+      await p.eval("document.querySelector('.composer textarea').focus();document.execCommand('insertText',false,'slow')")
+      await p.key('Enter')
+      await until('work in new folder', async () => /Working on it/.test(await p.text()))
+      const error = await p.eval(`try { await bay.ask('switch-project',{id:${q(s.id)},cwd:${q(home)}}) } catch(e) { return e.message }`)
+      assert.match(error, /idle/)
+      assert.equal(saved().cwd, dest)
+    }
+  } finally { app.killTree(); await endKeeper(home) }
+})

@@ -103,6 +103,10 @@ impl Commands {
     pub fn is_stopped(&self, tab: TabId) -> bool { self.stopped.lock().unwrap().contains(&tab) }
     /// The tab a chat last used, in its turn or not.
     pub fn tab_for(&self, chat: &str) -> Option<TabId> { self.current.lock().unwrap().get(chat).copied() }
+    /// The chats whose own tab this is now, in their turn or not.
+    pub fn users(&self, tab: TabId) -> Vec<String> { self.current.lock().unwrap().iter().filter(|(_, t)| **t == tab).map(|(c, _)| c.clone()).collect() }
+    /// A chat is gone for good.
+    pub fn forget(&self, chat: &str) { self.release(chat); self.current.lock().unwrap().remove(chat); }
     /// The chat using a tab in its turn now, for the line that says an agent is working there.
     pub fn user_of(&self, tab: TabId) -> Option<String> {
         let busy = self.busy.lock().unwrap();

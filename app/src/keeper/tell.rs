@@ -96,6 +96,9 @@ impl Keeper {
             self.told_early.entry(to.to_owned()).or_default().push(letter);
             return Ok(Value::Null)
         }
+        // Only trusted inter-chat delivery enters the codec. Typed user prompts
+        // and calls to the ordinary say endpoint never go through it.
+        let letter = self.engines.get(to).and_then(|l| self.shadow.prepare(l.run, &letter)).unwrap_or(letter);
         match self.engine_act("say", to, &json!({ "text": letter })) { Some(Err(e)) => Err(e), _ => Ok(Value::Null) }
     }
 
@@ -119,6 +122,16 @@ impl Keeper {
     pub(super) fn tell_chat(&mut self, m: &Value) -> Answer {
         let (from, to, text) = (m["from"].as_str().unwrap_or(""), m["to"].as_str().unwrap_or("").trim(), m["text"].as_str().unwrap_or("").trim());
         let Some(sender) = self.session(from).cloned() else { return refuse("Only a chat in shellBay can send a message") };
+        let raw = text;
+        let adaptive = self.shadow.adaptive() && sender.remote.is_none() && !sender.cwd.is_empty();
+        if !adaptive && raw.split("§A").skip(1).any(|s|s.starts_with(|c:char|c.is_ascii_digit())) {
+            return refuse("AAL vocabulary is inactive. Resend in full words.")
+        }
+        let resolved = if adaptive {
+            let Some(body) = self.vocabulary.resolve(&sender, raw) else { return refuse("Unknown or expired AAL code. Resend in full words.") };
+            Some(body)
+        } else { None };
+        let text = resolved.as_deref().unwrap_or(raw);
         if text.is_empty() { return refuse("There is nothing to send") }
         if text.chars().count() > LONGEST { return refuse("That message is too long. Put it in a file and send where it is") }
         let (targets, group, letter) = if to.eq_ignore_ascii_case("group") {
@@ -143,6 +156,7 @@ impl Keeper {
             (vec![target], group, letter(&sender, text))
         };
         let held = self.waits(&group);
+        let wire = if adaptive && !held { self.vocabulary.wire(&sender, &letter) } else { None };
         let (said, at) = (clean_line(text, 200), now());
         let mut missed: Vec<&str> = vec![];
         for t in &targets {
@@ -153,11 +167,12 @@ impl Keeper {
                 if s.heard.len() > HEARD { s.heard.remove(0); }
                 if held { s.held.push(letter.clone()) }
             });
-            if !held && self.hand(&t.id, letter.clone()).is_err() { missed.push(t.title.as_str()) }
+            if !held && self.hand(&t.id, wire.as_ref().unwrap_or(&letter).clone()).is_err() { missed.push(t.title.as_str()) }
         }
         let names: Vec<&str> = targets.iter().map(|s| s.title.as_str()).filter(|n| !missed.contains(n)).collect();
         if names.is_empty() { return refuse(&format!("{} could not take it now", and(&missed))) }
-        Ok(json!({ "to": and(&names), "missed": and(&missed), "held": held, "limit": self.group_limit() }))
+        let hint = if adaptive && !held { self.vocabulary.record(&sender, raw, text) } else { String::new() };
+        Ok(json!({ "hint":hint, "to": and(&names), "missed": and(&missed), "held": held, "limit": self.group_limit() }))
     }
 
     /// The chat that asks leaves its group.

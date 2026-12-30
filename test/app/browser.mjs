@@ -18,6 +18,7 @@ const PAGES = {
   '/link-out': '<title>Links</title><p>Somewhere else</p><a href="/next">Next</a>',
   '/next': '<title>Next</title><p>The next page</p>',
   '/form': '<title>Sign in</title><input name="user" placeholder="Name" value="matt"><input type="password" name="pass" value="hunter2"><button>Sign in</button>',
+  '/long': '<title>A very long page title that could never fit in one tab of the side panel</title><p>Long</p>',
   '/other': '<title>Other</title><p>Another page</p><a href="/next">Onward</a>',
 }
 before(async () => {
@@ -73,6 +74,8 @@ const q = JSON.stringify
 const said = (r) => r.content[0].text
 const pick = (t, id) => until('the chat picked', () => t.p.eval(`const r = document.querySelector('[data-session="${id}"]'); r?.click(); return r?.getAttribute('aria-current') === 'true'`))
 const tab = (p, name) => p.eval(`const b = [...document.querySelectorAll('.files .tab-row button')].find((b) => b.textContent === ${q(name)}); if (!b) return false; b.click(); return true`)
+/** Answers the card in the chat, which can come a moment after its words show in the list. */
+const answer = (t, name) => until(`${name} in the card`, () => t.p.eval(`const b = [...document.querySelectorAll('.browser-ask button')].find((b) => b.textContent === ${q(name)}); b?.click(); return !!b`))
 const pressed = (p) => p.eval(`return document.querySelector('.files .tab-row button[aria-pressed=true]')?.textContent ?? ''`)
 
 test('An agent opens a page in the built-in browser, reads it, and its click waits for Allow', async () => {
@@ -89,7 +92,7 @@ test('An agent opens a page in the built-in browser, reads it, and its click wai
     const clicked = a.call('browser_click', { number: 1 })
     const host = new URL(site).host
     await until('the card', async () => (await t.p.text()).includes(`Click link "Next" on ${host}?`), 15_000)
-    await t.p.eval(`[...document.querySelectorAll('.browser-ask button')].find((b) => b.textContent === 'Allow').click()`)
+    await answer(t, 'Allow')
     const r = await clicked
     assert.equal(r.isError, false, said(r))
     await until('the next page showing', async () => { const s = await t.state(); return s.tabs.find((x) => x.id === s.showing)?.url.endsWith('/next') })
@@ -108,7 +111,7 @@ test('Typing into a password field always asks, and read never gives its value',
     assert.match(read, /\[2\] password field/)
     const typed = a.call('browser_type', { number: 2, text: 'secret' })
     await until('the card', async () => (await t.p.text()).includes('Type into a password field on'), 15_000)
-    await t.p.eval(`[...document.querySelectorAll('.browser-ask button')].find((b) => b.textContent === "Don't allow").click()`)
+    await answer(t, "Don't allow")
     assert.match(said(await typed), /didn't allow/)
     a.end()
   } finally { await t.end() }
@@ -139,6 +142,7 @@ test('A tab not showing can still be read and screenshotted', async () => {
   const t = await start()
   try {
     const first = await t.chat(), second = await t.chat()
+    await pick(t, first)
     const f = tools(t, first), s = tools(t, second)
     assert.equal((await f.call('browser_open', { url: `${site}/` })).isError, false)
     assert.equal((await s.call('browser_open', { url: `${site}/other` })).isError, false)
@@ -266,6 +270,86 @@ test('With shellBay\'s window closed, browser tools say so', async () => {
     const a = tools(t, id)
     const r = await until('the keeper notices', async () => { const x = await a.call('browser_open', { url: `${site}/` }); return x.isError && x }, 20_000)
     assert.equal(said(r), "shellBay's window is closed, so the browser isn't there. Ask the person to open shellBay.")
+    a.end()
+  } finally { await t.end() }
+})
+
+const pageTabs = (t) => t.p.eval(`return [...document.querySelectorAll('.files .browser-tab .name')].map((b) => b.textContent)`)
+
+test('A page an agent opens shows by itself, each time, and when Matt comes to its chat', async () => {
+  const t = await start()
+  try {
+    const one = await t.chat(), two = await t.chat()
+    const a = tools(t, one), b = tools(t, two)
+    await pick(t, one)
+    await tab(t.p, 'Files')
+    // another chat asks first, in a turn that goes on
+    assert.equal((await b.call('browser_open', { url: `${site}/other` })).isError, false)
+    assert.equal(await pressed(t.p), 'Files', "another chat's page doesn't open the panel's browser")
+    assert.equal((await a.call('browser_open', { url: `${site}/` })).isError, false)
+    await until('the first page by itself', async () => (await pressed(t.p)) === 'Home' && (await t.state()).shown)
+    // back to Files, and a second page in the same turn
+    await tab(t.p, 'Files')
+    await until('the page out of sight', async () => !(await t.state()).shown)
+    assert.equal((await a.call('browser_open', { url: `${site}/next` })).isError, false)
+    await until('the second page by itself', async () => (await pressed(t.p)) === 'Next' && (await t.state()).shown)
+    await tab(t.p, 'Files')
+    await pick(t, two)
+    await until("the other chat's page, on coming to it", async () => (await pressed(t.p)) === 'Other' && (await t.state()).shown)
+    // it opened once: Files stays Files after that
+    await tab(t.p, 'Files')
+    await pick(t, one); await pick(t, two)
+    await sleep(500)
+    assert.equal(await pressed(t.p), 'Files')
+    a.end(); b.end()
+  } finally { await t.end() }
+})
+
+test('Each chat shows its own pages only, and has its own one in front', async () => {
+  const t = await start()
+  try {
+    const one = await t.chat(), two = await t.chat(), three = await t.chat()
+    const a = tools(t, one), b = tools(t, two)
+    await pick(t, one)
+    await a.call('browser_open', { url: `${site}/` })
+    await a.call('browser_open', { url: `${site}/next` })
+    await b.call('browser_open', { url: `${site}/other` })
+    await until('its two pages', async () => (await pageTabs(t)).join() === 'Home,Next')
+    assert.ok(await tab(t.p, 'Home'))
+    await until('Home in front', async () => (await pressed(t.p)) === 'Home')
+    await pick(t, two)
+    await until("the second chat's page alone", async () => (await pageTabs(t)).join() === 'Other' && (await showingUrl(t)).endsWith('/other'))
+    // a chat with no pages has none, and nothing of another's shows
+    await pick(t, three)
+    await until('no pages', async () => { const s = await t.state(); return !(await pageTabs(t)).length && s.showing === null })
+    // Matt's own new tab belongs to the chat he is in
+    assert.ok(await click(t, 'New tab'))
+    await until('his tab', async () => (await pageTabs(t)).join() === 'New tab')
+    await pick(t, one)
+    await until('Home still in front', async () => (await pageTabs(t)).join() === 'Home,Next' && (await showingUrl(t)).endsWith(':' + new URL(site).port + '/'))
+    // closing the one in front brings the chat's other page, not another chat's
+    assert.ok(await click(t, 'Close Home'))
+    await until('Next in front', async () => (await pageTabs(t)).join() === 'Next' && (await showingUrl(t)).endsWith('/next'))
+    a.end(); b.end()
+  } finally { await t.end() }
+})
+
+test('A long page name is cut inside its tab', async () => {
+  const t = await start()
+  try {
+    const id = await t.chat(), a = tools(t, id)
+    await pick(t, id)
+    for (let n = 0; n < 3; n++) assert.equal((await a.call('browser_open', { url: `${site}/long` })).isError, false)
+    await until('three tabs', async () => (await pageTabs(t)).length === 3)
+    const tabs = await t.p.eval(`return [...document.querySelectorAll('.files .browser-tab')].map((el) => { const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right] }; return { tab: box(el), name: box(el.querySelector('.name span')), close: box(el.querySelector('.close')) } })`)
+    for (const [i, x] of tabs.entries()) {
+      assert.ok(x.tab[1] - x.tab[0] <= 181, `as wide as a tab: ${JSON.stringify(x)}`)
+      assert.ok(x.name[1] <= x.close[0] + 1 && x.close[1] <= x.tab[1] + 1, `its name and close button inside it: ${JSON.stringify(x)}`)
+      if (i) assert.ok(tabs[i - 1].tab[1] <= x.tab[0] + 1, 'tabs do not overlap')
+    }
+    assert.ok(tabs[0].name[1] - tabs[0].name[0] > 100, `enough of the name to read: ${JSON.stringify(tabs[0])}`)
+    await until('the whole picked tab in sight', () => t.p.eval(`const r = document.querySelector('.files .views').getBoundingClientRect(), c = document.querySelector('.files .browser-tab[data-on] .close').getBoundingClientRect(); return c.right <= r.right + 1`))
+    if (process.env.SHOT) await t.p.shot(process.env.SHOT)
     a.end()
   } finally { await t.end() }
 })

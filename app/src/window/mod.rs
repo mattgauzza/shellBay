@@ -48,7 +48,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How much output may wait for a page before the keeper is made to wait too.
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
-const ASKS: [&str; 28] = ["browser-allow", "browser-focus", "browser-panel", "showing", "sleep-after", "group-limit", "say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
+const ASKS: [&str; 30] = ["aal-shadow", "switch-project", "browser-allow", "browser-focus", "browser-panel", "showing", "sleep-after", "group-limit", "say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
 const HISTORY: [&str; 18] = ["printed", "days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 /// Agents that are looked for on this PC. The window has their names.
 const AGENTS: [&str; 13] = ["claude", "codex", "copilot", "agy", "gemini", "opencode", "aider", "qwen", "cursor-agent", "crush", "kimi", "droid", "auggie"];
@@ -235,7 +235,7 @@ impl Shell {
                 self.sessions.lock().unwrap().insert(s.id.clone(), s.clone());
                 if let Some(t) = tray { t.changed(self, &s, false) }
             }
-            "gone" => { let id = text(m.get("id")); self.sessions.lock().unwrap().remove(id); self.windows.all(&m); self.windows.close(&format!("session={id}")) }
+            "gone" => { let id = text(m.get("id")); self.sessions.lock().unwrap().remove(id); { let id = id.to_owned(); std::thread::spawn(move || browse::forgotten(&id)); } self.windows.all(&m); self.windows.close(&format!("session={id}")) }
             what => {
                 if what == "tunnels" { *self.tunnels.lock().unwrap() = m.clone() }
                 return self.windows.all(&m)

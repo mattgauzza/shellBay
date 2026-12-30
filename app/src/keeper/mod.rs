@@ -12,6 +12,8 @@ mod pty;
 mod reports;
 mod resume;
 mod saved;
+mod shadow;
+mod vocabulary;
 mod screen;
 mod sleep;
 mod tell;
@@ -91,6 +93,8 @@ struct Live {
 struct Starting { run: u64, size: Size, waiting: Vec<(u64, Value)>, early: Vec<Msg> }
 
 struct Keeper {
+    shadow: shadow::Shadow,
+    vocabulary: vocabulary::Vocabulary,
     home: PathBuf, me: Sender<Msg>, saver: Sender<Vec<Session>>, reports: Reports, tunnels: Tunnels,
     peers: HashMap<u64, (Peer, HashSet<String>)>,
     /// shellBay's own helpers. They hear what windows hear, but do not keep the keeper alive.
@@ -173,7 +177,7 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), group_runs: HashMap::new(), group_limit: None, recaps: HashMap::new(), browser: Default::default(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
+    let mut k = Keeper { vocabulary: vocabulary::Vocabulary::new(&home), shadow: shadow::Shadow::start(&home), tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), group_runs: HashMap::new(), group_limit: None, recaps: HashMap::new(), browser: Default::default(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.engines.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -220,6 +224,7 @@ impl Keeper {
         let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) else { return };
         let before = s.clone();
         f(s);
+        if s.limits != before.limits && let Some(v) = &s.limits { self.shadow.limits(s, v) }
         if s.status != before.status { s.quiet_since = if s.status == Status::Quiet { quiet } else { None } }
         if s.status != before.status || s.asked != before.asked { self.idle_since.insert(id.into(), now()); }
         // looking at what is done is no news, and a server that prints now and then is not either

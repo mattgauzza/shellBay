@@ -80,6 +80,13 @@ test('Chats that message each other form one group: one can send to all of it, l
     await until('both others got it', () => said('Brushes done, everyone') === 2)
     assert.match(told(), /Message from \\"Beta\\" to the group/)
 
+    const observed = () => p.eval(`return (await bay.ask('aal-shadow',{id:${q(a.id)}})).today?.count`)
+    await until('two direct deliveries and two group recipients', async () => await observed() === 4, 30000)
+
+    const totals = await p.eval(`return (await bay.ask('aal-shadow',{id:${q(a.id)}})).today`)
+    assert.equal(totals.group_letters, 2)
+    assert.ok(totals.group_tokens > 0 && totals.group_tokens < totals.original)
+
     // the list shows them as one
     await until('one line for the group', () => p.eval(`return document.querySelectorAll('.links path').length`).then((n) => n === 1))
     await until('each row says so', () => p.eval(`return document.querySelectorAll('.talk').length`).then((n) => n === 3))
@@ -124,9 +131,12 @@ test('Chats that message each other form one group: one can send to all of it, l
     assert.equal(third.isError, false)
     assert.match(third.content[0].text, /Held/, JSON.stringify(saved().Beta.held) + ' ' + told().split('\n').filter((l) => l.startsWith('SAID')).slice(-4).join(' | '))
     await until('kept for Beta', () => saved().Beta.held?.length === 1)
+    // Include the notice to Gamma, which is also sent as a letter.
+    await until('held message still excluded', async () => await observed() === 10)
     assert.equal(said('three, held'), 0, told().split(/\r?\n/).filter((l) => /three|ARGS|PID/.test(l)).map((l) => l.slice(0, 160)).join('\n') + '\nheld ' + JSON.stringify(Object.values(saved()).map((s) => [s.title, s.status, s.held?.length])))
     await p.eval(`await bay.say(${q(a.id)},'keep going')`)
     await until('it went once Matt wrote', () => said('three, held') === 1)
+    await until('released message counted once', async () => await observed() === 11)
     // the keeper saves a moment after it changes
     await until('nothing held any more', () => (saved().Beta.held?.length ?? 0) === 0)
   } finally { app.killTree(); await endKeeper(home) }
@@ -222,3 +232,117 @@ test('An agent reads and searches other chats, gives a recap that becomes the ch
   } finally { app.killTree(); await endKeeper(home) }
 })
 
+
+test('AAL verifies shadow and live messages, learns labels, and never stores the text', async () => {
+  const home = newHome(), { claude, codex, log } = engines(home), app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const make = async title => {
+      const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
+      await p.eval(`await bay.ask('rename',{id:${q(s.id)},title:${q(title)}})`)
+      return s
+    }
+    const sender = await make('Private sender'), receiver = await make('Private receiver')
+    await until('both engines', () => fs.existsSync(log) && fs.readFileSync(log, 'utf8').split('--input-format').length > 2)
+    const use = (who, name, args) => new Promise((done, fail) => {
+      const tools = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_SESSION: who.id }, stdio: ['pipe', 'pipe', 'inherit'] })
+      readline.createInterface({ input: tools.stdout }).on('line', (l) => { const m = JSON.parse(l); tools.kill(); done(m.result) })
+      tools.on('error', fail)
+      tools.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: name ? 'tools/call' : 'tools/list', params: { name, arguments: args } }) + '\n')
+    })
+
+    const send = async message => {
+      assert.equal((await use(sender, 'send_message', { to: receiver.id, message })).isError, false)
+      const expected = `[Message from "Private sender", a Claude chat in shellBay, working in ${home}]\n\n${message}\n\n[To answer, use shellBay's send_message tool with to: "Private sender".]`
+      await until('original message delivered', () => fs.readFileSync(log, 'utf8').includes('SAID ' + JSON.stringify(expected)))
+    }
+    const report = () => p.eval(`return await bay.ask('aal-shadow',{id:${q(receiver.id)}})`)
+    assert.equal((await report()).live, true)
+    await p.eval(`await bay.ask('aal-shadow',{id:${q(receiver.id)}, live:false})`)
+    // Leave room for pause/resume and live checks.
+    await p.eval("await bay.ask('group-limit',{limit:20})")
+    for (const message of ['Private body one', 'Private body two', 'Check canvas size', 'Compare revision 138',
+      'Review the shadows', 'Check colour separation', 'Compare brush texture', 'Verify fruit highlights',
+      'Confirm ribbon detail', 'Report any regressions']) await send(message)
+    await until('ten observations', async () => (await report()).today?.count === 10, 30000)
+    const {today, windows} = await report()
+    assert.equal(today.shorter, 9)
+    assert.equal(today.delivered, 0)
+    assert.equal(today.failures, 0)
+    assert.equal(windows.length, 2)
+    console.log('AAL test deliveries', today.count, 'original', today.original, 'simulated', today.proposed)
+    assert.ok(today.original > today.proposed)
+    assert.ok(windows.some(w => w.name === 'five_hour' && w.last === 29))
+    assert.ok(windows.some(w => w.name === 'seven_day' && w.last === 12))
+    await p.eval(`document.querySelector('[data-session=${q(receiver.id)}]').click()`)
+    await until('the Usage tab', () => p.eval(`return [...document.querySelectorAll('aside.files .views button')].some(b=>b.innerText.trim()==='Usage')`))
+    await p.eval(`[...document.querySelectorAll('aside.files .views button')].find(b=>b.innerText.trim()==='Usage').click()`)
+    const panel = () => p.eval("return document.querySelector('.aal-shadow')?.innerText || ''")
+    await until('side by side counts', async () => /9 of 10 deliveries/.test(await panel()))
+    await p.eval("document.querySelector('.aal-shadow').scrollIntoView({block:'start'})")
+    await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'aal-usage-preview.png'))
+    await p.eval("document.querySelector('.aal-shadow button:last-child').click()")
+    await until('paused', async () => /Resume tracking/.test(await panel()))
+    await send('Private body three')
+    await p.eval("document.querySelector('.aal-shadow button:last-child').click()")
+    await until('resumed', async () => /Pause tracking/.test(await panel()))
+    await send('Private body four')
+    await until('eleven observations', async () => (await report()).today?.count === 11)
+    assert.equal((await report()).today.shorter, 9, 'a pause clears the comparison context')
+    const file = () => fs.readFileSync(path.join(home, 'aal-shadow.json'), 'utf8')
+    await until('persisted', () => JSON.parse(file()).profiles[0].days[0].count === 11)
+    await p.eval("document.querySelector('.aal-shadow button').click()")
+    await until('live mode', async () => (await report()).live && /Use shadow mode/.test(await panel()))
+    const description = async () => (await use(sender)).tools.find(t => t.name === 'send_message').description
+    const original = await description()
+    assert.equal((await report()).direct, false)
+    await until('concise handoffs available', () => p.eval("return !!document.querySelector('.aal-shadow input:enabled')"))
+    await p.eval("document.querySelector('.aal-shadow input').click()")
+    await until('concise handoffs persisted', () => JSON.parse(file()).direct)
+    assert.match(await description(), /Copy IDs, paths and commands verbatim/)
+    const change = settings => p.eval(`await bay.ask('aal-shadow',{id:${q(receiver.id)},...${q(settings)}})`)
+    await change({paused:true})
+    await until('paused persisted', () => JSON.parse(file()).paused)
+    assert.equal(await description(), original)
+    await change({paused:false, live:false})
+    await until('shadow persisted', () => JSON.parse(file()).shadow_only)
+    assert.equal(await description(), original)
+    await change({live:true})
+    await until('live again', () => !JSON.parse(file()).shadow_only)
+    assert.match(await description(), /Copy IDs/)
+    const label = 'Painting regression review for baseline revision'
+    const rows = Array.from({length:8}, (_,i) => label + ': study ' + i).join('\n')
+    await send(label + ': first observation')
+    assert.equal((await use(sender, 'send_message', { to: receiver.id, message: rows })).isError, false)
+    const received = () => fs.readFileSync(log, 'utf8').split('\n').filter(l => l.startsWith('SAID '))
+    await until('learned field sent to the actual engine input', () => received().some(l => l.includes('[AAL field X = ')))
+    const compact = JSON.parse(received().find(l => l.includes('[AAL field X = ')).slice(5))
+    assert.ok(compact.includes('[AAL field X = ' + label + ']\n' + rows.replaceAll(label + ': ', 'X: ')))
+    assert.ok(compact.endsWith('[send_message to sender by name]'))
+    await until('live delivery recorded', async () => (await report()).today?.delivered === 1)
+    const live = (await report()).today
+    assert.equal(live.learned, 1)
+    assert.ok(live.saved > 0)
+    console.log('Live AAL tokens avoided', live.saved)
+    await until('new wording', async () => /Estimated tokens with AAL/.test(await panel()) && /1 of 13 deliveries/.test(await panel()))
+    await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'aal-live.png'))
+    assert.doesNotMatch(file(), /Private|shellbay-test-|Painting regression|study /)
+
+    const other = await p.eval(`return await bay.ask('create',{command:${q(codex)},cwd:${q(home)}})`)
+    const incoming = () => fs.readFileSync(log, 'utf8').split('\n').flatMap(line => {
+      try { const req = JSON.parse(line); return req.method === 'turn/start' ? [req.params.input[0].text] : [] }
+      catch { return [] }
+    })
+    for (const text of ['first note', 'second note']) {
+      assert.equal((await use(sender, 'send_message', { to: other.id, message: text })).isError, false)
+      await until('Codex received ' + text, () => incoming().some(t => t.includes(text)))
+    }
+    assert.match(incoming()[0], /To answer, use shellBay/)
+    assert.ok(incoming()[1].endsWith('second note\n\n[send_message to sender by name]'))
+    // A pasted copy looks exactly like an agent message, but comes through say.
+    const pasted = incoming()[0].replace('first note', 'user paste')
+    await p.eval(`await bay.say(${q(other.id)},${q(pasted)})`)
+    await until('user input stays verbatim', () => incoming().includes(pasted))
+  } finally { app.killTree(); await endKeeper(home) }
+})

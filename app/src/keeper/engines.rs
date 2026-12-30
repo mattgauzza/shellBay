@@ -131,6 +131,8 @@ impl Keeper {
     fn engine_ask(&mut self, id: &str, a: Ask) {
         let Some(l) = self.engines.get_mut(id) else { return };
         if !l.talk.ready() { return l.queued.push(a) }
+        let run = l.run;
+        if let Ask::Say(t) = &a && let Some(s) = self.session(id) { self.shadow.message(s, run, t) }
         // a message that begins a turn names the chat and makes it one that can be continued, also the first one it was started with
         if let Ask::Say(t) = &a && self.session(id).is_some_and(|s| s.status != Status::Working) {
             // one another chat sent is named by its words, without what shellBay put around them

@@ -80,7 +80,7 @@ impl Codex {
                     lines.push(self.request(Sent::Profiles, "permissionProfile/list", json!({})));
                     let model = (!self.model.is_empty()).then(|| self.model.clone());
                     lines.push(match self.chat.clone() {
-                        Some(id) => self.request(Sent::Thread, "thread/resume", json!({ "threadId": id, "model": model })),
+                        Some(id) => self.request(Sent::Thread, "thread/resume", json!({ "threadId": id, "cwd": self.cwd, "model": model })),
                         None => self.request(Sent::Thread, "thread/start", json!({ "cwd": self.cwd, "model": model })),
                     });
                 }
@@ -224,6 +224,7 @@ mod tests {
         old.opening();
         let l = old.heard(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#).1;
         assert_eq!(method(&l[3]), "thread/resume");
+        assert!(l[3].contains(r#""cwd":"C:\\w""#));
         assert!(l[3].contains(r#""threadId":"01a2""#) && l[3].contains("gpt-6.3-astra"));
     }
     #[test]

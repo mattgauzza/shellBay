@@ -20,8 +20,9 @@ const FIRST: Box2 = Box2 { x: 0, y: 0, width: 1024, height: 768 };
 const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
 const OWN_PAGES: [&str; 4] = ["chrome", "edge", "devtools", "chrome-extension"];
 
+/// A web page. chat is the chat it belongs to, whose side panel shows it; by_agent says its agent opened it, not the person.
 #[derive(Clone)]
-struct Tab { id: TabId, label: String, parent: String, hwnd: isize, title: String, url: String, loading: bool }
+struct Tab { id: TabId, chat: Option<String>, by_agent: bool, label: String, parent: String, hwnd: isize, title: String, url: String, loading: bool }
 
 struct Browser {
     app: AppHandle,
@@ -36,6 +37,8 @@ struct Browser {
     panel: Mutex<Option<String>>,
     /// The chat whose side panel shows the browser, whose tabs come forward.
     looking: Mutex<Option<String>>,
+    /// The tab each chat last had in front, which comes back when the person looks at that chat again.
+    fronts: Mutex<HashMap<String, TabId>>,
     download: Mutex<Option<(String, String)>>,
     /// A picture of the showing tab, shown in its place while a menu or dialog lies over it.
     still: Mutex<Option<String>>,
@@ -50,7 +53,7 @@ static BROWSER: OnceLock<Arc<Browser>> = OnceLock::new();
 /// Starts the browser in this window process: its pipe, and telling the keeper it is the browser, again each time the keeper comes back.
 /// tell sends a state to every window; names gives a chat's title.
 pub fn start(app: &AppHandle, home: &Path, tell: impl Fn(Value) + Send + Sync + 'static, names: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
-    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), popped: Mutex::default(), panel: Mutex::default(), download: Mutex::default(), still: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
+    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), fronts: Mutex::default(), popped: Mutex::default(), panel: Mutex::default(), download: Mutex::default(), still: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
     if BROWSER.set(b.clone()).is_err() { return }
     let home = home.to_owned();
     tauri::async_runtime::spawn(async move {
@@ -99,7 +102,7 @@ async fn keep_keeper(home: PathBuf, pipe: String, b: Arc<Browser>) {
 }
 
 /// The browser's tabs and what shows, for the side panel. Sent to every window on each change.
-pub fn state() -> Value { BROWSER.get().map_or_else(|| json!({ "t": "browser", "tabs": [], "showing": null, "shown": false, "download": null, "still": null, "popped": false, "search": search(), "window": null }), |b| b.state()) }
+pub fn state() -> Value { BROWSER.get().map_or_else(|| json!({ "t": "browser", "tabs": [], "showing": null, "shown": false, "download": null, "still": null, "popped": false, "search": search(), "window": null, "looking": null }), |b| b.state()) }
 
 /// The browser popped out into this window. Only it shows the tabs until it closes.
 pub fn popped_into(label: &str) { if let Some(b) = BROWSER.get() { *b.popped.lock().unwrap() = Some(label.to_owned()); b.changed() } }
@@ -150,7 +153,17 @@ pub fn place(window: &WebviewWindow, at: Option<Box2>) {
     if back { b.changed() }
 }
 
-/// What the person does in the browser's bar: "new" [address], "show" id, "close" id, "go" address, "back", "forward", "reload",
+/// The keeper forgot a chat, so the web pages that were its own close, but for one another chat's agent uses.
+pub fn forgotten(chat: &str) {
+    let Some(b) = BROWSER.get() else { return };
+    b.commands.forget(chat);
+    b.fronts.lock().unwrap().remove(chat);
+    let own: Vec<TabId> = b.tabs.lock().unwrap().iter().filter(|t| t.chat.as_deref() == Some(chat)).map(|t| t.id).collect();
+    for id in own.into_iter().filter(|id| b.commands.users(*id).is_empty()) { b.close(id) }
+    b.changed();
+}
+
+/// What the person does in the browser's bar: "new" [address] for the chat on screen, "new-for" chat, "show" id, "close" id, "go" address, "back", "forward", "reload",
 /// "stop-agent" id, "show-download", "look" chat, "still". Must not be called on the main thread.
 pub fn act(window: &WebviewWindow, what: &str, arg: &str) {
     let Some(b) = BROWSER.get().cloned() else { return };
@@ -159,12 +172,13 @@ pub fn act(window: &WebviewWindow, what: &str, arg: &str) {
     let showing = *b.showing.lock().unwrap();
     let web = |t: Option<TabId>| t.and_then(|t| b.tab(t)).and_then(|t| b.app.get_webview_window(&t.label));
     match what {
-        "new" => { if let Ok(t) = b.make(if arg.is_empty() { "about:blank" } else { arg }, None) { b.show(t) } }
+        "new" => { let chat = b.looking.lock().unwrap().clone(); if let Ok(t) = b.make(if arg.is_empty() { "about:blank" } else { arg }, chat.as_deref(), false) { b.show(t) } }
+        "new-for" => { *b.looking.lock().unwrap() = Some(arg.to_owned()).filter(|a| !a.is_empty()); if let Ok(t) = b.make("about:blank", Some(arg).filter(|a| !a.is_empty()), false) { b.show(t) } }
         "show" => if let Some(t) = id { b.show(t) },
         "close" => if let Some(t) = id { b.close(t) },
         "go" => match (web(showing), Url::parse(arg)) {
             (Some(w), Ok(u)) => { let _ = w.navigate(u); }
-            (None, Ok(_)) => { if let Ok(t) = b.make(arg, None) { b.show(t) } }
+            (None, Ok(_)) => { let chat = b.looking.lock().unwrap().clone(); if let Ok(t) = b.make(arg, chat.as_deref(), false) { b.show(t) } }
             _ => {}
         },
         "back" => if let Some(w) = web(showing) { let _ = w.eval("history.back()"); },
@@ -172,7 +186,7 @@ pub fn act(window: &WebviewWindow, what: &str, arg: &str) {
         "reload" => if let Some(w) = web(showing) { let _ = w.reload(); },
         "stop-agent" => if let Some(t) = id { b.commands.stop(t) },
         "show-download" => if let Some((_, path)) = b.download.lock().unwrap().clone() { let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{path}")).spawn(); },
-        "look" => { *b.looking.lock().unwrap() = Some(arg.to_owned()).filter(|a| !a.is_empty()); b.focus(arg) }
+        "look" => { *b.looking.lock().unwrap() = Some(arg.to_owned()).filter(|a| !a.is_empty()); b.look() }
         // a picture of the showing tab, which keeps painting off to the side while a menu lies over its place
         "still" => if let Some(t) = showing {
             let shot = tauri::async_runtime::block_on(b.cdp(t, "Page.captureScreenshot", json!({ "format": "jpeg", "quality": 80 })));
@@ -188,11 +202,11 @@ impl Browser {
         let tabs: Vec<Value> = self.tabs.lock().unwrap().iter().map(|t| {
             let agent = self.commands.user_of(t.id).map(|c| (self.names)(&c).unwrap_or(c));
             let icon = Url::parse(&t.url).ok().filter(|u| u.scheme().starts_with("http")).map(|u| format!("{}/favicon.ico", u.origin().ascii_serialization())).unwrap_or_default();
-            json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icon, "loading": t.loading, "agent": agent, "stopped": self.commands.is_stopped(t.id) })
+            json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icon, "loading": t.loading, "agent": agent, "stopped": self.commands.is_stopped(t.id), "chats": self.chats_of(t), "byAgent": t.by_agent })
         }).collect();
         let download = self.download.lock().unwrap().clone().map(|(name, path)| json!({ "name": name, "path": path }));
         let showing = *self.showing.lock().unwrap();
-        json!({ "t": "browser", "tabs": tabs, "showing": showing, "shown": showing.is_some() && self.at.lock().unwrap().1.is_some(), "download": download, "still": self.still.lock().unwrap().clone(), "popped": self.popped.lock().unwrap().is_some(), "search": search(), "window": self.holder() })
+        json!({ "t": "browser", "tabs": tabs, "showing": showing, "shown": showing.is_some() && self.at.lock().unwrap().1.is_some(), "download": download, "still": self.still.lock().unwrap().clone(), "popped": self.popped.lock().unwrap().is_some(), "search": search(), "window": self.holder(), "looking": self.looking.lock().unwrap().clone() })
     }
     fn changed(&self) { (self.tell)(self.state()) }
     fn tab(&self, id: TabId) -> Option<Tab> {
@@ -218,8 +232,8 @@ impl Browser {
         let parent = unsafe { GetParent(hwnd as HWND) } as isize;
         self.windows().into_iter().find(|w| w.hwnd().is_ok_and(|h| h.0 as isize == parent)).map(|w| w.label().to_owned())
     }
-    /// A new tab loading url. chat is the chat it was opened for, if any. Must not be called on the main thread.
-    fn make(self: &Arc<Self>, url: &str, chat: Option<&str>) -> Result<TabId, String> {
+    /// A new tab loading url, out of sight until show. chat is the chat it belongs to, if any. Must not be called on the main thread.
+    fn make(self: &Arc<Self>, url: &str, chat: Option<&str>, by_agent: bool) -> Result<TabId, String> {
         let parent = self.parent().ok_or(crate::keeper::BROWSER_CLOSED)?;
         let url = Url::parse(url).map_err(|_| format!("\"{url}\" is not a web address."))?;
         let id = self.next.fetch_add(1, Relaxed);
@@ -233,8 +247,10 @@ impl Browser {
                 if features.size().is_some() || features.position().is_some() { return NewWindowResponse::Allow }
                 let b = b1.clone();
                 std::thread::spawn(move || {
-                    let from = *b.showing.lock().unwrap();
-                    if let Ok(t) = b.make(u.as_str(), None) { if new_tab_shows(id, from) { b.show(t) } b.changed() }
+                    // it belongs to the chat of the page it came from
+                    let chat = b.tab(id).and_then(|t| t.chat);
+                    let from = match &chat { Some(c) => b.fronts.lock().unwrap().get(c).copied(), None => *b.showing.lock().unwrap() };
+                    if let Ok(t) = b.make(u.as_str(), chat.as_deref(), false) { if new_tab_shows(id, from) { b.show(t) } b.changed() }
                 });
                 NewWindowResponse::Deny
             })
@@ -256,17 +272,36 @@ impl Browser {
             })
             .build().map_err(|e| e.to_string())?;
         let hwnd = w.hwnd().map_err(|e| e.to_string())?.0 as isize;
-        self.tabs.lock().unwrap().push(Tab { id, label, parent: parent.label().to_owned(), hwnd, title: url.to_string(), url: url.to_string(), loading: true });
-        let looking = self.looking.lock().unwrap().clone();
-        let nothing = self.showing.lock().unwrap().and_then(|s| self.tab(s)).is_none();
-        // the person's view stays theirs: a chat's tab comes forward only for the chat they look at, or when nothing shows
-        if nothing || (chat.is_some() && chat.map(str::to_owned) == looking) { *self.showing.lock().unwrap() = Some(id) }
+        self.tabs.lock().unwrap().push(Tab { id, chat: chat.map(str::to_owned), by_agent, label, parent: parent.label().to_owned(), hwnd, title: url.to_string(), url: url.to_string(), loading: true });
         self.lay();
         self.changed();
         Ok(id)
     }
     fn edit(&self, label: &str, f: impl FnOnce(&mut Tab)) { if let Some(t) = self.tabs.lock().unwrap().iter_mut().find(|t| t.label == label) { f(t) } }
-    fn show(&self, id: TabId) { if self.tab(id).is_some() { *self.showing.lock().unwrap() = Some(id); self.lay() } }
+    /// The chats whose side panel shows a tab: the one it belongs to, and any whose agent uses it.
+    fn chats_of(&self, t: &Tab) -> Vec<String> {
+        let mut all: Vec<String> = t.chat.iter().cloned().collect();
+        for c in self.commands.users(t.id) { if !all.contains(&c) { all.push(c) } }
+        all
+    }
+    /// Puts a tab in front for its chats. The person's view stays theirs: it changes only when they look at one of those chats.
+    fn show(&self, id: TabId) {
+        let Some(t) = self.tab(id) else { return };
+        let chats = self.chats_of(&t);
+        { let mut fronts = self.fronts.lock().unwrap(); for c in &chats { fronts.insert(c.clone(), id); } }
+        let looking = self.looking.lock().unwrap().clone();
+        if in_view(&chats, looking.as_deref()) { *self.showing.lock().unwrap() = Some(id) }
+        self.lay();
+    }
+    /// Shows the tab of the chat the person looks at, or none when that chat has none.
+    fn look(&self) {
+        let looking = self.looking.lock().unwrap().clone();
+        let tabs: Vec<Tab> = self.tabs.lock().unwrap().clone();
+        let all: Vec<(TabId, Vec<String>)> = tabs.iter().map(|t| (t.id, self.chats_of(t))).collect();
+        let wanted = looking.as_deref().map_or([None, None], |c| [self.fronts.lock().unwrap().get(c).copied(), self.commands.tab_for(c)]);
+        *self.showing.lock().unwrap() = front(&all, wanted, looking.as_deref());
+        self.lay();
+    }
     fn focus(&self, chat: &str) {
         if let Some(t) = self.commands.tab_for(chat) { self.show(t) }
     }
@@ -274,10 +309,9 @@ impl Browser {
         let Some(t) = self.tab(id) else { return };
         self.tabs.lock().unwrap().retain(|x| x.id != id);
         if let Some(w) = self.app.get_webview_window(&t.label) { let _ = w.destroy(); }
-        let mut showing = self.showing.lock().unwrap();
-        if *showing == Some(id) { *showing = self.tabs.lock().unwrap().last().map(|t| t.id) }
-        drop(showing);
-        self.lay();
+        self.fronts.lock().unwrap().retain(|_, t| *t != id);
+        let showed = *self.showing.lock().unwrap() == Some(id);
+        if showed { self.look() } else { self.lay() }
     }
     /// The showing tab over its place; every other tab, and the showing one while the panel is hidden, off to the side where it keeps painting.
     /// The tabs belong to the main thread, and moving one from another thread waits for it; so no lock is held while they move,
@@ -305,7 +339,7 @@ impl Tabs for Browser {
     fn create<'a>(&'a self, url: &'a str, chat: &'a str) -> Fut<'a, Result<TabId, String>> {
         Box::pin(async move {
             let (b, url, chat) = (BROWSER.get().cloned().ok_or("The browser isn't ready.")?, url.to_owned(), chat.to_owned());
-            tokio::task::spawn_blocking(move || b.make(&url, Some(&chat))).await.map_err(|e| e.to_string())?
+            tokio::task::spawn_blocking(move || { let t = b.make(&url, Some(&chat), true)?; b.show(t); b.changed(); Ok(t) }).await.map_err(|e| e.to_string())?
         })
     }
     fn cdp<'a>(&'a self, tab: TabId, method: &'a str, params: Value) -> Fut<'a, Result<Value, String>> {
@@ -345,8 +379,14 @@ impl Tabs for Browser {
 /// Whether a window placing the browser takes the tabs: when it shows them, or when they are its own or no window's.
 /// A window hiding its Browser tab leaves them with another window showing them.
 fn takes(this: &str, holder: Option<&str>, at: Option<Box2>) -> bool { at.is_some() || holder.is_none_or(|h| h == this) }
-/// Whether a tab a link opened comes forward: only when the tab it came from is the one showing, so a chat in the background
-/// doesn't take the view away.
+/// Whether a side panel looking at this chat shows a tab of these chats. A tab of no chat shows in all of them, so none is ever lost.
+fn in_view(chats: &[String], looking: Option<&str>) -> bool { chats.is_empty() || looking.is_none_or(|l| chats.iter().any(|c| c == l)) }
+/// The tab in front for a chat: the first of these it can show, or else its newest.
+fn front(tabs: &[(TabId, Vec<String>)], wanted: [Option<TabId>; 2], looking: Option<&str>) -> Option<TabId> {
+    let mine = |id: &TabId| tabs.iter().any(|(t, chats)| t == id && in_view(chats, looking));
+    wanted.into_iter().flatten().find(mine).or_else(|| tabs.iter().rev().map(|t| t.0).find(mine))
+}
+/// Whether a tab a link opened comes forward: only when the tab it came from is the one its chat has in front.
 fn new_tab_shows(opener: TabId, showing: Option<TabId>) -> bool { showing.is_none_or(|s| s == opener) }
 
 #[cfg(test)]
@@ -363,6 +403,18 @@ mod tests {
         assert!(takes("w2", Some("main"), SOME), "w2 shows the Browser tab, so the tabs come to it");
         assert!(takes("main", Some("main"), None), "the window holding them hides them");
         assert!(takes("w2", None, None), "nothing holds them yet");
+    }
+
+    #[test]
+    fn a_chat_shows_its_own_tabs_and_never_anothers() {
+        let of = |c: &[&str]| c.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let tabs = [(1, of(&["a"])), (2, of(&["b"])), (3, of(&["a"])), (4, of(&["c", "b"]))];
+        assert_eq!(front(&tabs, [Some(1), Some(3)], Some("a")), Some(1), "the one it had in front");
+        assert_eq!(front(&tabs, [Some(9), Some(1)], Some("a")), Some(1), "that one closed, so the one its agent uses");
+        assert_eq!(front(&tabs, [Some(2), None], Some("a")), Some(3), "never another chat's; its newest");
+        assert_eq!(front(&tabs, [None, None], Some("b")), Some(4), "one its agent took from another chat");
+        assert_eq!(front(&tabs, [None, None], Some("d")), None, "a chat with no pages shows none");
+        assert_eq!(front(&[(5, vec![])], [None, None], Some("d")), Some(5), "a page of no chat isn't lost");
     }
 
     #[test]

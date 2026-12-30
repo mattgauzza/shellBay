@@ -55,7 +55,10 @@ fn heard(m: &Value) -> Option<(String, String)> {
 
 /// A message another chat sent through shellBay: who sent it, and its words without what shellBay put around them.
 pub fn letter(text: &str) -> Option<(String, String)> {
+    let expanded = super::aal::expand(text);
+    let text = expanded.as_deref().unwrap_or(text);
     let (name, rest) = text.trim().strip_prefix("[Message from \"")?.split_once('"')?;
+    let name = super::aal::sender(text).unwrap_or(name);
     let (_, body) = rest.split_once("]\n\n")?;
     let body = body.rsplit_once("\n\n[To answer, use shellBay").map_or(body, |b| b.0);
     Some((name.into(), body.trim().chars().take(MOST_TEXT).collect()))

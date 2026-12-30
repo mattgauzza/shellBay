@@ -27,6 +27,7 @@ impl Keeper {
     /// The folder a request needs, and the chat another terminal has to let go of.
     fn needs(&self, m: &Value) -> Option<(String, Option<String>)> {
         let (s, command) = match text(m, "t") {
+            "switch-project" => return Some((text(m, "cwd").to_owned(), None)),
             "create" | "task" if !m["server"].is_string() => {
                 let agent = agent_of(text(m, "command"));
                 (m["chatId"].as_str().and_then(|c| self.sessions.iter().find(|x| agent.chats() && x.agent == agent && x.chat_id.as_deref() == Some(c))), text(m, "command"))
@@ -66,6 +67,13 @@ impl Keeper {
         }
         if let Some(a) = self.browser_act(peer, what, m) { return a }
         match what {
+            "aal-shadow" => {
+                let Some(s) = self.session(&id) else { return refuse("There is no such session") };
+                let s = s.clone();
+                let mut report = self.shadow.summary(s.agent, s.account.clone(), m["paused"].as_bool(), m["live"].as_bool(), m["direct"].as_bool(), m["adaptive"].as_bool());
+                if !report.is_null() { report["vocabulary"] = self.vocabulary.report(&s, self.shadow.adaptive()); }
+                return if report.is_null() { refuse("Shadow tracking is unavailable") } else { Ok(report) }
+            }
             "quit" => { self.quit(); return Ok(Value::Null) }
             // a newer version takes over once nothing would be cut off
             "retire" => { let free = self.live.is_empty() && self.engines.is_empty() && self.starting.is_empty() && !self.tunnels.would_stay_off(); if free { self.quit() } return Ok(json!(free)) }
@@ -129,7 +137,7 @@ impl Keeper {
             // what a session's screen shows now, for a window that does not show it, so a message can wait for it there too
             "screen" => { self.flush(); return Ok(self.live.get_mut(&id).map_or(Value::Null, |l| l.screen.read())) }
             "resize" => { self.resize(&id, m); return Ok(Value::Null) }
-            "reopen" | "close" | "undo" | "rename" | "move" | "leave" | "seen" | "forget" | "attach" | "mode" => {}
+            "switch-project" | "reopen" | "close" | "undo" | "rename" | "move" | "leave" | "seen" | "forget" | "attach" | "mode" => {}
             _ => return refuse(&format!("The keeper does not know \"{}\"", clean_line(what, 40))),
         }
         let Some(s) = self.session(&id).cloned() else { return refuse("That session is no longer here") };
@@ -161,6 +169,21 @@ impl Keeper {
             // it will not be opened again together with the others
             "leave" => self.change(&id, true, |s| s.interrupted = false),
             "seen" => self.signal(&id, Signal::Seen, now()),
+            "switch-project" => {
+                if !s.open || s.remote.is_some() || !s.agent.chats() { return refuse("Choose an open local chat") }
+                if self.starting.contains_key(&id) || self.engines.get(&id).is_some_and(|l| !l.queued.is_empty())
+                    || !matches!(s.status, Status::Idle | Status::Done) || s.resumes_at.is_some() || s.weak {
+                    return refuse("Wait until the chat is idle before switching projects")
+                }
+                if s.started && s.chat_id.is_none() { return refuse("This chat has no ID to resume yet") }
+                let Place { cwd, project, root } = self.place(text(m, "cwd"))?;
+                if cwd.eq_ignore_ascii_case(&s.cwd) { return self.shown(&id) }
+                self.end_engine(&id);
+                if let Some(l) = self.live.remove(&id) { l.pty.kill(); self.reports.forget(&id) }
+                self.change(&id, true, |s| { s.cwd = cwd; s.project = project; s.project_root = root });
+                self.start(&id, size(m), s.started);
+                return self.shown(&id)
+            }
             "mode" => return self.mode(&id, m["engine"] == true, size(m)),
             "forget" => {
                 self.end_restored(&id);

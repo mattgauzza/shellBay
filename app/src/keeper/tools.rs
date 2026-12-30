@@ -39,9 +39,13 @@ fn all_tools() -> Value {
     all
 }
 /// The tools a chat is given: those of the groups that are on, without shellBay's own labels.
-fn tools(off: &[String]) -> Value {
+fn tools(off: &[String], direct: bool) -> Value {
     Value::Array(all_tools().as_array().into_iter().flatten().filter(|t| !off.iter().any(|g| t["group"] == g.as_str()))
-        .map(|t| { let mut t = t.clone(); if let Some(o) = t.as_object_mut() { o.remove("group"); } t }).collect())
+        .map(|t| { let mut t = t.clone(); if let Some(o) = t.as_object_mut() { o.remove("group"); }
+            if direct && t["name"] == "send_message" {
+                t["description"] = json!("Send to a chat by list_chats name or to group. Busy chats receive it when done. Recipients can reply with this tool. Use short self-contained fragments. Copy IDs, paths and commands verbatim (R139 stays R139). Keep facts, conditions, uncertainty and actions. Skip filler.");
+            }
+            t }).collect())
 }
 fn group_of(tool: &str) -> Option<(&'static str, &'static str, &'static str)> {
     let all = all_tools();
@@ -133,7 +137,7 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
         "send_message" => {
             let r = ask("tell", json!({ "from": from, "to": a["to"], "text": a["message"] })).await?;
             let to = r["to"].as_str().unwrap_or("");
-            Ok(if r["held"] == true { format!("Held for {to}: your group has sent {} messages without the person you work for. It goes when they write to one of you.", r["limit"]) } else { format!("Sent to {to}. An answer arrives in this chat as a message.{}", r["missed"].as_str().filter(|m| !m.is_empty()).map(|m| format!(" {m} could not take it now.")).unwrap_or_default()) })
+            Ok(if r["held"] == true { format!("Held for {to}: your group has sent {} messages without the person you work for. It goes when they write to one of you.", r["limit"]) } else { format!("Sent to {to}. An answer arrives in this chat as a message.{}", r["missed"].as_str().filter(|m| !m.is_empty()).map(|m| format!(" {m} could not take it now.")).unwrap_or_default()) + r["hint"].as_str().unwrap_or("") })
         }
         "open_terminal" => {
             let r = ask("open-terminal", json!({ "from": from, "command": a["command"], "name": a["name"], "folder": a["folder"] })).await?;
@@ -292,7 +296,7 @@ fn answer(rt: &tokio::runtime::Runtime, from: &str, m: &Value, off: &[String]) -
     let browser_on = !off.iter().any(|g| g == "browser");
     let result = match m["method"].as_str().unwrap_or("") {
         "initialize" => json!({ "protocolVersion": m["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} }, "serverInfo": { "name": "shellbay", "version": env!("CARGO_PKG_VERSION") } }),
-        "tools/list" => json!({ "tools": tools(off) }),
+        "tools/list" => json!({ "tools": tools(off, !from.is_empty() && super::shadow::direct_enabled(&home())) }),
         "tools/call" => {
             let name = m["params"]["name"].as_str().unwrap_or("");
             let said = |t: String| json!([{ "type": "text", "text": t }]);
@@ -310,6 +314,18 @@ fn answer(rt: &tokio::runtime::Runtime, from: &str, m: &Value, off: &[String]) -
         other => return Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("No method {other}") } })),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+#[test]
+fn direct_changes_only_the_send_description() {
+    let mut direct = tools(&[], true);
+    let ordinary = tools(&[], false);
+    let i = ordinary.as_array().unwrap().iter().position(|t| t["name"] == "send_message").unwrap();
+    assert!(direct[i]["description"].as_str().unwrap().contains("verbatim"));
+    assert_ne!(direct[i], ordinary[i]);
+    direct[i]["description"] = ordinary[i]["description"].clone();
+    assert_eq!(direct, ordinary);
+    assert_eq!(tools(&["chats".into()], true), tools(&["chats".into()], false));
 }
 
 pub fn run() {

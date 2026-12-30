@@ -1,3 +1,4 @@
+pub mod aal;
 pub mod activity;
 pub mod asked;
 pub mod home;

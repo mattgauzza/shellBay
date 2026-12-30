@@ -157,7 +157,7 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit', 'browser-allow', 'browser-focus', 'browser-panel'] as const
+export const ASKS = ['aal-shadow', 'switch-project', 'create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit', 'browser-allow', 'browser-focus', 'browser-panel'] as const
 /** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]
@@ -199,7 +199,7 @@ export type Bay = {
   browserPlace(x: number, y: number, width: number, height: number, show: boolean): void
   browserPopOut(): Promise<BrowserState>
   browserBack(): Promise<BrowserState>
-  /** What the person does in the browser: new [address], show id, close id, go address, back, forward, reload, stop-agent id, show-download, look chat. */
+  /** What the person does in the browser: new [address], new-for chat, show id, close id, go address, back, forward, reload, stop-agent id, show-download, look chat. */
   browserAct(what: string, arg?: string): void
   shellStop(key: string): Promise<boolean>
   /** The web address of a port. Null when nothing answers there. */
@@ -322,8 +322,8 @@ export type Bay = {
 export type AgentUpdate = { agent: string; package: string; version: string; latest: string | null; busy: boolean }
 
 /** What the Browser tab shows. no-extension: Chrome opened, but shellBay's extension is not on in that profile. */
-export type BrowserTab = { id: number; title: string; url: string; icon: string; loading: boolean; /** The chat using it, by its title. */ agent: string | null; /** The person stopped agents using it until the chat's turn ends. */ stopped: boolean }
-export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; /** The showing tab is over its place, not out of sight. */ shown: boolean; download: { name: string; path: string } | null; /** A picture of the showing tab, while a menu lies over its place. */ still: string | null; popped: boolean; /** The shellBay window holding the tabs, by its label. */ window: string | null; /** Where words that aren't an address are searched, ending where the words go. */ search: string }
+export type BrowserTab = { id: number; title: string; url: string; icon: string; loading: boolean; /** The chat using it, by its title. */ agent: string | null; /** The person stopped agents using it until the chat's turn ends. */ stopped: boolean; /** The chats whose side panel shows it, by id: the one it belongs to, and any whose agent uses it. None: every chat shows it. */ chats: string[]; /** An agent opened it. */ byAgent: boolean }
+export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; /** The showing tab is over its place, not out of sight. */ shown: boolean; download: { name: string; path: string } | null; /** A picture of the showing tab, while a menu lies over its place. */ still: string | null; popped: boolean; /** The shellBay window holding the tabs, by its label. */ window: string | null; /** The chat whose tabs show, by its id. */ looking: string | null; /** Where words that aren't an address are searched, ending where the words go. */ search: string }
 /** A group of shellBay's own tools: its key, title, what it lets an agent do, its tools, and whether chats are given it. */
 export type OwnTools = { key: string; title: string; what: string; tools: string[]; on: boolean }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }
