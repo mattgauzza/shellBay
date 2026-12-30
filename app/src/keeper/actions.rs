@@ -145,9 +145,12 @@ impl Keeper {
             "chats" => return self.chats(text(m, "from")),
             "open-terminal" => return self.open_terminal(m),
             "read-terminal" => return self.read_terminal(m),
+            "type-in-terminal" => return self.type_in_terminal(m),
+            "restart-terminal" => return self.restart_terminal(m),
+            "stop-terminal" => return self.stop_terminal(m),
             "leave-group" => return self.leave_group(text(m, "from")),
             // the folder of the chat asking, where its artifacts are
-            "chat-folder" => return self.session(text(m, "from")).map(|s| json!({ "folder": s.cwd })).ok_or_else(|| Refused("Only a chat that shellBay runs can use these tools".into(), "refused")),
+            "chat-folder" => return self.session(text(m, "from")).map(|s| json!({ "folder": s.cwd, "command": s.command, "account": s.account })).ok_or_else(|| Refused("Only a chat that shellBay runs can use these tools".into(), "refused")),
             "recap" => {
                 let (from, line) = (text(m, "from"), crate::base::text::clean_line(text(m, "text"), 200));
                 if self.session(from).is_none() { return refuse("Only a chat that shellBay runs can use these tools") }

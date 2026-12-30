@@ -6,11 +6,56 @@ use std::collections::HashMap;
 /// What a request of ours was, to read its answer.
 enum Sent { Init, Models, Profiles, Thread, Start, Steer(String), Interrupt, Other }
 
+/// An ask of Codex's the person has not answered yet: its own id, and what its answer needs.
+enum Open {
+    /// To run a command or change a file, and whether it asked the older way.
+    Do(Value, bool),
+    /// To use a tool of an MCP server, and whether it takes "always".
+    Tool(Value, bool),
+    /// For more than its sandbox allows, with what it asked for.
+    More(Value, Value),
+    /// Questions it waits on, each with the name its answer goes under.
+    Questions(Value, Vec<(String, String)>),
+    /// A form of an MCP server: each question, the name of its field, and the field.
+    Form(Value, Vec<(String, String, Value)>),
+    /// Questions it wrote as a message. It goes on when it is told the answers.
+    Written,
+}
+/// shellBay's own tools that start programs, publish, or act later. Codex's sandbox does not hold them, so they are asked about. The others go ahead, as they do for Claude.
+const ASKED_ABOUT: [&str; 6] = ["open_terminal", "type_in_terminal", "restart_terminal", "publish_artifact", "schedule_task", "cancel_scheduled"];
+
+/// The question card's shape, as Claude's questions have it.
+fn card(questions: Vec<Value>) -> Value { json!({ "questions": questions }) }
+fn options(all: Vec<(String, String)>) -> Value { all.into_iter().map(|(label, description)| json!({ "label": label, "description": description })).collect() }
+/// A question for one field of a form, with what can be picked.
+fn of_field(name: &str, f: &Value) -> Value {
+    let words = |k: &str| f[k].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
+    let question = words("description").or_else(|| words("title")).unwrap_or_else(|| name.to_owned());
+    let from = |v: &Value| -> Vec<(String, String)> {
+        v["enum"].as_array().or(v["oneOf"].as_array()).or(v["anyOf"].as_array()).into_iter().flatten().map(|o| (o.as_str().or(o["title"].as_str()).unwrap_or("").to_owned(), String::new())).collect()
+    };
+    let many = f["type"] == "array";
+    let all = if f["type"] == "boolean" { vec![("Yes".into(), String::new()), ("No".into(), String::new())] } else { from(if many { &f["items"] } else { f }) };
+    json!({ "question": question, "header": words("title").unwrap_or_default(), "multiSelect": many, "options": options(all) })
+}
+/// The answer to a field, as its kind of value. None when it cannot be one.
+fn as_field(f: &Value, said: &str) -> Option<Value> {
+    // a choice can be shown by a title that is not its value
+    let value = |v: &Value, t: &str| v["oneOf"].as_array().or(v["anyOf"].as_array()).into_iter().flatten().find(|o| o["title"] == t).map_or_else(|| t.to_owned(), |o| s(&o["const"]));
+    Some(match f["type"].as_str() {
+        Some("boolean") => json!(matches!(said.to_lowercase().as_str(), "yes" | "true" | "y")),
+        Some("integer") => json!(said.trim().parse::<i64>().ok()?),
+        Some("number") => json!(said.trim().parse::<f64>().ok()?),
+        Some("array") => said.split(", ").map(|t| value(&f["items"], t)).collect(),
+        _ => json!(value(f, said)),
+    })
+}
+
 pub struct Codex {
     n: u64, sent: HashMap<u64, Sent>, cwd: String, chat: Option<String>,
     thread: Option<String>, turn: Option<String>,
-    /// Open asks, by the id Codex gave its request, and whether it asked the older way.
-    asks: HashMap<String, (Value, bool)>,
+    /// Open asks, by the id Codex gave its request.
+    asks: HashMap<String, Open>,
     model: String, effort: String, mode: String,
     models: Vec<Choice>, modes: Vec<String>,
     /// The permission mode the person's command starts with, and whether turns must carry the mode (the person chose it, or Codex has another).
@@ -121,7 +166,7 @@ impl Codex {
                 let ask = m["id"].to_string();
                 let method = m["method"].as_str().unwrap_or("");
                 let older = matches!(method, "execCommandApproval" | "applyPatchApproval");
-                self.asks.insert(ask.clone(), (m["id"].clone(), older));
+                self.asks.insert(ask.clone(), Open::Do(m["id"].clone(), older));
                 let command = matches!(method, "item/commandExecution/requestApproval" | "execCommandApproval");
                 let about = match method {
                     "item/commandExecution/requestApproval" => command_of(p),
@@ -130,9 +175,57 @@ impl Codex {
                 };
                 out.push(Event::Ask { ask, tool: if command { "Bash" } else { "Edit" }.into(), about, input: p.clone(), always: true });
             }
+            "item/tool/requestUserInput" if p["questions"].as_array().is_some_and(|q| !q.is_empty()) => {
+                let ask = m["id"].to_string();
+                let all: Vec<&Value> = p["questions"].as_array().into_iter().flatten().collect();
+                self.asks.insert(ask.clone(), Open::Questions(m["id"].clone(), all.iter().map(|q| (s(&q["question"]), s(&q["id"]))).collect()));
+                let shown = all.iter().map(|q| json!({ "question": q["question"], "header": q["header"], "multiSelect": false, "options": options(q["options"].as_array().into_iter().flatten().map(|o| (s(&o["label"]), s(&o["description"]))).collect()) })).collect();
+                out.push(Event::Ask { ask, tool: "AskUserQuestion".into(), about: s(&all[0]["question"]), input: card(shown), always: false });
+            }
+            "mcpServer/elicitation/request" => {
+                let (ask, id) = (m["id"].to_string(), m["id"].clone());
+                let (server, tool) = (s(&p["serverName"]), s(&p["_meta"]["tool_name"]));
+                let fields: Vec<(String, Value)> = p["requestedSchema"]["properties"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())).collect();
+                if p["_meta"]["codex_approval_kind"] == "mcp_tool_call" {
+                    if server == "shellbay" && !ASKED_ABOUT.contains(&tool.as_str()) {
+                        lines.push(json!({ "jsonrpc": "2.0", "id": id, "result": { "action": "accept", "content": {} } }).to_string());
+                    } else {
+                        let always = p["_meta"]["persist"].as_array().is_some_and(|a| a.iter().any(|x| x == "session"));
+                        self.asks.insert(ask.clone(), Open::Tool(id, always));
+                        let given = &p["_meta"]["tool_params"];
+                        let about = if given.as_object().is_some_and(|o| !o.is_empty()) { given.as_object().into_iter().flatten().map(|(k, v)| format!("{k}: {}", v.as_str().map_or_else(|| v.to_string(), str::to_owned))).collect::<Vec<_>>().join("\n") } else { s(&p["message"]) };
+                        out.push(Event::Ask { ask, tool: if tool.is_empty() { server } else { format!("{tool} ({server})") }, about: about.chars().take(2000).collect(), input: given.clone(), always });
+                    }
+                } else if fields.is_empty() {
+                    self.asks.insert(ask.clone(), Open::Tool(id, false));
+                    out.push(Event::Ask { ask, tool: server, about: [s(&p["message"]), s(&p["url"])].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"), input: p.clone(), always: false });
+                } else {
+                    let shown: Vec<Value> = fields.iter().map(|(k, f)| of_field(k, f)).collect();
+                    self.asks.insert(ask.clone(), Open::Form(id, fields.into_iter().zip(&shown).map(|((k, f), q)| (s(&q["question"]), k, f)).collect()));
+                    out.push(Event::Ask { ask, tool: "AskUserQuestion".into(), about: s(&p["message"]), input: card(shown), always: false });
+                }
+            }
+            "item/permissions/requestApproval" => {
+                let ask = m["id"].to_string();
+                self.asks.insert(ask.clone(), Open::More(m["id"].clone(), p["permissions"].clone()));
+                let net = p["permissions"]["network"]["enabled"] == true;
+                let files = &p["permissions"]["fileSystem"];
+                let mut about: Vec<String> = [s(&p["reason"])].into_iter().filter(|t| !t.is_empty()).collect();
+                if net { about.push("Use the network".into()) }
+                if !files.is_null() { about.push(format!("Files: {files}")) }
+                out.push(Event::Ask { ask, tool: "more permissions".into(), about: about.join("\n").chars().take(2000).collect(), input: p.clone(), always: true });
+            }
+            // it can also ask in a message, and then waits in its turn until it is told
+            "item/completed" if p["item"]["type"] == "agentMessage" && p["item"]["questions"].as_array().is_some_and(|q| !q.is_empty()) => {
+                let ask = format!("written {}", s(&p["item"]["id"]));
+                self.asks.insert(ask.clone(), Open::Written);
+                let all: Vec<Value> = p["item"]["questions"].as_array().into_iter().flatten().map(|q| json!({ "question": q["title"], "header": "", "multiSelect": false, "options": options(q["options"].as_array().into_iter().flatten().map(|o| (s(o), String::new())).collect()) })).collect();
+                out.push(Event::Ask { ask, tool: "AskUserQuestion".into(), about: s(&all[0]["question"]), input: card(all), always: false });
+            }
             "turn/started" => { self.turn = p["turn"]["id"].as_str().map(str::to_owned); self.wrote = false; out.push(Event::Turn) }
             "turn/completed" => {
                 self.turn = None;
+                out.extend(self.written_over());
                 let t = &p["turn"];
                 out.push(Event::TurnEnd { failed: (t["status"] == "failed").then(|| t["error"]["message"].as_str().unwrap_or("It stopped with an error").to_owned()) });
                 if !self.waiting.is_empty() && let Some(thread) = self.thread.clone() {
@@ -161,23 +254,63 @@ impl Codex {
         (out, lines)
     }
 
+    /// Questions it wrote as messages are not open anymore: the person wrote something, or the turn is over.
+    fn written_over(&mut self) -> Vec<Event> {
+        let gone: Vec<String> = self.asks.iter().filter(|(_, o)| matches!(o, Open::Written)).map(|(k, _)| k.clone()).collect();
+        gone.into_iter().map(|ask| { self.asks.remove(&ask); Event::Asked { ask } }).collect()
+    }
+    fn say(&mut self, thread: String, text: &str) -> String {
+        match self.turn.clone() {
+            Some(turn) => self.request(Sent::Steer(text.to_owned()), "turn/steer", json!({ "threadId": thread, "input": Self::text_input(text), "expectedTurnId": turn })),
+            None => self.start(thread, text),
+        }
+    }
+
     pub fn ask(&mut self, a: Ask) -> (Vec<Event>, Vec<String>) {
         let Some(thread) = self.thread.clone() else { return (vec![], vec![]) };
+        let answer = |id: Value, result: Value| vec![json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()];
         match a {
-            Ask::Say(text) => match self.turn.clone() {
-                Some(turn) => (vec![], vec![self.request(Sent::Steer(text.clone()), "turn/steer", json!({ "threadId": thread, "input": Self::text_input(&text), "expectedTurnId": turn }))]),
-                None => (vec![], vec![self.start(thread, &text)]),
-            },
+            Ask::Say(text) => (self.written_over(), vec![self.say(thread, &text)]),
             Ask::Answer { ask, allow } => {
-                let Some((id, older)) = self.asks.remove(&ask) else { return (vec![], vec![]) };
+                let Some(open) = self.asks.remove(&ask) else { return (vec![], vec![]) };
+                let (id, older) = match open {
+                    Open::Do(id, older) => (id, older),
+                    Open::Tool(id, always) => {
+                        let mut r = if allow == Allow::Deny { json!({ "action": "decline" }) } else { json!({ "action": "accept", "content": {} }) };
+                        if allow == Allow::Always && always { r["_meta"] = json!({ "persist": "session" }) }
+                        return (vec![Event::Asked { ask }], answer(id, r))
+                    }
+                    Open::More(id, wanted) => {
+                        let r = match allow { Allow::Once => json!({ "permissions": wanted, "scope": "turn" }), Allow::Always => json!({ "permissions": wanted, "scope": "session" }), Allow::Deny => json!({ "permissions": {} }) };
+                        return (vec![Event::Asked { ask }], answer(id, r))
+                    }
+                    // skipped
+                    Open::Questions(id, _) => return (vec![Event::Asked { ask }], answer(id, json!({ "answers": {} }))),
+                    Open::Form(id, _) => return (vec![Event::Asked { ask }], answer(id, json!({ "action": "decline" }))),
+                    Open::Written => return (vec![Event::Asked { ask }], vec![self.say(thread, "I'd rather not answer that. Go on with what you think is best.")]),
+                };
                 let decision = match (older, allow) {
                     (false, Allow::Once) => json!("accept"), (false, Allow::Always) => json!("acceptForSession"), (false, Allow::Deny) => json!("decline"),
                     (true, Allow::Once) => json!("approved"), (true, Allow::Always) => json!("approved_for_session"), (true, Allow::Deny) => json!({ "denied": { "rejection": "Denied in shellBay" } }),
                 };
                 (vec![Event::Asked { ask }], vec![json!({ "jsonrpc": "2.0", "id": id, "result": { "decision": decision } }).to_string()])
             }
-            // Codex asks no questions of this kind
-            Ask::Choose { .. } => (vec![], vec![]),
+            Ask::Choose { ask, answers } => {
+                let said = |q: &str| s(&answers[q]);
+                let lines = match self.asks.remove(&ask) {
+                    Some(Open::Questions(id, names)) => answer(id, json!({ "answers": names.iter().map(|(q, name)| (name.clone(), json!({ "answers": [answers.get(q).map(s).unwrap_or_default()] }))).collect::<serde_json::Map<_, _>>() })),
+                    Some(Open::Form(id, fields)) => {
+                        let mut content = serde_json::Map::new();
+                        for (q, name, f) in &fields { if let Some(v) = answers.get(q).and_then(|a| as_field(f, &s(a))) { content.insert(name.clone(), v); } }
+                        answer(id, json!({ "action": "accept", "content": content }))
+                    }
+                    Some(Open::Written) => { let text = answers.keys().map(|q| if answers.len() == 1 { said(q) } else { format!("{q} {}", said(q)) }).collect::<Vec<_>>().join("\n"); vec![self.say(thread, &text)] }
+                    // an approval is not answered with words
+                    Some(other) => { self.asks.insert(ask, other); return (vec![], vec![]) }
+                    None => return (vec![], vec![]),
+                };
+                (vec![Event::Asked { ask }], lines)
+            }
             // a new model, effort or permission goes with the next turn it starts
             Ask::Set { model, effort, mode } => {
                 if let Some(m) = model { self.model = m }
@@ -324,10 +457,74 @@ mod tests {
     fn unknown_server_requests_are_refused() {
         let (mut c, _) = opened();
         for id in [json!(5), json!("x-1")] {
-            let (e, lines) = c.heard(&json!({ "jsonrpc": "2.0", "id": id, "method": "item/tool/requestUserInput", "params": {} }).to_string());
+            let (e, lines) = c.heard(&json!({ "jsonrpc": "2.0", "id": id, "method": "attestation/generate", "params": {} }).to_string());
             assert!(e.is_empty());
-            assert_eq!(serde_json::from_str::<Value>(&lines[0]).unwrap(), json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "shellBay does not support item/tool/requestUserInput yet" } }));
+            assert_eq!(serde_json::from_str::<Value>(&lines[0]).unwrap(), json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "shellBay does not support attestation/generate yet" } }));
         }
+    }
+    fn hears(c: &mut Codex, m: Value) -> (Vec<Event>, Vec<Value>) { let (e, l) = c.heard(&m.to_string()); (e, l.iter().map(|x| serde_json::from_str(x).unwrap()).collect()) }
+    fn told(c: &mut Codex, a: Ask) -> Vec<Value> { c.ask(a).1.iter().map(|x| serde_json::from_str(x).unwrap()).collect() }
+    fn chose(ask: &str, all: Value) -> Ask { Ask::Choose { ask: ask.into(), answers: all.as_object().unwrap().clone() } }
+    #[test]
+    fn a_question_it_writes_shows_as_a_card_and_is_answered_in_its_turn() {
+        let (mut c, _) = opened();
+        for l in FIXTURE.lines().take(3) { c.heard(l); }
+        let asks = |c: &mut Codex| hears(c, json!({ "method": "item/completed", "params": { "item": { "type": "agentMessage", "id": "call_1", "text": "Which?\n- Red\n- Blue", "delivery": "async", "questions": [{ "title": "Which?", "options": ["Red", "Blue"] }] } } })).0;
+        c.turn = Some("t1".into());
+        let e = asks(&mut c);
+        assert!(matches!(&e[0], Event::Ask { ask, tool, input, .. } if ask == "written call_1" && tool == "AskUserQuestion" && input["questions"][0]["options"][1]["label"] == "Blue"), "{e:?}");
+        let l = told(&mut c, chose("written call_1", json!({ "Which?": "Blue" })));
+        assert_eq!((l[0]["method"].as_str(), l[0]["params"]["input"][0]["text"].as_str()), (Some("turn/steer"), Some("Blue")));
+        // words typed in the message box answer it too, so the card goes
+        asks(&mut c);
+        assert_eq!(c.ask(Ask::Say("Green".into())).0, [Event::Asked { ask: "written call_1".into() }]);
+        // and it does not outlive its turn
+        asks(&mut c);
+        assert!(hears(&mut c, json!({ "method": "turn/completed", "params": { "turn": { "status": "completed" } } })).0.contains(&Event::Asked { ask: "written call_1".into() }));
+    }
+    #[test]
+    fn questions_it_waits_on_are_answered_by_name() {
+        let (mut c, _) = opened(); for l in FIXTURE.lines().take(3) { c.heard(l); }
+        let q = json!({ "jsonrpc": "2.0", "id": 7, "method": "item/tool/requestUserInput", "params": { "questions": [{ "id": "db", "header": "Database", "question": "Which database?", "options": [{ "label": "Postgres", "description": "Usual" }] }, { "id": "name", "header": "", "question": "Its name?", "options": null }] } });
+        let (e, l) = hears(&mut c, q.clone());
+        assert!(l.is_empty() && matches!(&e[0], Event::Ask { ask, tool, .. } if ask == "7" && tool == "AskUserQuestion"));
+        assert_eq!(told(&mut c, chose("7", json!({ "Which database?": "Postgres", "Its name?": "shop" })))[0]["result"], json!({ "answers": { "db": { "answers": ["Postgres"] }, "name": { "answers": ["shop"] } } }));
+        hears(&mut c, q);
+        assert_eq!(told(&mut c, Ask::Answer { ask: "7".into(), allow: Allow::Deny })[0]["result"], json!({ "answers": {} }), "skipped");
+    }
+    fn tool_ask(server: &str, tool: &str) -> Value { json!({ "id": 0, "method": "mcpServer/elicitation/request", "params": { "serverName": server, "mode": "form", "_meta": { "codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"], "tool_name": tool, "tool_params": { "command": "npm run dev" } }, "message": "Allow it?", "requestedSchema": { "type": "object", "properties": {} } } }) }
+    #[test]
+    fn shellbays_harmless_tools_go_ahead_and_the_rest_ask() {
+        let (mut c, _) = opened(); for l in FIXTURE.lines().take(3) { c.heard(l); }
+        for t in ["browser_open", "list_chats", "update_plan"] {
+            let (e, l) = hears(&mut c, tool_ask("shellbay", t));
+            assert!(e.is_empty()); assert_eq!(l[0], json!({ "jsonrpc": "2.0", "id": 0, "result": { "action": "accept", "content": {} } }), "{t}");
+        }
+        for (server, t) in [("shellbay", "open_terminal"), ("other", "list_chats")] {
+            let (e, l) = hears(&mut c, tool_ask(server, t));
+            assert!(l.is_empty() && matches!(&e[0], Event::Ask { tool, about, always: true, .. } if tool.contains(t) && about.contains("npm run dev")), "{e:?}");
+        }
+        assert_eq!(told(&mut c, Ask::Answer { ask: "0".into(), allow: Allow::Always })[0]["result"], json!({ "action": "accept", "content": {}, "_meta": { "persist": "session" } }));
+        hears(&mut c, tool_ask("other", "drop"));
+        assert_eq!(told(&mut c, Ask::Answer { ask: "0".into(), allow: Allow::Deny })[0]["result"], json!({ "action": "decline" }));
+    }
+    #[test]
+    fn a_servers_form_is_filled_in_with_the_right_kinds() {
+        let (mut c, _) = opened(); for l in FIXTURE.lines().take(3) { c.heard(l); }
+        let (e, _) = hears(&mut c, json!({ "id": 3, "method": "mcpServer/elicitation/request", "params": { "serverName": "crm", "mode": "form", "message": "Details", "requestedSchema": { "type": "object", "properties": {
+            "count": { "type": "integer", "description": "How many?" }, "live": { "type": "boolean", "title": "Live?" }, "plan": { "type": "string", "title": "Plan", "oneOf": [{ "const": "p1", "title": "Basic" }] } } } } }));
+        assert!(matches!(&e[0], Event::Ask { tool, input, .. } if tool == "AskUserQuestion" && input["questions"].as_array().unwrap().len() == 3));
+        assert_eq!(told(&mut c, chose("3", json!({ "How many?": "4", "Live?": "Yes", "Plan": "Basic" })))[0]["result"], json!({ "action": "accept", "content": { "count": 4, "live": true, "plan": "p1" } }));
+    }
+    #[test]
+    fn more_permissions_are_given_only_when_allowed() {
+        let (mut c, _) = opened(); for l in FIXTURE.lines().take(3) { c.heard(l); }
+        let ask = json!({ "id": 9, "method": "item/permissions/requestApproval", "params": { "reason": "Install packages", "permissions": { "network": { "enabled": true } } } });
+        let (e, _) = hears(&mut c, ask.clone());
+        assert!(matches!(&e[0], Event::Ask { about, .. } if about.contains("Install packages") && about.contains("network")));
+        assert_eq!(told(&mut c, Ask::Answer { ask: "9".into(), allow: Allow::Once })[0]["result"], json!({ "permissions": { "network": { "enabled": true } }, "scope": "turn" }));
+        hears(&mut c, ask);
+        assert_eq!(told(&mut c, Ask::Answer { ask: "9".into(), allow: Allow::Deny })[0]["result"], json!({ "permissions": {} }));
     }
     #[test]
     fn older_approvals_are_asks_too() {

@@ -55,12 +55,19 @@ impl State {
         if !on { return Err("The Browser tab is off in shellBay's settings.".into()) }
         if key.is_empty() || self.keys.get(chat).map(String::as_str) != Some(key) { return Err("Only a chat that shellBay runs can use its browser.".into()) }
         let panel = self.panel.clone().ok_or(CLOSED)?;
-        if password || (matches!(cmd, "click" | "type") && !frees) {
+        if password || (matches!(cmd, "click" | "type" | "select" | "upload" | "key") && !frees) {
             let id = fresh();
             self.asks.insert(id.clone(), Ask { chat: chat.to_owned(), at: now, allowed: None });
             return Ok(Check::Ask(id))
         }
         Ok(Check::Go(panel))
+    }
+    /// An ask about something other than the browser, such as a task for later, on the same card.
+    pub fn ask_about(&mut self, now: i64, chat: &str, key: &str) -> Result<String, String> {
+        if key.is_empty() || self.keys.get(chat).map(String::as_str) != Some(key) { return Err("Only a chat that shellBay runs can use these tools.".into()) }
+        let id = fresh();
+        self.asks.insert(id.clone(), Ask { chat: chat.to_owned(), at: now, allowed: None });
+        Ok(id)
     }
     /// What Matt said to an ask: allow, deny, or waiting. One left for ASK_WAIT counts as deny. An answered one is forgotten once read.
     pub fn asked(&mut self, now: i64, chat: &str, key: &str, ask: &str) -> Result<&'static str, String> {
@@ -89,6 +96,11 @@ pub fn edits_without_asking(command: &str, mode: Option<&str>) -> bool {
     super::launch::skips_permissions(command) || set.is_some_and(|m| matches!(m.as_str(), "acceptEdits" | "bypassPermissions" | "auto" | ":workspace" | ":danger-full-access"))
 }
 
+/// Whether a chat runs anything without asking. Less than that, such as only editing files, does not let it act later on its own.
+fn runs_without_asking(command: &str, mode: Option<&str>) -> bool {
+    match mode { Some(m) => matches!(m, "bypassPermissions" | ":danger-full-access"), None => super::launch::skips_permissions(command) }
+}
+
 impl Keeper {
     /// The browser's requests. None for anything else.
     pub(super) fn browser_act(&mut self, peer: u64, what: &str, m: &Value) -> Option<Answer> {
@@ -112,6 +124,20 @@ impl Keeper {
                     Ok(Check::Ask(id)) => {
                         let card = BrowserAsk { id: id.clone(), text: crate::base::text::clean_line(&text("summary"), 200) };
                         self.change(&from, true, |s| { s.browsing = true; s.browser_ask = Some(card) });
+                        Ok(json!({ "ask": id }))
+                    }
+                }
+            }
+            // something a tool does only when the person allows it, unless they let this chat do anything
+            "tool-ask" => {
+                let Some(s) = self.session(&from) else { return Some(refuse("Only a chat that shellBay runs can use these tools")) };
+                let command = s.command.clone();
+                match self.browser.ask_about(now(), &from, &key) {
+                    Err(e) => refuse(&e),
+                    Ok(id) if runs_without_asking(&command, self.engine_mode(&from).as_deref()) => { self.browser.allow(&id, true); Ok(json!({ "ask": id })) }
+                    Ok(id) => {
+                        let card = BrowserAsk { id: id.clone(), text: crate::base::text::clean_line(&text("summary"), 400) };
+                        self.change(&from, true, |s| s.browser_ask = Some(card));
                         Ok(json!({ "ask": id }))
                     }
                 }

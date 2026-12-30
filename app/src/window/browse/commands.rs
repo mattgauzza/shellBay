@@ -18,6 +18,8 @@ pub trait Tabs: Send + Sync {
     /// A new tab for this chat, loading url, out of the way unless nothing else is showing.
     fn create<'a>(&'a self, url: &'a str, chat: &'a str) -> Fut<'a, Result<TabId, String>>;
     fn cdp<'a>(&'a self, tab: TabId, method: &'a str, params: Value) -> Fut<'a, Result<Value, String>>;
+    /// What the page wrote to its console and failed to load, as DevTools events, the oldest first.
+    fn logs<'a>(&'a self, _tab: TabId) -> Fut<'a, Result<Vec<(String, Value)>, String>> { Box::pin(async { Ok(vec![]) }) }
     fn list(&self) -> Vec<TabInfo>;
     fn info(&self, tab: TabId) -> Option<TabInfo>;
     fn show(&self, tab: TabId);
@@ -85,6 +87,33 @@ fn plain(p: &str) -> Option<String> {
         match part { "" | "." => {} ".." => { if parts.len() <= 1 { return None } parts.pop(); } x => parts.push(x) }
     }
     Some(parts.join("\\").to_lowercase())
+}
+/// The keys an agent can press: its name, its code, its number, and what is held with it (2 Ctrl, 8 Shift). None of them types a
+/// character of the person's or reads the clipboard.
+fn key_of(name: &str) -> Option<(&'static str, &'static str, u32, u32)> {
+    Some(match name.trim().to_lowercase().replace(' ', "").as_str() {
+        "enter" => ("Enter", "Enter", 13, 0), "ctrl+enter" => ("Enter", "Enter", 13, 2), "escape" | "esc" => ("Escape", "Escape", 27, 0),
+        "tab" => ("Tab", "Tab", 9, 0), "shift+tab" => ("Tab", "Tab", 9, 8), "space" => (" ", "Space", 32, 0),
+        "backspace" => ("Backspace", "Backspace", 8, 0), "delete" => ("Delete", "Delete", 46, 0), "ctrl+a" => ("a", "KeyA", 65, 2),
+        "arrowup" | "up" => ("ArrowUp", "ArrowUp", 38, 0), "arrowdown" | "down" => ("ArrowDown", "ArrowDown", 40, 0),
+        "arrowleft" | "left" => ("ArrowLeft", "ArrowLeft", 37, 0), "arrowright" | "right" => ("ArrowRight", "ArrowRight", 39, 0),
+        "home" => ("Home", "Home", 36, 0), "end" => ("End", "End", 35, 0), "pageup" => ("PageUp", "PageUp", 33, 0), "pagedown" => ("PageDown", "PageDown", 34, 0),
+        _ => return None,
+    })
+}
+/// One line for a DevTools event about the console or a failed load. None for what is only chatter.
+fn log_line(name: &str, v: &Value) -> Option<String> {
+    let short = |t: &str| crate::base::text::clean_line(t, 400);
+    match name {
+        "Runtime.consoleAPICalled" => {
+            let kind = v["type"].as_str().filter(|t| matches!(*t, "error" | "warning" | "assert"))?;
+            let words: Vec<String> = v["args"].as_array().into_iter().flatten().map(|a| a["value"].as_str().map(str::to_owned).or_else(|| a["description"].as_str().map(str::to_owned)).unwrap_or_else(|| a["value"].to_string())).collect();
+            Some(format!("{kind}: {}", short(&words.join(" "))))
+        }
+        "Runtime.exceptionThrown" => { let d = &v["exceptionDetails"]; Some(format!("uncaught: {} ({}:{})", short(d["exception"]["description"].as_str().or(d["text"].as_str()).unwrap_or("an error")), d["url"].as_str().unwrap_or(""), d["lineNumber"].as_u64().unwrap_or(0) + 1)) }
+        "Log.entryAdded" => { let e = &v["entry"]; let kind = e["level"].as_str().filter(|l| matches!(*l, "error" | "warning"))?; Some(format!("{kind}: {} {}", short(e["text"].as_str().unwrap_or("")), short(e["url"].as_str().unwrap_or("")))) }
+        _ => None,
+    }
 }
 fn page_call(call: &str) -> String { format!("(() => {{\n{PAGE_JS}\nreturn {call};\n}})()") }
 fn message(m: &Value, key: &str) -> String { m[key].as_str().unwrap_or_default().to_string() }
@@ -184,7 +213,9 @@ impl Commands {
                     let (kind, secret) = (i["kind"].as_str().unwrap_or_default(), i["secret"].as_bool().unwrap_or(false));
                     let label = i["label"].as_str().filter(|l| !l.is_empty()).map(|l| format!(" \"{l}\"")).unwrap_or_default();
                     let value = i["value"].as_str().filter(|v| !v.is_empty() && !secret).map(|v| format!(" \"{v}\"")).unwrap_or_default();
-                    format!("[{}] {kind}{}{label}{value}", i["n"], if secret && kind != "password field" { " (private)" } else { "" })
+                    let on = if i["on"] == true { ", on" } else { "" };
+                    let options = i["options"].as_array().map(|o| format!(", options: {}", o.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" | "))).unwrap_or_default();
+                    format!("[{}] {kind}{}{label}{value}{on}{options}", i["n"], if secret && kind != "password field" { " (private)" } else { "" })
                 }).collect();
                 // the marker has a part the page can't guess, so it can't pretend the page ended
                 let id: String = crate::base::text::random(6).iter().map(|b| format!("{b:02x}")).collect();
@@ -193,19 +224,34 @@ impl Commands {
                     if cut { format!("\n(The page was cut at {MOST_WORDS} words.)") } else { String::new() }, items.join("\n"));
                 Ok(json!({ "text": text }))
             }
-            cmd @ ("click" | "type") => {
+            cmd @ ("click" | "type" | "select" | "upload") => {
                 let tab = self.usable(tabs, m).await?;
                 let at = self.element(tabs, tab, m).await?;
                 let target = format!("{} \"{}\"", at["what"].as_str().unwrap_or_default(), at["label"].as_str().unwrap_or_default());
                 let (host, password) = (at["host"].as_str().unwrap_or_default().to_string(), at["password"].as_bool().unwrap_or(false));
                 if m["check"].as_bool().unwrap_or(false) {
-                    return Ok(if cmd == "click" { json!({ "target": target, "host": host, "n": at["n"] }) } else { json!({ "password": password, "field": target, "host": host, "n": at["n"] }) });
+                    return Ok(if cmd != "type" { json!({ "target": target, "host": host, "n": at["n"] }) } else { json!({ "password": password, "field": target, "host": host, "n": at["n"] }) });
                 }
                 // what the person allowed must still be what is there
                 if m["expect"].is_object() && (m["expect"]["target"] != target.as_str() || m["expect"]["host"] != host.as_str()) {
                     return Err(format!("The page changed after the person allowed this: it is now {target} on {host}. Read the page again and ask again."));
                 }
                 if cmd == "click" { self.mouse(tabs, tab, &at).await?; return Ok(json!({ "clicked": target })) }
+                if cmd == "select" {
+                    let r = self.in_page(tabs, tab, &format!("choose({}, {})", at["n"], json!(message(m, "option")))).await?;
+                    if let Some(c) = r["chose"].as_str() { return Ok(json!({ "chose": c, "target": target })) }
+                    if r["not"] == true { return Err("That is not a list to pick from. Click it, then read the page again.".into()) }
+                    return Err(format!("It has no option like that. It has: {}", r["options"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" | ")))
+                }
+                if cmd == "upload" {
+                    let file = message(m, "file");
+                    if !file_allowed(&format!("file:///{}", file.replace('%', "%25").replace('#', "%23").replace('?', "%3F")), &message(m, "folder")) { return Err(OUTSIDE.into()) }
+                    let e = format!("[...document.querySelectorAll('[data-shellbay-n]')].find((x) => x.getAttribute('data-shellbay-n') === '{}' && x.type === 'file')", at["n"]);
+                    let r = tabs.cdp(tab, "Runtime.evaluate", json!({ "expression": e })).await?;
+                    let Some(id) = r["result"]["objectId"].as_str() else { return Err("That is not a file field. browser_read shows them as \"file field\".".into()) };
+                    tabs.cdp(tab, "DOM.setFileInputFiles", json!({ "files": [file], "objectId": id })).await?;
+                    return Ok(json!({ "target": target }))
+                }
                 if password && !m["passwordOk"].as_bool().unwrap_or(false) { return Err("That is a password field, and the person allowed typing into a different kind of field. Ask again.".into()) }
                 self.mouse(tabs, tab, &at).await?;
                 tabs.cdp(tab, "Input.insertText", json!({ "text": message(m, "text") })).await?;
@@ -214,6 +260,65 @@ impl Commands {
                     tabs.cdp(tab, "Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13 })).await?;
                 }
                 Ok(json!({ "typed": target, "password": password }))
+            }
+            "go" => {
+                let tab = self.usable(tabs, m).await?;
+                match message(m, "to").as_str() {
+                    "reload" => { tabs.cdp(tab, "Page.reload", json!({})).await?; }
+                    to @ ("back" | "forward") => {
+                        let h = tabs.cdp(tab, "Page.getNavigationHistory", json!({})).await?;
+                        let at = h["currentIndex"].as_i64().unwrap_or(0) + if to == "back" { -1 } else { 1 };
+                        // a new tab begins on a blank page, which is nowhere to go back to
+                        let Some(e) = usize::try_from(at).ok().and_then(|i| h["entries"].get(i)).filter(|e| e["url"] != "about:blank") else { return Err(format!("There is no page to go {to} to.")) };
+                        agent_page(e["url"].as_str().unwrap_or(""), &message(m, "folder"))?;
+                        tabs.cdp(tab, "Page.navigateToHistoryEntry", json!({ "entryId": e["id"] })).await?;
+                    }
+                    _ => return Err("Go back, forward or reload.".into()),
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                self.loaded(tabs, tab, "").await;
+                let now = tabs.info(tab).ok_or("The tab was closed.")?;
+                Ok(json!({ "title": now.title, "url": now.url }))
+            }
+            "scroll" => {
+                let to = message(m, "to");
+                if !["up", "down", "top", "bottom"].contains(&to.as_str()) { return Err("Scroll up, down, top or bottom.".into()) }
+                let tab = self.usable(tabs, m).await?;
+                self.in_page(tabs, tab, &format!("scroll({})", json!(to))).await
+            }
+            "key" => {
+                let name = message(m, "key");
+                let (key, code, number, held) = key_of(&name).ok_or("Press Enter, Escape, Tab, Shift+Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown, an arrow key, Ctrl+A or Ctrl+Enter. To write words use browser_type.")?;
+                let tab = self.usable(tabs, m).await?;
+                let at = self.in_page(tabs, tab, "focused()").await?;
+                if m["check"] == true { return Ok(json!({ "target": at["what"], "host": at["host"] })) }
+                if m["expect"].is_object() && (m["expect"]["target"] != at["what"] || m["expect"]["host"] != at["host"]) { return Err("The page changed after the person allowed this. Read the page again and ask again.".into()) }
+                let mut p = json!({ "type": "rawKeyDown", "key": key, "code": code, "windowsVirtualKeyCode": number, "modifiers": held });
+                if held == 0 && matches!(key, "Enter" | " ") { p["type"] = "keyDown".into(); p["text"] = if key == " " { " ".into() } else { "\r".into() } }
+                if code == "KeyA" { p["commands"] = json!(["selectAll"]) }
+                tabs.cdp(tab, "Input.dispatchKeyEvent", p).await?;
+                tabs.cdp(tab, "Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": number, "modifiers": held })).await?;
+                Ok(json!({ "pressed": name, "target": at["what"] }))
+            }
+            "wait" => {
+                let (text, gone) = (message(m, "text"), m["gone"] == true);
+                let most = Duration::from_secs_f64(m["seconds"].as_f64().unwrap_or(10.0).clamp(1.0, 25.0));
+                let start = Instant::now();
+                loop {
+                    let tab = self.usable(tabs, m).await?;
+                    // a page that is changing to the next one has no answer for a moment
+                    let there = if text.trim().is_empty() { tabs.cdp(tab, "Runtime.evaluate", json!({ "expression": "document.readyState === 'complete'", "returnByValue": true })).await.is_ok_and(|v| v["result"]["value"] == true) }
+                        else { self.in_page(tabs, tab, &format!("shows({})", json!(text))).await.is_ok_and(|v| (v == true) != gone && v.is_boolean()) };
+                    if there { return Ok(json!({ "seconds": start.elapsed().as_secs() })) }
+                    if start.elapsed() >= most { return Err(format!("After {} seconds {}. Read the page to see what is there.", most.as_secs(), if text.trim().is_empty() { "the page was still loading".into() } else if gone { format!("the page still said \"{text}\"") } else { format!("the page did not say \"{text}\"") })) }
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+            }
+            "logs" => {
+                let tab = self.usable(tabs, m).await?;
+                let mut lines: Vec<String> = vec![];
+                for l in tabs.logs(tab).await?.iter().filter_map(|(n, v)| log_line(n, v)) { if !lines.contains(&l) { lines.push(l) } }
+                Ok(json!({ "lines": lines[lines.len().saturating_sub(40)..] }))
             }
             "shot" => {
                 let tab = self.usable(tabs, m).await?;

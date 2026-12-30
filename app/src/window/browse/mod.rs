@@ -370,6 +370,45 @@ impl Tabs for Browser {
             }
         })
     }
+    /// DevTools tells again what a page already logged when it is asked to listen, so nothing listens until an agent asks.
+    fn logs<'a>(&'a self, tab: TabId) -> Fut<'a, Result<Vec<(String, Value)>, String>> {
+        Box::pin(async move {
+            const EVENTS: [&str; 3] = ["Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Log.entryAdded"];
+            let w = self.tab(tab).and_then(|t| self.app.get_webview_window(&t.label)).ok_or("The tab was closed.")?;
+            let heard: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+            // by event, its token, to stop listening with
+            let tokens: Arc<Mutex<Vec<(&'static str, i64)>>> = Arc::default();
+            let (h, t) = (heard.clone(), tokens.clone());
+            w.with_webview(move |pw| unsafe {
+                use webview2_com::DevToolsProtocolEventReceivedEventHandler;
+                let Ok(core) = pw.controller().CoreWebView2() else { return };
+                for name in EVENTS {
+                    let (h, mut token) = (h.clone(), 0i64);
+                    let Ok(r) = core.GetDevToolsProtocolEventReceiver(&windows_core::HSTRING::from(name)) else { continue };
+                    let _ = r.add_DevToolsProtocolEventReceived(&DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, a| {
+                        let Some(a) = a else { return Ok(()) };
+                        let mut json = windows_core::PWSTR::null();
+                        a.ParameterObjectAsJson(&mut json)?;
+                        let v = serde_json::from_str(&webview2_com::take_pwstr(json)).unwrap_or_default();
+                        let mut h = h.lock().unwrap();
+                        if h.len() < 2000 { h.push((name.to_owned(), v)) }
+                        Ok(())
+                    })), &mut token);
+                    t.lock().unwrap().push((name, token));
+                }
+            }).map_err(|e| e.to_string())?;
+            let mut went = Ok(());
+            for m in ["Runtime.enable", "Log.enable"] { if let Err(e) = self.cdp(tab, m, json!({})).await { went = Err(e) } }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            for m in ["Log.disable", "Runtime.disable"] { let _ = self.cdp(tab, m, json!({})).await; }
+            let _ = w.with_webview(move |pw| unsafe {
+                let Ok(core) = pw.controller().CoreWebView2() else { return };
+                for (name, token) in tokens.lock().unwrap().iter() { if let Ok(r) = core.GetDevToolsProtocolEventReceiver(&windows_core::HSTRING::from(*name)) { let _ = r.remove_DevToolsProtocolEventReceived(*token); } }
+            });
+            went?;
+            Ok(std::mem::take(&mut *heard.lock().unwrap()))
+        })
+    }
     fn list(&self) -> Vec<TabInfo> { self.tabs.lock().unwrap().iter().map(|t| TabInfo { id: t.id, title: t.title.clone(), url: t.url.clone() }).collect() }
     fn info(&self, tab: TabId) -> Option<TabInfo> { self.tab(tab).map(|t| TabInfo { id: t.id, title: t.title, url: t.url }) }
     fn show(&self, tab: TabId) { Browser::show(self, tab); self.changed() }

@@ -202,6 +202,57 @@ pub fn drop(id: &str) -> Result<(), String> {
 fn path_of(id: &str) -> String { if id.starts_with('\\') { id.into() } else { format!("{}\\{id}", own_folder()) } }
 pub fn turn(id: &str, on: bool) -> Result<(), String> { find(&path_of(id)).and_then(|t| unsafe { t.SetEnabled(VARIANT_BOOL::from(on)) }).map_err(said) }
 pub fn run_now(id: &str) -> Result<(), String> { find(&path_of(id)).and_then(|t| unsafe { t.Run(&VARIANT::default()) }).map(|_| ()).map_err(said) }
+/// This PC's clock, in seconds since 1970 as if it were in Greenwich, so days and hours are the person's.
+fn clock() -> i64 {
+    let mut t = unsafe { std::mem::zeroed::<windows_sys::Win32::Foundation::SYSTEMTIME>() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    days_to(i64::from(t.wYear), i64::from(t.wMonth), i64::from(t.wDay)) * 86_400 + i64::from(t.wHour) * 3600 + i64::from(t.wMinute) * 60 + i64::from(t.wSecond)
+}
+/// Days since 1970 of a date.
+fn days_to(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, mp) = (y.div_euclid(400), (m + 9) % 12);
+    let yoe = y - era * 400;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * mp + 2) / 5 + d - 1 - 719_468
+}
+/// A task as an agent asks for it, in the chat's folder and with the chat's own command. now is clock()'s.
+fn asked_for(a: &Value, about: &Value, now: i64) -> Result<Task, String> {
+    let words = |v: &Value| v.as_str().unwrap_or("").trim().to_owned();
+    let at = if let Some(n) = a["in_minutes"].as_f64() {
+        if !(1.0..=527_040.0).contains(&n) { return Err("in_minutes is from 1 to a year".into()) }
+        // up to the next whole minute, so it is never early
+        (now + (n * 60.0) as i64 + 59).div_euclid(60) * 60
+    } else {
+        let t = words(&a["at"]);
+        let c = re!(r"^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)$").captures(&t).ok().flatten().ok_or("Say when: in_minutes, or at as 2026-12-31 09:00 on this PC's clock")?;
+        let n = |i: usize| c.get(i).and_then(|m| m.as_str().parse::<i64>().ok()).unwrap_or(0);
+        if !(1..=12).contains(&n(2)) || !(1..=31).contains(&n(3)) || n(4) > 23 || n(5) > 59 { return Err("That is not a day and time".into()) }
+        days_to(n(1), n(2), n(3)) * 86_400 + n(4) * 3600 + n(5) * 60
+    };
+    if at <= now { return Err("That time has passed".into()) }
+    let from = local(at as f64 / 86_400.0 + 25_569.0).ok_or("That is not a day and time")?;
+    let day = (at.div_euclid(86_400) + 4).rem_euclid(7) as u8;
+    let (every, days) = match words(&a["repeat"]).as_str() {
+        "" | "once" => (Every::Once, vec![]), "hourly" => (Every::Hour, vec![]), "daily" => (Every::Days, (0..7).collect()), "weekdays" => (Every::Days, (1..6).collect()), "weekly" => (Every::Days, vec![day]),
+        _ => return Err("repeat is once, hourly, daily, weekdays or weekly".into()),
+    };
+    let t = Task { id: uuid::Uuid::new_v4().to_string(), title: clean_line(&words(&a["title"]), 80), command: words(&about["command"]), account: about["account"].as_str().map(str::to_owned), cwd: words(&about["folder"]), prompt: words(&a["prompt"]), every, days, from: from[..10].into(), time: from[11..16].into(), wake: false };
+    checked(&t)?;
+    Ok(t)
+}
+/// What an agent asks to have done later: the task, ready to save, and when it runs, in words.
+pub fn ask_for(a: &Value, about: &Value) -> Result<(Value, String), String> {
+    let t = asked_for(a, about, clock())?;
+    let when = match t.every { Every::Once => format!("on {} at {}", t.from, t.time), Every::Hour => format!("every hour from {} on {}", t.time, t.from), Every::Days if t.days.len() == 7 => format!("every day at {}", t.time), Every::Days if t.days.len() == 5 => format!("on weekdays at {}", t.time), Every::Days => format!("every {} at {}", DAYS[t.days[0] as usize], t.time) };
+    Ok((serde_json::to_value(&t).map_err(|e| e.to_string())?, when))
+}
+/// shellBay's own tasks, for an agent: id, title, folder and when each runs next.
+pub fn own_tasks() -> Result<Vec<(String, String, String, Option<String>)>, String> {
+    let all: Vec<Task> = read(&file());
+    if all.is_empty() { return Ok(vec![]) }
+    let f = service().and_then(|s| own(&s, false)).ok();
+    Ok(all.into_iter().map(|t| { let next = f.as_ref().and_then(|f| unsafe { f.GetTask(&t.id.as_str().into()).ok().filter(|x| x.Enabled().is_ok_and(|b| b.as_bool()))?.NextRunTime().ok() }).and_then(local); (t.id, t.title, t.cwd, next) }).collect())
+}
 /// Takes all of shellBay's own out of Windows' schedule. The uninstaller does this.
 pub fn drop_all() {
     let Ok(s) = service() else { return };
@@ -237,6 +288,22 @@ pub fn run() {
 
 #[cfg(test)]
 fn sample() -> Task { Task { id: uuid::Uuid::new_v4().to_string(), title: "Tests & <notes>".into(), command: "claude".into(), account: None, cwd: env::temp_dir().display().to_string(), prompt: "Run the tests".into(), every: Every::Days, days: vec![1, 3], from: "2099-01-05".into(), time: "09:30".into(), wake: false } }
+#[test]
+fn an_agent_can_ask_for_a_task() {
+    // Tuesday, December 29, 2026, 22:30:20
+    let now = days_to(2026, 12, 29) * 86_400 + 22 * 3600 + 30 * 60 + 20;
+    let about = json!({ "command": "claude --permission-mode auto", "folder": env::temp_dir().display().to_string(), "account": null });
+    let of = |a: Value| { let mut a = a; a["title"] = "Check".into(); a["prompt"] = "Look at the deploy".into(); asked_for(&a, &about, now) };
+    let t = of(json!({ "in_minutes": 20 })).unwrap();
+    assert_eq!((t.from.as_str(), t.time.as_str(), &t.every, t.command.as_str()), ("2026-12-29", "22:51", &Every::Once, "claude --permission-mode auto"), "never early");
+    let t = of(json!({ "in_minutes": 120 })).unwrap();
+    assert_eq!((t.from.as_str(), t.time.as_str()), ("2026-12-30", "00:31"), "over midnight");
+    let t = of(json!({ "at": "2027-01-01 09:05", "repeat": "weekly" })).unwrap();
+    assert_eq!((t.from.as_str(), t.time.as_str(), t.days), ("2027-01-01", "09:05", vec![5]), "a Friday");
+    assert_eq!(of(json!({ "at": "2027-01-01 09:05", "repeat": "weekdays" })).unwrap().days, [1, 2, 3, 4, 5]);
+    for a in [json!({}), json!({ "at": "2026-12-29 10:00" }), json!({ "at": "tomorrow" }), json!({ "at": "2027-13-01 09:00" }), json!({ "in_minutes": 0 }), json!({ "in_minutes": 5, "repeat": "often" })] { assert!(of(a.clone()).is_err(), "{a}") }
+    assert!(asked_for(&json!({ "in_minutes": 5, "title": "x" }), &about, now).is_err(), "with nothing to do");
+}
 #[test]
 fn a_task_says_when_it_runs() {
     let of = |t: &Task| when(&xml(t, r"C:\a\b.exe"));
