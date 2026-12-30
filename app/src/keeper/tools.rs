@@ -127,8 +127,23 @@ async fn ask_for(pipe: &str, t: &str, mut args: Value, wait: Duration) -> Result
     match got["error"].as_str() { Some(e) => Err(e.into()), None => Ok(got["result"].clone()) }
 }
 
+fn aal_tools() -> Value {
+    Value::Array([
+        ("aal_lookup", "code", "Resolve a folder shortcut or request 'help' for handoff rules."),
+        ("aal_define", "phrase", "Prioritize a recurring nonsecret phrase (5-10 words)."),
+        ("aal_feedback", "code", "Mute an ambiguous shortcut in this folder until restart."),
+    ].into_iter().map(|(name,key,description)| json!({
+        "name":name,"description":description,
+        "inputSchema":{"type":"object","properties":{(key):{"type":"string"}},"required":[key],"additionalProperties":false}
+    })).collect())
+}
+
 async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
     match name {
+        "aal_lookup" | "aal_define" | "aal_feedback" => {
+            let r = ask("aal-tool",json!({"from":from,"name":name,"args":a})).await?;
+            Ok(r.as_str().map(str::to_owned).unwrap_or_else(||r.to_string()))
+        }
         "list_chats" => {
             let list = ask("chats", json!({ "from": from })).await?;
             let lines: Vec<String> = list.as_array().into_iter().flatten().map(|c| format!("\"{}\": {}, {}, in {}{}", c["name"].as_str().unwrap_or(""), c["agent"].as_str().unwrap_or(""), c["status"].as_str().unwrap_or(""), c["folder"].as_str().unwrap_or(""), if c["takesMessages"] == true { if c["inGroup"] == true { ". In this chat's group" } else { "" } } else if matches!(c["agent"].as_str(), Some("command" | "shell")) { ". A terminal: read what it printed with read_terminal" } else { ". It runs in its terminal and cannot take a message" })).collect();
@@ -296,7 +311,16 @@ fn answer(rt: &tokio::runtime::Runtime, from: &str, m: &Value, off: &[String]) -
     let browser_on = !off.iter().any(|g| g == "browser");
     let result = match m["method"].as_str().unwrap_or("") {
         "initialize" => json!({ "protocolVersion": m["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} }, "serverInfo": { "name": "shellbay", "version": env!("CARGO_PKG_VERSION") } }),
-        "tools/list" => json!({ "tools": tools(off, !from.is_empty() && super::shadow::direct_enabled(&home())) }),
+        "tools/list" => {
+            let (direct, adaptive) = if from.is_empty() { (false,false) } else { super::shadow::tool_modes(&home()) };
+            let mut list = tools(off, direct);
+            if adaptive && !off.iter().any(|g| g == "chats")
+                && rt.block_on(ask("aal-tool",json!({"from":from,"name":"list"}))).ok() == Some(Value::Bool(true))
+            {
+                list.as_array_mut()?.extend(aal_tools().as_array()?.iter().cloned());
+            }
+            json!({"tools":list})
+        }
         "tools/call" => {
             let name = m["params"]["name"].as_str().unwrap_or("");
             let said = |t: String| json!([{ "type": "text", "text": t }]);

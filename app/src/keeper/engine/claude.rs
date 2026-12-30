@@ -127,6 +127,10 @@ impl Claude {
                 // the turn a stop ends comes back as an error, which it is not
                 let stopped = std::mem::take(&mut self.stopping);
                 self.busy = false;
+                // it says how much each model it used can hold: its own, not a helper's
+                let used = m["modelUsage"].as_object();
+                let own = used.and_then(|u| u.get(&self.model).or_else(|| u.iter().find(|(k, _)| k.split('[').next() == self.model.split('[').next()).map(|(_, v)| v)));
+                if let Some(n) = own.and_then(|u| u["contextWindow"].as_u64()).filter(|n| *n > 0) { out.push(Event::Fits { n }) }
                 out.push(Event::TurnEnd { failed: (!stopped && (m["subtype"] != "success" || m["is_error"] == true)).then(|| { let t = s(&m["result"]); if t.is_empty() { s(&m["subtype"]) } else { t } }) })
             }
             _ => {}
@@ -237,6 +241,15 @@ mod tests {
         c.ask(Ask::Stop);
         assert_eq!(c.heard(&result("error_during_execution", true)).0, [Event::TurnEnd { failed: None }], "the end a stop brings is no failure");
         assert_eq!(c.heard(&result("error_during_execution", true)).0, [Event::TurnEnd { failed: Some("error_during_execution".into()) }], "only the end right after a stop");
+    }
+    #[test]
+    fn a_turn_says_how_much_its_own_model_holds() {
+        let (mut c, _) = fed();
+        c.heard(&json!({ "type": "system", "subtype": "init", "model": "claude-opus-5-6[1m]", "permissionMode": "manual" }).to_string());
+        let end = |used: Value| json!({ "type": "result", "subtype": "success", "is_error": false, "result": "", "modelUsage": used }).to_string();
+        let (e, _) = c.heard(&end(json!({ "claude-haiku-5-5": { "contextWindow": 200000 }, "claude-opus-5-6[1m]": { "contextWindow": 1000000 } })));
+        assert_eq!(e, [Event::Fits { n: 1_000_000 }, Event::TurnEnd { failed: None }]);
+        assert_eq!(c.heard(&end(json!({ "claude-haiku-5-5": { "contextWindow": 200000 } }))).0, [Event::TurnEnd { failed: None }], "a helper's says nothing about the chat");
     }
     #[test]
     fn unknown_control_requests_get_an_error_reply() {

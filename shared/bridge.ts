@@ -53,6 +53,8 @@ export type FilesView = {
   /** False when the agent does not record what it reads. */
   readsKnown: boolean
 }
+/** What is known of an agent account's plan limits, from whichever chat heard it last. Times are in milliseconds, but resets_at is in seconds. */
+export type KnownPlan = { agent: import('./types.ts').Session['agent']; account: string | null; at: number; limits: Record<string, { used_percentage: number; resets_at: number | null; at: number }> }
 /** Numbers an agent wrote down about a chat, in tokens. */
 export type Used = {
   context: number | null; fits: number | null
@@ -135,6 +137,7 @@ export type Event =
   | { t: 'data'; id: string; data: string }
   | { t: 'link'; state: 'ready' | 'lost' | 'version'; text?: string }
   | { t: 'tunnels'; tunnels: Tunnel[] }
+  | { t: 'plans'; plans: KnownPlan[] }
   | { t: 'saving'; ok: boolean }
   /** A newer version is ready to be put in place. */
   | { t: 'update'; version: string; failed?: string }
@@ -157,7 +160,7 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['beta', 'aal-shadow', 'switch-project', 'create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit', 'browser-allow', 'browser-focus', 'browser-panel'] as const
+export const ASKS = ['beta', 'aal-shadow', 'heard-limits', 'switch-project', 'create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit', 'browser-allow', 'browser-focus', 'browser-panel'] as const
 /** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]

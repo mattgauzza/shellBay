@@ -31,8 +31,8 @@ export async function until<T>(what: string, ok: () => T | Promise<T>, ms = 20_0
 
 /** A stand-in for the app: connects to a real keeper and follows what it says. */
 export async function client(home: string, watch: (m: any) => void = () => {}): ReturnType<typeof joined> {
-  // a keeper that is ending can still take a connection, and then closes it. The app connects again too.
-  for (let tries = 0; ; tries++) { try { return await joined(home, watch) } catch (e) { if (e !== CLOSED || tries === 5) throw e } }
+  // a keeper that is ending can still take a connection, and then closes it, before or after they know each other. The app connects again too.
+  for (let tries = 0; ; tries++) { try { return await joined(home, watch) } catch (e) { if ((e !== CLOSED && (e as Error).message !== 'The keeper closed the connection') || tries === 5) throw e } }
 }
 const CLOSED = new Error('the keeper closed the connection before it sent its list')
 async function joined(home: string, watch: (m: any) => void) {

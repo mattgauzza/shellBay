@@ -48,7 +48,7 @@ const WAIT: Duration = Duration::from_secs(10);
 /// How much output may wait for a page before the keeper is made to wait too.
 const BEHIND: usize = 4_000_000;
 /// What a window may ask the keeper to do. Quitting is only in the tray menu.
-const ASKS: [&str; 31] = ["beta", "aal-shadow", "switch-project", "browser-allow", "browser-focus", "browser-panel", "showing", "sleep-after", "group-limit", "say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
+const ASKS: [&str; 32] = ["beta", "aal-shadow", "heard-limits", "switch-project", "browser-allow", "browser-focus", "browser-panel", "showing", "sleep-after", "group-limit", "say", "answer", "set", "stop", "mode", "screen", "resumes", "save-tunnel", "drop-tunnel", "tunnel", "tunnel-sign-in", "create", "reopen", "close", "undo", "rename", "move", "seen", "leave", "forget", "attach", "detach"];
 const HISTORY: [&str; 18] = ["printed", "days", "read", "search", "refresh", "moments", "collections", "save-collection", "rename-collection", "add-to-collection", "drop-from-collection", "drop-collection", "storage", "keep", "clean", "save-project", "move", "delete"];
 /// Agents that are looked for on this PC. The window has their names.
 const AGENTS: [&str; 13] = ["claude", "codex", "copilot", "agy", "gemini", "opencode", "aider", "qwen", "cursor-agent", "crush", "kimi", "droid", "auggie"];
@@ -58,7 +58,7 @@ pub struct Shell {
     app: AppHandle, home: PathBuf, windows: Windows, keeper: Link, history: Link, files: files::Watch, tray: OnceLock<tray::Tray>,
     sessions: Mutex<HashMap<String, Session>>,
     /// The last word about port forwards, for windows that open later.
-    tunnels: Mutex<Value>,
+    tunnels: Mutex<Value>, plans: Mutex<Value>,
     /// "ready", "lost" or "version", with the reason.
     state: Mutex<(&'static str, String)>,
     /// One of shellBay's own windows that is being dragged.
@@ -104,7 +104,7 @@ pub fn run() {
     let app = tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().build()).invoke_handler(tauri::generate_handler![ready, took, ask, tell]).setup(move |app| {
         let app = app.handle().clone();
         let s = Arc::new(Shell {
-            left: left::Left::read(&at), helpers: helpers::Helpers::default(), talks: talks::Talks::default(), showing: Mutex::default(), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
+            left: left::Left::read(&at), helpers: helpers::Helpers::default(), talks: talks::Talks::default(), showing: Mutex::default(), windows: Windows::new(app.clone(), &at), app: app.clone(), home: at, files: files::Watch::default(), tray: OnceLock::new(), sessions: Mutex::default(), tunnels: Mutex::default(), plans: Mutex::default(), moving: Mutex::default(), restart: Notify::new(), quitting: AtomicBool::new(false), asking: AtomicBool::new(false), update: update::Waiting::default(), keeper_runs: Mutex::default(), state: Mutex::new(("lost", String::new())),
             keeper: Link::new("shellBay is still connecting", "The connection to the keeper was lost"), history: Link::new("The history is not available right now", "The history is starting again"),
         });
         app.manage(s.clone());
@@ -238,6 +238,7 @@ impl Shell {
             "gone" => { let id = text(m.get("id")); self.sessions.lock().unwrap().remove(id); { let id = id.to_owned(); std::thread::spawn(move || browse::forgotten(&id)); } self.windows.all(&m); self.windows.close(&format!("session={id}")) }
             what => {
                 if what == "tunnels" { *self.tunnels.lock().unwrap() = m.clone() }
+                if what == "plans" { *self.plans.lock().unwrap() = m.clone() }
                 return self.windows.all(&m)
             }
         }
@@ -322,7 +323,7 @@ fn ready(window: WebviewWindow, app: AppHandle, events: Page) {
     let s = shell(&app);
     let (state, why) = s.state.lock().unwrap().clone();
     let mut first = vec![json!({ "t": "link", "state": state, "text": why })];
-    if state == "ready" { first.push(s.sessions_event()); first.push(s.tunnels.lock().unwrap().clone()) }
+    if state == "ready" { first.push(s.sessions_event()); first.push(s.tunnels.lock().unwrap().clone()); first.extend(Some(s.plans.lock().unwrap().clone()).filter(|p| !p.is_null())) }
     if let Some(v) = s.update.version() { first.push(json!({ "t": "update", "version": v })) }
     s.windows.ready(window.label(), events, first);
 }

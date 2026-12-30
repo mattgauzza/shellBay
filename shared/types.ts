@@ -20,6 +20,8 @@ export type Session = {
   asking?: { file: string; change: import('./bridge.ts').Change } | null
   /** The plan's limits, as Claude's status line last gave them. */
   limits?: Record<string, { used_percentage?: number; resets_at?: number | null } | null> | null
+  /** How many tokens its model can hold, when its agent said. */
+  fits?: number | null
   chatId: string | null
   /** Another Claude account than the default one. */
   account?: string | null
@@ -93,6 +95,7 @@ export type EngineEvent =
   | { k: 'choices'; models: EngineChoice[]; modes: string[]; /** The commands and skills it takes after "/" as an engine. */ commands: { name: string; about: string; hint: string }[] }
   | { k: 'now'; model: string; effort: string; mode: string }
   | { k: 'limits'; v: unknown }
+  | { k: 'fits'; n: number }
   | { k: 'refused'; why: string }
   | { k: 'plan'; items: unknown }
   | { k: 'exit'; code: number }

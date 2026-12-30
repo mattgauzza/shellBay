@@ -1,9 +1,12 @@
+import { PromptSavings, type InputReport } from './InputTrial.tsx'
 import { useEffect, useState } from 'react'
-import type { Load, Used } from '../shared/bridge.ts'
+import type { KnownPlan, Load, Used } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
 import { Skeleton } from './Skeleton.tsx'
-import { agentName, isAgent } from './store.ts'
-import { limitName, limitsOf } from './limits.ts'
+import { agentName, isAgent, useStore } from './store.ts'
+import { limitsNow, limitsOf, planOf, type Limit, type Plan } from './limits.ts'
+import { ContextFacts, LimitList } from './Limits.tsx'
+import { Switch } from './Settings.tsx'
 
 const EVERY_MS = 3000
 /** Asks again every few seconds while the window is in view. A slow answer never piles up. */
@@ -43,124 +46,138 @@ export function useLoad(s: Session | null): Busy | null {
 export const useUsed = (s: Session) => useWatched<Used | null>(() => bay.used(s.id), `${s.id} ${s.chatId}`).value
 export const busyText = (b: Busy) => `${b.percent === null ? '' : `${b.percent < 10 ? b.percent.toFixed(1) : Math.round(b.percent)}% CPU, `}${b.memory}`
 
-const count = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(n))
-const when = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }), date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+/** The plan limits of a chat's account: what any chat heard last, or what this one says when nothing is shared. */
+export function useLimits(s: Session, used: Used | null, plan: Plan): Limit[] {
+  const { plans } = useStore(), known = planOf(plans, s)
+  // Codex in its terminal says its limits only in its log, so they are passed on to the other chats from here
+  useEffect(() => { if (s.agent === 'codex' && !s.engine && !s.remote && used?.limits.length && used.at > (known?.at ?? 0)) void bay.ask('heard-limits', { id: s.id, limits: used.limits, at: used.at }).catch(() => {}) }, [s.id, used?.at])
+  return known ? limitsNow(known) : limitsOf(s.agent, s.limits ?? null, used?.limits ?? null, plan)
+}
+
+const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }), date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const stamp = (at: number) => (new Date(at).toDateString() === new Date().toDateString() ? time : date).format(at)
-const span = (minutes: number) => (minutes % 10080 === 0 ? (minutes === 10080 ? 'This week' : `${minutes / 10080} weeks`) : minutes % 1440 === 0 ? (minutes === 1440 ? 'Today' : `${minutes / 1440} days`) : `${Math.round(minutes / 60)} hours`)
 function ago(at: number) {
   const m = Math.floor((Date.now() - at) / 60_000), h = Math.floor(m / 60)
   return h >= 48 ? `${Math.floor(h / 24)} days ago` : h ? `${h} h ${m % 60} min ago` : m ? `${m} min ago` : 'just now'
 }
-const Bar = ({ part, label }: { part: number; label: string }) => <meter min={0} max={100} high={85} value={part} aria-label={label} />
+const tokens = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'token' : 'tokens'}`
+const share = (part: number, all: number) => `${all ? Math.round((100 * part) / all) : 0}%`
 
+type Change = { semantic?: boolean; inputMode?: boolean; adaptive?: boolean; agentTools?: boolean; direct?: boolean; live?: boolean; paused?: boolean }
 type ShadowReport = {
   /** Turned on in Settings, under Beta program. */ beta?: boolean
-  adaptive?: boolean; direct?: boolean; live?: boolean; paused: boolean; skipped: number; saveError: boolean
+  adaptive?: boolean; agentTools?: boolean; direct?: boolean; live?: boolean; paused: boolean; skipped: number; saveError: boolean
+  input?: InputReport
   vocabulary?: { available: boolean; terms: number; hints: number; uses: number; cost: number; avoided: number; skipped: number; error: boolean }
   today: null | { term_deliveries?: number; group_letters?: number; group_tokens?: number; delivered: number; saved: number; learned: number; count: number; shorter: number; failures: number; original: number; proposed: number; micros: number }
-  windows: { name: string; reset: number; start: number; end: number; first: number; last: number; samples: number }[]
 }
 
-function ShadowUsage({ session }: { session: Session }) {
+/** What AAL knows, for those who turned it on in the beta program, and how to change it. */
+function useShadow(s: Session, off: boolean) {
   const [revision, refresh] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const { value: data } = useWatched<ShadowReport>(() => bay.ask('aal-shadow', { id: session.id }), session.id + ':' + revision)
-  // only for those who turned it on
-  if (!data?.beta) return null
-  const d = data.today, vocab = data.vocabulary
-  const toggle = async (change: { adaptive?: boolean; direct?: boolean; live?: boolean; paused?: boolean }) => {
+  const { value } = useWatched<ShadowReport>(() => bay.ask('aal-shadow', { id: s.id }), `${s.id}:${revision}`, off)
+  // the last answer stays while it is asked again, so the page does not jump after a switch
+  const [last, setLast] = useState<ShadowReport | null>(null)
+  useEffect(() => { if (value) setLast(value) }, [value])
+  const change = async (c: Change) => {
     setBusy(true)
-    try { await bay.ask('aal-shadow', { id: session.id, ...change }); setError(''); refresh(n => n + 1) }
+    try { await bay.ask('aal-shadow', { id: s.id, ...c }); setError(''); refresh((n) => n + 1) }
     catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
-  return <section className="aal-shadow">
-    <div className="row"><h3>Adaptive Agent Language (beta)</h3><b>{data.paused ? 'Paused' : data.live ? 'Live' : 'Shadow'}</b></div>
-    {data.live === undefined ? <p>Finish the update to enable live AAL.</p> : <div className="row">
-      <button className="link" disabled={busy || data.paused} onClick={() => toggle({ live: !data.live })}>{data.live ? 'Use shadow mode' : 'Enable live AAL'}</button>
-      <button className="link" disabled={busy} onClick={() => toggle({ paused: !data.paused })}>{data.paused ? 'Resume tracking' : 'Pause tracking'}</button>
-    </div>}
-    <p>{data.paused ? 'Tracking and compression paused for all chats.' : data.live ? 'Learns repeated agent message formats locally. Sends shorter versions only after an exact reconstruction check.' : 'Agents get original messages. No extra AI calls.'}</p>
-    {data.direct !== undefined && <>
-      <label><input type="checkbox" checked={data.direct} disabled={busy || !data.live || data.paused}
-        onChange={e => toggle({ direct: e.target.checked })} /> Ask agents to write concise handoffs (experimental)</label>
-      <p>Applies to new agent sessions in live mode across all projects. Running agents may retain earlier instructions. Check critical details. The account totals below cover delivery compression only.</p>
-    </>}
-    {vocab && <>
-      <h4>Empirical vocabulary</h4>
-      <label><input type="checkbox" checked={!!data.adaptive} disabled={busy || (!data.adaptive && (!data.live || data.paused || !data.direct || !vocab.available))}
-        onChange={e => toggle({ adaptive: e.target.checked })} /> Learn shortcuts from agent messages</label>
-      <p>Applies to all local chats in live mode with concise handoffs enabled. Stores repeated phrases on this computer, separately for each working folder. Agents see a shortcut when they use its phrase.</p>
-      {!vocab.available && <p>Requires the Empirical CLI with AAL and Node.js. Restart the session keeper after installing.</p>}
-      {vocab.error && <p>Learning failed. Use full words until the next successful update.</p>}
-      {!!vocab.skipped && <p>{vocab.skipped} learning updates skipped across all folders.</p>}
-      {data.adaptive && <>
-        <div className="row"><span>Terms loaded for this folder</span><b>{vocab.terms}</b></div>
-        <div className="row"><span>Hints offered / shortcuts used</span><b>{vocab.hints} / {vocab.uses}</b></div>
-        <div className="row"><span>Estimated sender tokens saved after hints</span><b>{vocab.avoided - vocab.cost}</b></div>
-        <p>Since the keeper started, shortcuts replaced an estimated {vocab.avoided} tokens and hints cost {vocab.cost}. Negative totals mean the hints cost more than they saved.</p>
+  const data = off ? null : value ?? last
+  return { data: data?.beta ? data : null, busy, error, change }
+}
+
+function AgentMessages({ s, data }: { s: Session; data: ShadowReport }) {
+  const d = data.today, v = data.vocabulary, sending = !!data.live && !data.paused
+  if (!d) return <section className="aal-messages"><h3>Agent messages today</h3><p>None yet for your {agentName(s)} chats.</p></section>
+  // what was only measured, because sending shorter messages was off
+  const missed = Math.max(0, d.original - d.proposed - d.saved), could = !d.saved && !sending && missed > 0, net = v ? v.avoided - v.cost : 0
+  return <section className="aal-messages">
+    <h3>Agent messages today</h3>
+    <strong className={`big ${d.saved ? 'good' : ''}`}>{could ? `Could save ${tokens(missed)}` : d.saved ? `${tokens(d.saved)} saved` : 'Nothing saved yet'}</strong>
+    <div>{could ? `Your agents’ messages used ${tokens(d.original)}. They could have used ${d.proposed.toLocaleString()}.` : d.saved ? `Your agents’ messages used ${tokens(d.original - d.saved)} instead of ${d.original.toLocaleString()}.` : `Your agents’ messages used ${tokens(d.original)}.`}</div>
+    <p>{could ? `${share(d.shorter, d.count)} of them (${d.shorter} of ${d.count}) could be shorter.` : `shellBay shortened ${share(d.delivered, d.count)} of them (${d.delivered} of ${d.count}).`} Estimated, for all your {agentName(s)} chats since midnight UTC.</p>
+    {!!d.failures && <p role="alert">{d.failures} {d.failures === 1 ? 'message' : 'messages'} could not be rebuilt exactly, so {d.failures === 1 ? 'it was' : 'they were'} sent in full.</p>}
+    <details><summary>More about these messages</summary>
+      {!could && missed > 0 && <div className="row"><span>Could have saved while sending was off</span><b>{tokens(missed)}</b></div>}
+      <div className="row"><span>Used a shortcut</span><b>{d.term_deliveries ?? 0}</b></div>
+      <div className="row"><span>Used shortened labels</span><b>{d.learned ?? 0}</b></div>
+      {!!d.group_letters && <div className="row"><span>Average message to a group</span><b>{tokens(Math.round((d.group_tokens ?? 0) / d.group_letters))}</b></div>}
+      <div className="row"><span>Time added per message</span><b>{(d.micros / d.count / 1000).toFixed(2)} ms</b></div>
+      {data.adaptive && v && <>
+        <div className="row"><span>Shortcuts learned in this folder</span><b>{v.terms}</b></div>
+        <div className="row"><span>Shortcuts offered, then used</span><b>{v.hints}, then {v.uses}</b></div>
+        <div className="row"><span>Shortcuts, net result</span><b>{net < 0 ? `${tokens(-net)} lost` : `${tokens(net)} saved`}</b></div>
       </>}
-    </>}
-    <h4>{agentName(session)} account today (UTC)</h4>
-    {d ? <>
-      {!!d.group_letters && <div className="row"><span>Average group message body</span><b>{Math.round((d.group_tokens ?? 0) / d.group_letters)} estimated tokens across {d.group_letters} deliveries</b></div>}
-      <div className="row"><span>Sent shorter</span><b>{d.delivered ?? 0} of {d.count} deliveries</b></div>
-      <div className="row"><span>With a vocabulary key</span><b>{d.term_deliveries ?? 0}</b></div>
-      <div className="row"><span>With learned field labels</span><b>{d.learned ?? 0}</b></div>
-      <div className="row"><span>Estimated tokens avoided</span><b>{(d.saved ?? 0).toLocaleString()}</b></div>
-      <div className="row"><span>Shorter candidates</span><b>{d.shorter} of {d.count} deliveries</b></div>
-      <div className="row"><span>Original tokens</span><b>{d.original.toLocaleString()}</b></div>
-      <div className="row"><span>Estimated tokens with AAL</span><b>{d.proposed.toLocaleString()}</b></div>
-      <div className="row"><span>Potential reduction</span><b>{d.original ? (100 * (1 - d.proposed / d.original)).toFixed(1) : 0}%</b></div>
-      <div className="row"><span>Reconstruction failures</span><b>{d.failures}</b></div>
-      <div className="row"><span>Background work per delivery</span><b>{(d.micros / d.count / 1000).toFixed(2)} ms</b></div>
-      <p>Estimates use o200k_base for both agents. Potential reduction includes shadow comparisons. Subscription savings are unknown.</p>
-    </> : <p>No incoming agent messages measured today.</p>}
-    <h4>Plan usage observed</h4>
-    {data.windows.map(w => <div key={w.name + w.reset}>
-      <div className="row"><span>{limitName(w.name)}</span><b>{w.samples > 1 && <>{w.first}% to </>}{w.last}%</b></div>
-      <p>Since {stamp(w.start)}. Resets {stamp(w.reset)}.</p>
-    </div>)}
-    <p>{data.windows.length ? 'Plan usage can include activity outside shellBay.' : 'Waiting for the provider to report usage and a reset time.'} Local tracking keeps up to 30 days of counts and plan readings.</p>
-    {!!data.skipped && <p>Skipped {data.skipped} observations since startup.</p>}
-    {(data.saveError || error) && <p role="alert">{error || 'Could not save the tracking history.'}</p>}
+      <p>The effect on your plan is not known.{data.adaptive && ' Shortcuts are counted since shellBay’s background process started.'}</p>
+    </details>
   </section>
 }
 
-/** What a chat has used, and what its programs use now. */
+function MessageSettings({ data, busy, error, change }: { data: ShadowReport; busy: boolean; error: string; change(c: Change): void }) {
+  const v = data.vocabulary, i = data.input, off = busy || data.paused, idle = off || !data.live
+  const line = (name: string, why: string, on: boolean, disabled: boolean, c: (on: boolean) => Change) => <label className="set"><b>{name}</b><p>{why}</p><Switch on={on} off={disabled} set={(x) => change(c(x))} /></label>
+  return <section className="aal-shadow">
+    <h3>Settings</h3>
+    {data.live === undefined ? <p>Finish the update to change these.</p> : <>
+      {line('Pause everything', 'Stops everything below, in all chats. Your choices are kept.', data.paused, busy, (paused) => ({ paused }))}
+      <div className={data.paused ? 'paused' : undefined}>
+        {line('Send shorter messages', 'Off: agents get the full message, and shellBay only measures what it could save.', !!data.live, off, (live) => ({ live }))}
+        {data.direct !== undefined && line('Ask agents to be brief', 'For new agent sessions, in all projects.', !!data.direct, idle, (direct) => ({ direct }))}
+        {v && line('Learn shortcuts', v.available ? 'Saves phrases your agents repeat on this PC, separately for each folder. Needs the two above.' : 'Needs the Empirical CLI with AAL, and Node.js. Restart shellBay’s background process after installing them.', !!data.adaptive, off || (!data.adaptive && (idle || !data.direct || !v.available)), (adaptive) => ({ adaptive }))}
+        {v && data.adaptive && line('Give agents shortcut tools', 'For new chats. About 143 tokens if all three tools load.', !!data.agentTools, off || (!data.agentTools && (idle || !data.direct || !v.available)), (agentTools) => ({ agentTools }))}
+        {i && line('Measure my prompts', 'This chat only. Turning it off clears the counts.', i.enabled, off, (inputMode) => ({ inputMode }))}
+        {i?.enabled && line('Find similar prompts', i.ready ? 'This chat only. Keeps up to 32 short prompts in memory until you turn it off. Avoid secrets.' : 'Needs the Empirical CLI with MiniLM. Run “empirical aal setup” to check it.', !!i.semantic, off || (!i.semantic && !i.ready), (semantic) => ({ semantic }))}
+      </div>
+    </>}
+    {v?.error && <p role="alert">Learning failed. Agents use full words until it works again.</p>}
+    {!!v?.skipped && <p>{v.skipped} {v.skipped === 1 ? 'message was' : 'messages were'} not learned from.</p>}
+    {!!data.skipped && <p>{data.skipped} {data.skipped === 1 ? 'message was' : 'messages were'} not counted since shellBay’s background process started.</p>}
+    {(data.saveError || error) && <p role="alert">{error || 'Could not save the counts.'}</p>}
+  </section>
+}
+
+function PlanCard({ name, at, limits }: { name: string; at?: number; limits: Limit[] }) {
+  return <div className="card"><header><b>{name}</b>{!!at && <span>Updated {stamp(at)}</span>}</header><LimitList limits={limits} /></div>
+}
+const same = (p: KnownPlan, s: Session) => p.agent === s.agent && p.account === (s.account ?? null)
+
+/** The plans of every agent account, what this chat has used, and what its programs use now. */
 export function Usage({ session: s, busy }: { session: Session; busy: Busy | null }) {
   const agent = isAgent(s), { value: u, looked } = useWatched<Used | null>(() => bay.used(s.id), `${s.id} ${s.chatId}`, !agent)
-  const full = u?.fits && u.context !== null ? Math.round((u.context / u.fits) * 100) : null
+  const { plans } = useStore(), known = planOf(plans, s), own = useLimits(s, u, null)
+  const aal = useShadow(s, !agent || !!s.remote || s.agent === 'copilot'), d = aal.data
+  // this chat's account first
+  const all = [...plans].sort((a, b) => Number(same(b, s)) - Number(same(a, s)))
   return (
     <div className="scroll usage">
+      {(agent || plans.length > 0) && <section className="plans">
+        <h3>Your plans</h3>
+        {!known && own.length > 0 && <PlanCard name={s.remote ? `${agentName(s)} on ${s.remote.host}` : agentName(s)} limits={own} />}
+        {all.map((p) => <PlanCard key={`${p.agent} ${p.account}`} name={agentName(p)} at={p.at} limits={limitsNow(p)} />)}
+        {!known && !own.length && agent && s.agent !== 'copilot' && <p>{s.agent === 'claude' ? 'Claude says its limits after its first answer.' : `${agentName(s)} has not said its limits yet.`}</p>}
+        {plans.length > 0 && <p>The same in every chat and project. They change when any chat hears new numbers.</p>}
+      </section>}
       {agent && <section>
         <h3>This chat</h3>
         {!looked ? <Skeleton label="Looking at what it used" rows={5} two={false} title={false} /> : s.agent === 'copilot' ? <p>Copilot does not write down what it uses until it ends. Its own footer shows it.</p> : !u ? <p>Nothing used yet</p> : <>
-          {u.context !== null && <div className="row"><span>In its context</span><b>{count(u.context)}{u.fits ? ` of ${count(u.fits)}` : ''}</b></div>}
-          {full !== null && <Bar part={full} label={`Context ${full}% full`} />}
-          <div className="row"><span>Sent</span><b>{count(u.sent)}</b></div>
-          <div className="row"><span>Sent again from its cache</span><b>{count(u.again)}</b></div>
-          <div className="row"><span>Written</span><b>{count(u.written)}</b></div>
-          {u.model && <div className="row"><span>Model</span><b>{u.model}</b></div>}
-          <p>In tokens, from {agentName(s)}’s own log at {stamp(u.at)}.{u.part && ' This chat is very long, so its beginning is not counted.'}{!u.fits && s.agent === 'claude' && ' Claude does not write down how much fits.'}</p>
+          <div className="card"><header><b>{agentName(s)}</b>{u.model && <span>{u.model}</span>}</header><ContextFacts s={s} used={u} /></div>
+          <p>In tokens, from {agentName(s)}’s own log at {stamp(u.at)}.{u.part && ' This chat is very long, so its beginning is not counted.'}{!u.fits && !s.fits && s.agent === 'claude' && (s.engine ? ' How full it is shows after its next answer.' : ' Claude does not say here how much fits.')}</p>
         </>}
       </section>}
-      {agent && s.agent !== 'copilot' && u && <section>
-        <h3>Your plan</h3>
-        {limitsOf(s.agent, s.limits ?? null, u.limits, null).map((l) => <div key={l.name}><div className="row"><span>{l.name}</span><b>{Math.round(l.used)}% used</b></div><Bar part={l.used} label={`${l.name}: ${Math.round(l.used)}% used`} />{l.resets && <p>Starts over {when.format(l.resets)}</p>}</div>)}
-        {!limitsOf(s.agent, s.limits ?? null, u.limits, null).length && <p>{s.agent === 'claude' ? 'Claude says this after its first answer. Type /usage in the chat to see it now.' : 'Codex has not said yet.'}</p>}
-      </section>}
-      {agent && !s.remote && s.agent !== 'copilot' && <ShadowUsage key={s.id} session={s} />}
+      {d && <AgentMessages s={s} data={d} />}
+      {d?.input?.enabled && <PromptSavings id={s.id} input={d.input} paused={d.paused} />}
       <section>
         <h3>This session on this PC</h3>
         {s.endedAt !== null ? <p>{s.status === 'asleep' ? 'It is asleep. It starts again, with the programs it ran, when you open it.' : 'It is not running.'}</p> : !busy ? <Skeleton label="Looking at what it uses" rows={3} two={false} title={false} /> : <>
-          <div className="row"><span>Processor</span><b>{busy.percent === null ? 'Looking' : `${busy.percent.toFixed(1)}%`}</b></div>
-          <div className="row"><span>Memory</span><b>{busy.memory}</b></div>
-          <div className="row"><span>Programs</span><b>{busy.processes}</b></div>
-          <p>Only this session: its agent and the programs it started. Other sessions are not counted.</p>
+          <div className="trio"><div><strong>{busy.percent === null ? '…' : `${busy.percent.toFixed(1)}%`}</strong><span>processor</span></div><div><strong>{busy.memory}</strong><span>memory</span></div><div><strong>{busy.processes}</strong><span>{busy.processes === 1 ? 'program' : 'programs'}</span></div></div>
+          <p>Only this session: its agent and the programs it started.</p>
         </>}
-        <div className="row"><span>Started</span><b>{ago(s.createdAt)}</b></div>
-        {s.endedAt !== null && <div className="row"><span>{s.status === 'asleep' ? 'Asleep since' : 'Ended'}</span><b>{ago(s.endedAt)}</b></div>}
+        <p>Started {ago(s.createdAt)}.{s.endedAt !== null && ` ${s.status === 'asleep' ? 'It fell asleep' : 'It ended'} ${ago(s.endedAt)}.`}</p>
       </section>
+      {d && <MessageSettings data={d} busy={aal.busy} error={aal.error} change={aal.change} />}
     </div>
   )
 }

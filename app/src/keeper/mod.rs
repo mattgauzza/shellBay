@@ -14,6 +14,8 @@ mod reports;
 mod resume;
 mod saved;
 mod shadow;
+mod input;
+mod plans;
 mod vocabulary;
 mod screen;
 mod sleep;
@@ -96,6 +98,8 @@ struct Starting { run: u64, size: Size, waiting: Vec<(u64, Value)>, early: Vec<M
 struct Keeper {
     shadow: shadow::Shadow,
     vocabulary: vocabulary::Vocabulary,
+    /// The plan limits of each agent account, which every chat shares.
+    plans: plans::Plans,
     home: PathBuf, me: Sender<Msg>, saver: Sender<Vec<Session>>, reports: Reports, tunnels: Tunnels,
     peers: HashMap<u64, (Peer, HashSet<String>)>,
     /// shellBay's own helpers. They hear what windows hear, but do not keep the keeper alive.
@@ -178,7 +182,7 @@ pub fn run() {
     std::thread::spawn(shell::powershell); // the first session then does not wait for the copy
     if whole { saved::tidy(&home, &sessions) }
     if std::env::var("SHELLBAY_HISTORY").as_deref() != Ok("0") { helper::start(home.clone(), me.clone()) }
-    let mut k = Keeper { vocabulary: vocabulary::Vocabulary::new(&home), shadow: shadow::Shadow::start(&home), tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), group_runs: HashMap::new(), group_limit: None, recaps: HashMap::new(), browser: Default::default(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
+    let mut k = Keeper { plans: plans::Plans::read(&home, &sessions), vocabulary: vocabulary::Vocabulary::new(&home), shadow: shadow::Shadow::start(&home), tunnels: Tunnels::read(&home, me.clone()), home: home.clone(), me, saver, reports, peers: HashMap::new(), activity: Default::default(), sleep_look: Instant::now(), conn_look: Instant::now(), sleep_setting: None, showing: HashMap::new(), restored: HashMap::new(), told_early: HashMap::new(), group_runs: HashMap::new(), group_limit: None, recaps: HashMap::new(), browser: Default::default(), idle_since: HashMap::new(), helpers: HashMap::new(), no_history: None, sessions, live: HashMap::new(), engines: HashMap::new(), starting: HashMap::new(), looking: HashMap::new(), looked: None, first: HashMap::new(), last: HashMap::new(), held: vec![], runs: 0, save_failed: false, quitting: false, waking: HashSet::new() };
     let (mut ticked, mut alone) = (Instant::now(), Instant::now());
     while !(k.quitting && k.live.is_empty() && k.engines.is_empty() && k.starting.is_empty()) {
         // while a window is behind, it is looked at more often
@@ -240,6 +244,14 @@ impl Keeper {
         if keep { self.save() }
     }
 
+    fn plans_event(&self) -> Value { json!({ "t": "plans", "plans": self.plans.list() }) }
+    /// A chat heard its plan's limits. They are its account's, so every chat has them at once.
+    fn hear_limits(&mut self, id: &str, v: Value, at: i64) {
+        let Some(s) = self.sessions.iter().find(|s| s.id == id) else { return };
+        if self.plans.heard(s, &v, at) { let m = self.plans_event(); self.tell(&m) }
+        if self.session(id).is_some_and(|s| s.limits.as_ref() != Some(&v)) { self.change(id, false, |s| s.limits = Some(v)) }
+    }
+
     fn take(&mut self, m: Msg) {
         // a program can print, or even end, before it is said to have started
         if let Msg::Output { id, run, .. } | Msg::Over { id, run, .. } | Msg::EngineLine { id, run, .. } | Msg::EngineOver { id, run, .. } = &m && let Some(s) = self.starting.get_mut(id).filter(|s| s.run == *run) { return s.early.push(m) }
@@ -248,6 +260,7 @@ impl Keeper {
                 p.send(&json!({ "t": "keeper", "runs": std::env::current_exe().unwrap_or_default() }));
                 p.send(&json!({ "t": "sessions", "sessions": self.sessions }));
                 p.send(&json!({ "t": "tunnels", "tunnels": self.tunnels.list() }));
+                p.send(&self.plans_event());
                 if self.save_failed { p.send(&json!({ "t": "saving", "ok": false })) }
                 if let Some(why) = &self.no_history { p.send(&json!({ "t": "history", "ok": false, "text": why })) }
                 self.peers.insert(p.id, (p, HashSet::new()));
@@ -290,7 +303,7 @@ impl Keeper {
 
     fn signal(&mut self, id: &str, mut x: Signal, at: i64) {
         // the limits say nothing about what it does now
-        if let Signal::Limits(v) = &x { let v = v.clone(); if self.session(id).is_some_and(|s| s.limits.as_ref() != Some(&v)) { self.change(id, false, |s| s.limits = Some(v)) } return }
+        if let Signal::Limits(v) = &x { return self.hear_limits(id, v.clone(), at) }
         let Some(l) = self.live.get_mut(id) else { return };
         if !matches!(x, Signal::Tick | Signal::Output | Signal::Seen | Signal::PromptGone) { l.heard = true }
         let heard = x.clone();

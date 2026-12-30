@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import type { AgentUpdate, Bay, BrowserState, Event, Tunnel } from '../shared/bridge.ts'
+import type { AgentUpdate, Bay, BrowserState, Event, KnownPlan, Tunnel } from '../shared/bridge.ts'
 import type { Session, Status } from '../shared/types.ts'
 import { engineHeard, engineAgain } from './engine.ts'
 
@@ -20,6 +20,8 @@ export type State = {
   /** Agents installed with npm, and the newest version of each. */
   agents: AgentUpdate[]
   tunnels: Tunnel[]
+  /** The plan limits of each agent account, which every chat shares. */
+  plans: KnownPlan[]
   /** False when past sessions cannot be read or saved. */
   history: boolean
   historyText: string
@@ -31,7 +33,7 @@ export type State = {
   browserOn: boolean
   browser: BrowserState | null
 }
-let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, agents: [], tunnels: [], history: true, historyText: '', epoch: 0, asked: null, browserOn: false, browser: null }
+let state: State = { sessions: [], popped: [], projects: [], link: 'lost', linkText: '', saving: true, update: null, agents: [], tunnels: [], plans: [], history: true, historyText: '', epoch: 0, asked: null, browserOn: false, browser: null }
 const changed = new Set<() => void>(), output = new Map<string, (e: Event) => void>()
 let onShow: (id: string) => void = () => {}
 export type Dragged = Extract<Event, { t: 'drag' | 'drop' }>
@@ -59,6 +61,7 @@ bay.onEvent((e) => {
     case 'popped': set({ popped: e.popped, projects: e.projects }); break
     case 'link': set({ link: e.state, linkText: e.text ?? '' }); break
     case 'tunnels': set({ tunnels: e.tunnels }); break
+    case 'plans': set({ plans: e.plans }); break
     case 'saving': set({ saving: e.ok }); break
     case 'agents': set({ agents: e.list }); break
     case 'browser': set({ browser: e }); break

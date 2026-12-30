@@ -1,10 +1,11 @@
+import { useInputDraft } from './InputTrial.tsx'
 import { SwitchProject } from './ProjectPicker.tsx'
 import { Crab } from './Crab.tsx'
 import { modeWaits, type Doing } from './agentScreen.ts'
 import { FILE, whereAre } from './where.ts'
 import { keepOne } from './keep.ts'
 import { quoteToIdea, typedIn } from './ideas.ts'
-import { useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
+import { useCallback, useLayoutEffect, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import type { Said } from '../shared/bridge.ts'
 import { lastTold, soFar, workingSince } from './turn.ts'
 import type { Session } from '../shared/types.ts'
@@ -21,12 +22,11 @@ import { agentName, current } from './store.ts'
 import { named } from './suggest.ts'
 import { Suggestions } from './Suggestions.tsx'
 import { ChangeCard } from './Change.tsx'
-import { Limits } from './Limits.tsx'
-import { limitsOf } from './limits.ts'
+import { Context, Limits } from './Limits.tsx'
 import { hasReturned, takeReturned, usePostbox, wakingUp, type Sent } from './postbox.ts'
 import { runHere, shellParts, stopRun, useRuns, withRuns, shellWords } from './shellmode.ts'
 import { takeFocus } from './Terminal.tsx'
-import { useUsed } from './Usage.tsx'
+import { useLimits, useUsed } from './Usage.tsx'
 import { EFFORTS, MODES, useSuggest, type Other } from './useSuggest.tsx'
 
 /** An engine session's state, as the chat reads a terminal's screen: it always takes a message while it runs. */
@@ -141,6 +141,10 @@ export function Chat({ known, session: s, branch, starting, lost, onWake, onTerm
   const [modeLater, setModeLater] = useState(false)
   useEffect(() => { if (s.status !== 'working' && s.status !== 'needs-you') setModeLater(false) }, [s.status])
   const [files, setFiles] = useState<Attached[]>(was?.files ?? []), filesNow = useRef(files); filesNow.current = files
+  const replaceDraft = useCallback((next: string) => {
+    setDraft(next); setAt(next.length); setWrong(''); field.current?.focus()
+  }, [])
+  useInputDraft(s.id, s.engine && !s.remote && !files.length && !draft.startsWith('!') ? draft : '', replaceDraft)
   const { sent, setSent, busy } = usePostbox(s.id)
   // the last words of its that are saved, so what it is writing shows only until they are
   const [saidLast, setSaidLast] = useState('')
@@ -306,7 +310,7 @@ export function Chat({ known, session: s, branch, starting, lost, onWake, onTerm
   const hint = dropping ? 'Drop to add it to your message' : lost ? 'Connecting to your sessions again' : now.question || approving ? 'Answer the question above first' : ended ? (onWake ? 'Send a message to continue this chat' : 'This session has ended') : now.suggestion && listens && !working ? `${now.suggestion}   (Tab to use it)` : `Message ${name}, or type / for commands and @ for files`
   // a copy has nothing of its own until something is said in it
   const copied = s.started ? undefined : /--resume ([0-9a-f-]{36}) --fork-session$/.exec(s.command)?.[1]
-  const full = used?.fits && used.context !== null ? Math.round((used.context / used.fits) * 100) : null
+  const limits = useLimits(s, used, now.plan)
   return (
     <>
     <Reading pinPlan={working} agent={s.agent} chatId={copied ?? s.chatId!} title={s.title} live={!ended} soon={working || sent.some((m) => m.state === 'sent')} fresh={!s.started && !copied} look={`${s.status} ${sent.length}`} jump={sent.length ? sent.at(-1)!.at : 0} bare onSaid={(l) => { settle(l); setSaidLast(l.findLast((x) => x.who === 'agent')?.text ?? ''); setTold((was) => { const t = lastTold(was[0] ?? null, l); return t === (was[0] ?? null) ? was : t ? [t] : [] }) }} onSide={onSide} onFork={onFork} onOffer={onOffer} onQuote={ended && !onWake ? undefined : quote} onUndo={(file, change) => bay.undoChange(s.id, file, change).then(() => null, (e: Error) => { onError(e.message); return e.message })} onRewind={onRewind} onFile={(f) => bay.openFile(s.id, f)}
@@ -344,8 +348,8 @@ export function Chat({ known, session: s, branch, starting, lost, onWake, onTerm
           {s.agent === 'codex' && <button title="Change what Codex may do without asking. Its choices show here" disabled={!free} onClick={() => post('/permissions')}>Permissions</button>}
           {used?.effort && (s.agent === 'claude' || s.agent === 'codex') && <button title={s.agent === 'claude' ? 'Change how hard Claude thinks' : 'Change the model and how hard it thinks'} disabled={!free} onMouseDown={(e) => e.preventDefault()} onClick={() => { if (s.agent === 'claude') { hints.open(hints.menu === 'effort' ? null : 'effort'); field.current?.focus() } else post('/model') }}>{EFFORTS[used.effort]?.[0] ?? `${used.effort} effort`}</button>}
           </>}
-          <Limits limits={limitsOf(s.agent, s.limits ?? null, used?.limits ?? null, now.plan)} who={name} onAll={onUsage} />
-          {full !== null && !s.engine && <button title="See what fills the chat's context" disabled={!free} onClick={() => post('/context')}>{full}% full</button>}
+          <Context s={s} used={used} who={name} onAll={onUsage} onMore={s.engine || !free ? undefined : () => post('/context')} />
+          <Limits limits={limits} who={name} onAll={onUsage} />
         </footer>
       </div>} />
     {switching && <SwitchProject id={s.id} folder={s.cwd} known={known} onClose={() => setSwitching(false)} />}

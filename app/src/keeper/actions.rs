@@ -62,7 +62,12 @@ impl Keeper {
         if matches!(what, "say" | "answer" | "set" | "stop" | "write") && !id.is_empty() { self.idle_since.insert(id.clone(), now()); }
         if let Some(a) = self.engine_act(what, &id, m) {
             // Matt wrote to it, so its group goes on
-            if what == "say" && a.is_ok() { self.matt_wrote(&id) }
+            if what == "say" && a.is_ok() {
+                if self.shadow.joined() && let Some(s) = self.sessions.iter().find(|s| s.id == id && s.engine && s.remote.is_none()) {
+                    self.shadow.input(&id, &s.cwd, text(m, "text"));
+                }
+                self.matt_wrote(&id)
+            }
             return a
         }
         if let Some(a) = self.browser_act(peer, what, m) { return a }
@@ -75,10 +80,22 @@ impl Keeper {
                 }
                 return Ok(super::beta::list(&self.home))
             }
+            // a Codex chat in its terminal writes its limits in its log, which the window reads
+            "heard-limits" => {
+                let Some(s) = self.session(&id).filter(|s| s.agent == Agent::Codex && !s.engine).cloned() else { return Ok(Value::Null) };
+                let limits: serde_json::Map<_, _> = m["limits"].as_array().into_iter().flatten().filter_map(|l| {
+                    let name = match l["minutes"].as_i64()? { 300 => "five_hour".to_owned(), 10080 => "seven_day".to_owned(), n => format!("{n}_minutes") };
+                    Some((name, json!({ "used_percentage": l["used"].as_f64()?, "resets_at": l["resets"].as_i64().map(|t| t / 1000) })))
+                }).collect();
+                if self.plans.heard(&s, &Value::Object(limits), m["at"].as_i64().unwrap_or(0).min(now())) { let m = self.plans_event(); self.tell(&m) }
+                return Ok(Value::Null)
+            }
             "aal-shadow" => {
                 let Some(s) = self.session(&id) else { return refuse("There is no such session") };
                 let s = s.clone();
-                let mut report = self.shadow.summary(s.agent, s.account.clone(), m["paused"].as_bool(), m["live"].as_bool(), m["direct"].as_bool(), m["adaptive"].as_bool());
+                let mut report = self.shadow.summary(s.agent, s.account.clone(), m);
+                if !report.is_null() && s.engine && s.remote.is_none() { report["input"] = self.shadow.input_report(&id,&s.cwd,m); }
+                if report["input"]["full"] == true { return refuse("Prompt measurement is already on in 64 chats. Switch it off in another chat first.") }
                 if !report.is_null() { report["vocabulary"] = self.vocabulary.report(&s, self.shadow.adaptive()); }
                 return if report.is_null() { refuse("Shadow tracking is unavailable") } else { Ok(report) }
             }
@@ -115,6 +132,14 @@ impl Keeper {
                 for id in &ids { if let Err(e) = self.wake(id, false) { self.change(id, true, |s| s.note = e.0.clone()) } }
                 self.showing.insert(peer, ids);
                 return Ok(Value::Null)
+            }
+            "aal-tool" => {
+                let Some(s) = self.session(text(m,"from")).cloned() else { return refuse("Unknown chat") };
+                if !self.shadow.agent_tools() || !s.engine || !s.open || s.remote.is_some() || s.cwd.is_empty()
+                    || super::tools::turned_off(&self.home).iter().any(|g| g == "chats")
+                { return refuse("AAL shortcuts are inactive") }
+                return self.vocabulary.tool(&s, text(m,"name"), &m["args"])
+                    .map_err(|e| Refused(e.into(),"refused"))
             }
             "tell" => return self.tell_chat(m),
             "chats" => return self.chats(text(m, "from")),
@@ -153,6 +178,8 @@ impl Keeper {
             "reopen" => return self.reopen(&s, m),
             "undo" => return self.undo(&s, m),
             "close" => {
+                self.shadow.forget_input(&id);
+                self.vocabulary.forget_chat(&id);
                 self.last.remove(&id);
                 let was = self.session(&id).map(|s| s.status).unwrap_or_default();
                 if let Some(l) = self.engines.get_mut(&id) { l.closing.get_or_insert((Instant::now() + UNDO, was)); }
@@ -188,6 +215,7 @@ impl Keeper {
                 if cwd.eq_ignore_ascii_case(&s.cwd) { return self.shown(&id) }
                 self.end_engine(&id);
                 if let Some(l) = self.live.remove(&id) { l.pty.kill(); self.reports.forget(&id) }
+                if s.cwd != cwd { self.shadow.forget_input(&id); }
                 self.change(&id, true, |s| { s.cwd = cwd; s.project = project; s.project_root = root });
                 self.start(&id, size(m), s.started);
                 return self.shown(&id)
@@ -199,6 +227,8 @@ impl Keeper {
                 if let Some(l) = self.live.remove(&id) { l.pty.kill(); self.reports.forget(&id) }
                 self.end_engine(&id);
                 self.sessions.retain(|s| s.id != id);
+                self.shadow.forget_input(&id);
+                self.vocabulary.forget_chat(&id);
                 self.last.remove(&id);
                 saved::drop_screen(&self.home, &id);
                 self.save();
@@ -307,6 +337,7 @@ impl Keeper {
         if self.runs(id) { return if s.open { self.shown(id) } else { self.undo(s, m) } }
         if s.remote.is_some() { self.change(id, false, |s| if let Some(r) = &mut s.remote { r.lost = false }) } else if text(m, "cwd").is_empty() { self.place(&s.cwd)?; } else {
             let Place { cwd, project, root } = self.place(text(m, "cwd"))?;
+            if s.cwd != cwd { self.shadow.forget_input(id); }
             self.change(id, false, |s| { s.cwd = cwd; s.project = project; s.project_root = root });
         }
         let resume = s.started && if s.remote.is_some() { agent_of(&s.command).chats() } else { s.agent.chats() && s.chat_id.is_some() };

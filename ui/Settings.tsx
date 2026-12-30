@@ -15,7 +15,7 @@ const LOOKING = 'Looking for a newer version.'
 type Props = { hidden: boolean; info: Info; fontSize: number; onFont(by: number): void; update: { version: string } | null; onStorage(): void; onSupport(): void; onRenew(): void; onError(text: string): void }
 
 const Line = ({ name, why, children }: { name: string; why?: string; children: ReactNode }) => <label className="option"><span><b>{name}</b>{why && <span>{why}</span>}</span>{children}</label>
-export const Switch = ({ on, set, label }: { on: boolean | null; set(on: boolean): void; label?: string }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null} aria-label={label} onChange={(e) => set(e.target.checked)} />
+export const Switch = ({ on, off, set, label }: { on: boolean | null; off?: boolean; set(on: boolean): void; label?: string }) => <input type="checkbox" role="switch" checked={!!on} disabled={on === null || off} aria-label={label} onChange={(e) => set(e.target.checked)} />
 /** Claude waits for its limit by itself unless told not to. shellBay does it for the others. */
 const GOES_ON = [['claude', 'Claude', 'Claude waits in the open session. It does not wait by itself for a limit that is more than a day away.'], ['codex', 'Codex', 'shellBay asks it to continue.'], ['copilot', 'Copilot', 'shellBay asks it to continue. A monthly quota is not waited for.']] as const
 
@@ -54,6 +54,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
           <Line name="Open shellBay when Windows starts" why="It also remembers what is open in other terminals, in case the PC goes off."><Switch on={start} set={(on) => void bay.withWindows(on).then(setStart, () => {})} /></Line>
         </div>
       </section>
+      <BetaProgram hidden={hidden} />
       <section>
         <h2>Explorer</h2>
         <div className="options"><Line name="Open Project in shellBay" why="Adds it to the menu when you right-click a folder or the space inside one."><Switch on={menu} set={(on) => void bay.inExplorer(on).then(setMenu, () => {})} /></Line></div>
@@ -103,7 +104,6 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
         </div>
       </section>
       <BrowserSetting />
-      <BetaProgram hidden={hidden} />
       <section>
         <h2>History</h2>
         <div className="options"><div className="option"><span><b>Storage</b><span>How long chats are kept, where they are and which projects are saved.</span></span><button onClick={onStorage}>Open</button></div></div>
@@ -123,8 +123,9 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
 /** Features that are still being tried out, as the keeper lists them. Each is off until the person turns it on. */
 function BetaProgram({ hidden }: { hidden: boolean }) {
   // null until the keeper says; old when it is from before the program
-  const [list, setList] = useState<BetaFeature[] | 'old' | null>(null), [error, setError] = useState('')
-  useEffect(() => { if (!hidden) void bay.ask('beta', {}).then(setList, () => setList('old')) }, [hidden])
+  const [list, setList] = useState<BetaFeature[] | 'old' | null>(null), [error, setError] = useState(''), { epoch } = useStore()
+  // asked again when the keeper comes back, as after an update, which can happen while this page is open
+  useEffect(() => { if (!hidden) void bay.ask('beta', {}).then(setList, () => setList('old')) }, [hidden, epoch])
   const turn = (feature: string, on: boolean) => { setError(''); void bay.ask('beta', { feature, on }).then(setList, (e: Error) => setError(e.message)) }
   if (!list?.length) return null
   return (

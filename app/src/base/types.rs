@@ -55,6 +55,8 @@ pub struct Session {
     pub asking: Option<serde_json::Value>,
     /// The plan's limits, as Claude's status line last gave them.
     pub limits: Option<serde_json::Value>,
+    /// How many tokens its model can hold, when its agent said.
+    pub fits: Option<u64>,
     pub chat_id: Option<String>,
     /// Another Claude account than the usual one.
     pub account: Option<String>,

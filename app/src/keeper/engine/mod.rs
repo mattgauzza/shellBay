@@ -33,6 +33,8 @@ pub enum Event {
     /// It would not do what it was asked, such as a mode it was not started to allow.
     Refused { why: String },
     Limits { v: Value },
+    /// How many tokens its model can hold.
+    Fits { n: u64 },
     Plan { items: Value },
     Exit { code: i64 },
 }

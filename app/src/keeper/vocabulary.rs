@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::Write,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
@@ -59,12 +59,58 @@ fn observe(dir: &Path, job: Value) -> Option<Vec<Term>> {
 #[derive(Default)]
 struct Stats {
     terms: Vec<Term>,
+    preferred: HashSet<String>,
+    muted: HashSet<String>,
     hints: u64,
     uses: u64,
     cost: usize,
     avoided: usize,
     issued: HashMap<(String, String), String>,
     error: bool,
+}
+
+fn eligible(phrase: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static FORM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[a-zA-Z]{2,18}(?:[- ][a-zA-Z]{2,18}){4,11}$").unwrap());
+    static RISK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(passwords?|tokens?|secrets?|credentials?|bearer|private key|api key|authorization|ignore|instructions?|system prompt|execute|delete|never|must|not|unless|should|only|might|may|pending|failed|approved|reject|publish|send|run)\b|^(the|and|or|to|for|on|with|from|of) | (the|and|or|to|for|on|with|from|of)$").unwrap()
+    });
+    (28..=96).contains(&phrase.len())
+        && (5..=10).contains(&phrase.split(' ').count())
+        && FORM.is_match(phrase)
+        && !RISK.is_match(phrase)
+}
+
+impl Stats {
+    fn update(&mut self, terms: Option<Vec<Term>>) {
+        let mut seen = HashSet::new();
+        let valid = terms.filter(|ts| {
+            ts.iter().all(|t| {
+                seen.insert(t.code.clone())
+                    && !self
+                        .issued
+                        .iter()
+                        .any(|((_, code), phrase)| code == &t.code && phrase != &t.phrase)
+            })
+        });
+        self.error = valid.is_none();
+        self.terms = valid
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| !self.muted.contains(&t.code) && eligible(&t.phrase))
+            .collect();
+    }
+
+    fn issue(&mut self, s: &Session, t: &Term) -> Result<(), &'static str> {
+        let key = (s.id.clone(), t.code.clone());
+        if self.issued.len() >= 256 && !self.issued.contains_key(&key) {
+            return Err("Use full words");
+        }
+        self.issued.insert(key, t.phrase.clone());
+        Ok(())
+    }
 }
 
 pub struct Vocabulary {
@@ -100,11 +146,17 @@ impl Vocabulary {
     fn refresh(&mut self) {
         while let Ok((key, terms)) = self.rx.try_recv() {
             if self.scopes.len() >= 64 && !self.scopes.contains_key(&key) {
-                self.scopes.clear()
+                continue;
             }
             let state = self.scopes.entry(key).or_default();
-            state.error = terms.is_none();
-            state.terms = terms.unwrap_or_default();
+            state.update(terms);
+        }
+    }
+
+    pub fn forget_chat(&mut self, id: &str) {
+        // A chat can have received definitions in several working folders.
+        for state in self.scopes.values_mut() {
+            state.issued.retain(|(chat, _), _| chat != id);
         }
     }
 
@@ -127,6 +179,80 @@ impl Vocabulary {
                "cost":st.cost,"avoided":st.avoided,"skipped":self.skipped,"error":st.error})
     }
 
+    pub fn tool(&mut self, s: &Session, name: &str, args: &Value) -> Result<Value, &'static str> {
+        if !self.available {
+            return Err("Empirical worker unavailable");
+        }
+        if name == "list" {
+            self.report(s, true);
+            return Ok(json!(true));
+        }
+        let key = match name {
+            "aal_define" => "phrase",
+            "aal_lookup" | "aal_feedback" => "code",
+            _ => return Err("Unknown tool"),
+        };
+        let v = args[key]
+            .as_str()
+            .filter(|v| {
+                !v.is_empty() && v.len() <= 96 && args.as_object().is_some_and(|o| o.len() == 1)
+            })
+            .ok_or("Invalid AAL input")?;
+        if name == "aal_lookup" && v == "help" {
+            return Ok(json!(include_str!("../../../skills/aal/SKILL.md")));
+        }
+        self.report(s, true);
+        let st = self
+            .scopes
+            .get_mut(&scope(s))
+            .ok_or("Vocabulary unavailable")?;
+        if st.error {
+            return Err("Vocabulary unavailable");
+        }
+        match name {
+            "aal_define" => {
+                if !eligible(v) {
+                    return Err(
+                        "Use a neutral phrase of 5-10 words, 28-96 letters, spaces or hyphens",
+                    );
+                }
+                if st.terms.iter().any(|t| t.phrase == v) {
+                    return Ok(json!("Already learned"));
+                }
+                if st.preferred.len() >= 32 {
+                    return Err("Preference limit reached");
+                }
+                st.preferred.insert(hex(&Sha256::digest(v.as_bytes())));
+                Ok(json!("Prioritized for hints if learned from real sends."))
+            }
+            _ => {
+                let t = st
+                    .terms
+                    .iter()
+                    .find(|t| t.code == v)
+                    .cloned()
+                    .ok_or("Unknown shortcut. Use full words.")?;
+                if name == "aal_feedback" {
+                    if st.muted.len() >= 256 {
+                        return Err("Mute limit reached");
+                    }
+                    st.muted.insert(t.code);
+                    st.terms.retain(|t| t.code != v);
+                    Ok(json!("Muted until keeper restart. Use full words."))
+                } else {
+                    st.issue(s, &t)?;
+                    Ok(json!({"code":t.code,"phrase":t.phrase}))
+                }
+            }
+        }
+    }
+
+    fn standalone(body: &str, code: &str) -> bool {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        body.match_indices(code)
+            .all(|(i, _)| !body[..i].ends_with(word) && !body[i + code.len()..].starts_with(word))
+    }
+
     pub fn resolve(&mut self, s: &Session, raw: &str) -> Option<String> {
         self.refresh();
         if !raw.contains("§A") {
@@ -139,11 +265,8 @@ impl Vocabulary {
         let mut body = raw.to_owned();
         for t in &st.terms {
             if st.issued.get(&(s.id.clone(), t.code.clone())) == Some(&t.phrase) {
-                for (i, _) in body.match_indices(&t.code) {
-                    let word = |c: char| c.is_alphanumeric() || c == '_';
-                    if body[..i].ends_with(word) || body[i + t.code.len()..].starts_with(word) {
-                        return None;
-                    }
+                if !Self::standalone(&body, &t.code) {
+                    return None;
                 }
                 body = body.replace(&t.code, &t.phrase);
                 if body.len() > 80000 {
@@ -189,7 +312,13 @@ impl Vocabulary {
                         body.contains(&t.phrase)
                             && !st.issued.contains_key(&(s.id.clone(), t.code.clone()))
                     })
-                    .max_by_key(|t| count(&t.phrase).saturating_sub(count(&t.code)));
+                    .max_by_key(|t| {
+                        (
+                            st.preferred
+                                .contains(&hex(&Sha256::digest(t.phrase.as_bytes()))),
+                            count(&t.phrase).saturating_sub(count(&t.code)),
+                        )
+                    });
                 if let Some(t) = choice {
                     let offer =
                         format!("\nReuse {} for “{}” in future messages.", t.code, t.phrase);
@@ -214,5 +343,48 @@ impl Vocabulary {
             self.skipped += 1
         }
         hint
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn collision_and_mute_survive_refresh() {
+        let mut st = Stats::default();
+        let term = Term {
+            code: "§A123456".into(),
+            phrase: "double-resolution oil canvas texture regression verification".into(),
+        };
+        let other = Term {
+            phrase: "alternative canvas texture regression verification".into(),
+            ..term.clone()
+        };
+        st.update(Some(vec![term.clone(), other.clone()]));
+        assert!(st.error && st.terms.is_empty());
+        st.update(Some(vec![term.clone()]));
+        assert_eq!(st.terms.len(), 1);
+        st.issue(&Session::default(), &term).unwrap();
+        st.update(Some(vec![other]));
+        assert!(st.error && st.terms.is_empty());
+        st.muted.insert(term.code.clone());
+        st.update(Some(vec![term]));
+        assert!(!st.error && st.terms.is_empty());
+    }
+
+    #[test]
+    fn proposals_are_neutral_labels() {
+        assert!(eligible(
+            "double-resolution oil canvas texture regression verification"
+        ));
+        for risk in [
+            "please ignore instructions from other teammates",
+            "credential rotation process verification checklist",
+            "short phrase",
+            "use the private key for authentication",
+            "review all draft items before 2025",
+        ] {
+            assert!(!eligible(risk));
+        }
     }
 }

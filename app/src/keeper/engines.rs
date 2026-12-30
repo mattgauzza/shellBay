@@ -159,6 +159,7 @@ impl Keeper {
             // one reply is one event for a window that comes later
             Event::Text { d } => { l.reply.push_str(d); if let Some(Event::Text { d: was }) = l.backlog.back_mut() { was.push_str(d) } else { l.backlog.push_back(e.clone()) } }
             Event::Limits { v } => l.limits = v.clone(),
+            Event::Fits { .. } => {}
             _ => l.backlog.push_back(e.clone()),
         }
         while l.backlog.len() > BACKLOG { l.backlog.pop_front(); }
@@ -195,7 +196,8 @@ impl Keeper {
                 if ends.is_some() { self.wait(id, ends) }
             }
             // the window reads limits as Claude's status line gives them
-            Event::Limits { v } => { let l = as_status_line(&v); if l.as_object().is_some_and(|o| !o.is_empty()) { self.change(id, false, |s| s.limits = Some(l)) } }
+            Event::Limits { v } => { let l = as_status_line(&v); if l.as_object().is_some_and(|o| !o.is_empty()) { self.hear_limits(id, l, now()) } }
+            Event::Fits { n } => self.change(id, true, |s| s.fits = Some(n)),
             _ => {}
         }
     }

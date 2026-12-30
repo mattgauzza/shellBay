@@ -1,5 +1,6 @@
 //! Delivery settings and background measurements.
 use crate::base::aal;
+use super::input;
 use crate::base::{home::write_whole, now, types::{Agent, Session}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -34,6 +35,8 @@ struct History {
     direct: bool,
     #[serde(default)]
     adaptive: bool,
+    #[serde(default)]
+    agent_tools: bool,
     paused: bool, profiles: Vec<Profile>,
     #[serde(skip)]
     save_error: bool,
@@ -132,9 +135,10 @@ impl Replay {
 }
 
 enum Event {
+    Input(input::Meter, String),
     Limits(Value),
     Message(u64, String),
-    Settings { paused: bool, live: bool, direct: bool, adaptive: bool },
+    Settings { paused: bool, live: bool, direct: bool, adaptive: bool, agent_tools: bool },
     /// The beta feature was turned on or off.
     Turned(bool),
 }
@@ -142,12 +146,14 @@ enum Event {
 struct Job { agent: Agent, account: Option<String>, at: i64, event: Event }
 
 pub(super) struct Shadow {
+    inputs: std::collections::HashMap<String,input::Trial>,
     learner: aal::Learner,
     /// Turned on in the beta program. Until then nothing is measured, learned or shortened.
     beta: bool,
     live: bool,
     direct: bool,
     adaptive: bool,
+    agent_tools: bool,
     tx: SyncSender<Job>,
     history: Arc<Mutex<History>>,
     skipped: Arc<AtomicU64>,
@@ -155,10 +161,11 @@ pub(super) struct Shadow {
 }
 
 // The MCP server is a separate process. Read only when it lists its tools.
-pub(super) fn direct_enabled(home: &Path) -> bool {
-    super::beta::on(home, super::beta::AAL) && std::fs::read(home.join("aal-shadow.json")).ok()
+pub(super) fn tool_modes(home: &Path) -> (bool,bool) {
+    if !super::beta::on(home, super::beta::AAL) { return (false,false) }
+    std::fs::read(home.join("aal-shadow.json")).ok()
         .and_then(|b| serde_json::from_slice::<History>(&b).ok())
-        .is_some_and(|h| h.writes_direct())
+        .map(|h| (h.writes_direct(),h.writes_direct() && h.adaptive && h.agent_tools)).unwrap_or_default()
 }
 
 impl Shadow {
@@ -169,6 +176,7 @@ impl Shadow {
         let beta = super::beta::on(home, super::beta::AAL);
         let direct = h.direct;
         let adaptive = h.adaptive;
+        let agent_tools = h.agent_tools;
         let live = !h.shadow_only;
         let history = Arc::new(Mutex::new(h));
         let state = history.clone();
@@ -181,6 +189,10 @@ impl Shadow {
             if beta { aal::TOKENIZER.get_or_init(tiktoken_rs::o200k_base_singleton); }
             for Job { agent, account, at, event } in rx {
                 // Tokenization and all file I/O stay outside the summary lock.
+                if let Event::Input(ref meter, ref text) = event {
+                    if Arc::strong_count(meter)>1 && std::panic::catch_unwind(|| input::observe(meter,text)).is_err() { input::skip(meter) }
+                    continue
+                }
                 let sample = if let Event::Message(run, ref text) = event {
                     let Ok(t) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay.measure(run, text, at))) else {
                         lost.fetch_add(1, Ordering::Relaxed);
@@ -197,9 +209,9 @@ impl Shadow {
                 let bytes = {
                     let Ok(mut h) = state.lock() else { break };
                     match event {
-                        Event::Settings { paused, live, direct, adaptive } => { h.adaptive = adaptive; h.direct = direct; h.paused = paused; h.shadow_only = !live; replay = Replay::default(); }
+                        Event::Settings { paused, live, direct, adaptive, agent_tools } => { h.agent_tools = agent_tools; h.adaptive = adaptive; h.direct = direct; h.paused = paused; h.shadow_only = !live; replay = Replay::default(); }
                         Event::Limits(v) => if !h.profile(agent, account, at).limits(&v, at) { continue },
-                        Event::Turned(_) => continue,
+                        Event::Turned(_) | Event::Input(..) => continue,
                         Event::Message(..) => h.profile(agent, account, at).add(sample.unwrap()),
                     }
                     serde_json::to_vec(&*h)
@@ -208,7 +220,7 @@ impl Shadow {
                 if let Ok(mut h) = state.lock() { h.save_error = failed }
             }
         });
-        Self { tx, history, skipped, beta, paused, live, direct, adaptive, learner: aal::Learner::default() }
+        Self { inputs: Default::default(), tx, history, skipped, beta, paused, live, direct, adaptive, agent_tools, learner: aal::Learner::default() }
     }
 
     fn submit(&self, s: &Session, event: Event) -> bool {
@@ -221,12 +233,45 @@ impl Shadow {
     pub fn turned(&mut self, on: bool) {
         if on == self.beta { return }
         self.beta = on;
+        self.inputs.clear();
         self.learner = aal::Learner::default();
         let _ = self.tx.try_send(Job { agent: Agent::default(), account: None, at: now(), event: Event::Turned(on) });
     }
     fn on(&self) -> bool { self.beta && !self.paused }
     pub fn joined(&self) -> bool { self.beta }
 
+    pub fn forget_input(&mut self,id:&str){ self.inputs.remove(id); }
+
+    pub fn input(&mut self, id:&str, cwd:&str, text:&str) {
+        if !self.on() {return}
+        let Some(trial)=self.inputs.get_mut(id) else {return};
+        trial.record(cwd,text);
+        let meter=&trial.meter;
+        if text.len()>input::MAX || self.tx.try_send(Job {agent:Agent::default(), account:None, at:now(), event:Event::Input(meter.clone(),text.to_owned())}).is_err() {
+            input::skip(meter);
+        }
+    }
+
+    pub fn input_report(&mut self,id:&str,cwd:&str,m:&Value)->Value {
+        if !self.beta {return Value::Null}
+        if let Some(on)=m["inputMode"].as_bool(){
+            if !on {self.inputs.remove(id);}
+            else if self.on() {
+                if self.inputs.len()>=64 && !self.inputs.contains_key(id) {return json!({"full":true})}
+                self.inputs.entry(id.to_owned()).or_default();
+            }
+        }
+        let active=self.on();
+        let Some(trial)=self.inputs.get_mut(id) else {return json!({"enabled":false})};
+        let mut report=trial.report(cwd,m,active);
+        if self.on() && let Some(draft)=m["preview"].as_str().filter(|d|!d.is_empty() && d.len()<=input::MAX)
+            && aal::TOKENIZER.get().is_some() && let Ok(p)=std::panic::catch_unwind(||input::analyze(draft)){
+            report["preview"]=json!(p);
+        }
+        report
+    }
+
+    pub fn agent_tools(&self)->bool { self.adaptive() && self.agent_tools }
     pub fn adaptive(&self)->bool { self.on() && self.live && self.direct && self.adaptive }
 
     pub fn prepare(&mut self, run: u64, text: &str) -> Option<String> {
@@ -244,17 +289,21 @@ impl Shadow {
         if self.on() { self.submit(s, Event::Limits(value.clone())); }
     }
 
-    pub fn summary(&mut self, agent: Agent, account: Option<String>, pause: Option<bool>, mode: Option<bool>, direct: Option<bool>, adaptive: Option<bool>) -> Value {
-        if pause.is_some() || mode.is_some() || direct.is_some() || adaptive.is_some() {
+    pub fn summary(&mut self, agent: Agent, account: Option<String>, settings: &Value) -> Value {
+        let (pause,mode,direct,adaptive,agent_tools) = (settings["paused"].as_bool(),settings["live"].as_bool(),
+            settings["direct"].as_bool(),settings["adaptive"].as_bool(),settings["agentTools"].as_bool());
+        if pause.is_some() || mode.is_some() || direct.is_some() || adaptive.is_some() || agent_tools.is_some() {
+            let agent_tools = agent_tools.unwrap_or(self.agent_tools);
             let adaptive = adaptive.unwrap_or(self.adaptive);
             let direct = direct.unwrap_or(self.direct);
             let on = pause.unwrap_or(self.paused);
             let live = mode.unwrap_or(self.live);
-            if self.tx.try_send(Job { agent, account: None, at: now(), event: Event::Settings { paused: on, live, direct, adaptive } }).is_err() { return Value::Null }
+            if self.tx.try_send(Job { agent, account: None, at: now(), event: Event::Settings { paused: on, live, direct, adaptive, agent_tools } }).is_err() { return Value::Null }
             self.paused = on;
             self.live = live;
             self.direct = direct;
             self.adaptive = adaptive;
+            self.agent_tools = agent_tools;
             self.learner = aal::Learner::default();
         }
         let Ok(h) = self.history.lock() else { return Value::Null };
@@ -269,7 +318,7 @@ impl Shadow {
             if w.end >= current.end { *current = w }
         }
         let windows: Vec<_> = windows.into_values().collect();
-        json!({"beta":self.beta,"adaptive":self.adaptive,"direct":self.direct, "live":self.live, "paused":self.paused, "today":today, "windows":windows, "skipped":self.skipped.load(Ordering::Relaxed), "saveError":h.save_error})
+        json!({"beta":self.beta,"adaptive":self.adaptive,"agentTools":self.agent_tools,"direct":self.direct, "live":self.live, "paused":self.paused, "today":today, "windows":windows, "skipped":self.skipped.load(Ordering::Relaxed), "saveError":h.save_error})
     }
 }
 

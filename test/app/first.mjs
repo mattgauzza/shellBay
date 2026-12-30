@@ -35,6 +35,8 @@ test('the window says what it is doing, lists recent chats, and keeps a scroll b
     await until('a sign that it is starting', async () => /Starting/.test(await p.eval(`return document.querySelector('main').innerText`)))
     await p.shot(path.join(shots, 'starting.png'))
     await until('the sign to go', async () => !/Starting/.test(await p.eval(`return document.querySelector('main').innerText`)))
+    // on a busy PC the program may take a while to print them all
+    await until('all its lines', () => p.eval(`const b=window.shellbayTerminal?.buffer.active;if(!b)return false;for(let i=b.length-1;i>=0;i--)if(b.getLine(i).translateToString(true)==='line 199')return b.viewportY===b.baseY;return false`))
     await sleep(1200)
     const bar = await p.eval(`const b=document.querySelector('.term .scrollbar.vertical'),s=b.querySelector('.slider');return{opacity:getComputedStyle(b).opacity,width:b.offsetWidth,slider:s.offsetHeight,color:getComputedStyle(s).backgroundColor}`)
     // the terminal raises its scroll bar while the mouse is over it

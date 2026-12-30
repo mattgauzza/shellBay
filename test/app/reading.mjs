@@ -30,7 +30,7 @@ test('A chat can be read as a page, with what it used, and a command keeps what 
     await p.eval(`document.querySelector('[data-session]').click()`)
     await until('how much it uses', async () => /% CPU, \d+ MB/.test(await p.eval(`return document.querySelector('.address').innerText`)), 30_000)
     await click('Usage', '.files')
-    await until('its numbers', async () => /In its context\s*42K[\s\S]*Sent\s*2K[\s\S]*82K[\s\S]*500[\s\S]*claude-opus-5-5[\s\S]*Memory\s*\d+ MB/.test(await p.eval(`return document.querySelector('.files').innerText`)))
+    await until('its numbers', async () => /claude-opus-5-5[\s\S]*In its context\s*42K tokens[\s\S]*2K\s*sent new[\s\S]*82K\s*from cache[\s\S]*500\s*written[\s\S]*\d+ MB\s*memory/.test(await p.eval(`return document.querySelector('.files').innerText`)))
     await p.shot(path.join(shots, 'usage.png'))
     await click('Chat', '.address')
     await until('the page', async () => /Why is the total <b>off<\/b>\?[\s\S]*Ran 1 command, used 1 file[\s\S]*Rounding/.test(await p.eval(`return document.querySelector('.reading-view')?.innerText??''`)))
