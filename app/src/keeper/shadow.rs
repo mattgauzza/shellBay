@@ -134,13 +134,17 @@ impl Replay {
 enum Event {
     Limits(Value),
     Message(u64, String),
-    Settings(bool, bool, bool, bool),
+    Settings { paused: bool, live: bool, direct: bool, adaptive: bool },
+    /// The beta feature was turned on or off.
+    Turned(bool),
 }
 
 struct Job { agent: Agent, account: Option<String>, at: i64, event: Event }
 
 pub(super) struct Shadow {
     learner: aal::Learner,
+    /// Turned on in the beta program. Until then nothing is measured, learned or shortened.
+    beta: bool,
     live: bool,
     direct: bool,
     adaptive: bool,
@@ -152,7 +156,7 @@ pub(super) struct Shadow {
 
 // The MCP server is a separate process. Read only when it lists its tools.
 pub(super) fn direct_enabled(home: &Path) -> bool {
-    std::fs::read(home.join("aal-shadow.json")).ok()
+    super::beta::on(home, super::beta::AAL) && std::fs::read(home.join("aal-shadow.json")).ok()
         .and_then(|b| serde_json::from_slice::<History>(&b).ok())
         .is_some_and(|h| h.writes_direct())
 }
@@ -162,6 +166,7 @@ impl Shadow {
         let file = home.join("aal-shadow.json");
         let h: History = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let paused = h.paused;
+        let beta = super::beta::on(home, super::beta::AAL);
         let direct = h.direct;
         let adaptive = h.adaptive;
         let live = !h.shadow_only;
@@ -172,7 +177,8 @@ impl Shadow {
         let (tx, rx) = mpsc::sync_channel::<Job>(64);
         let _ = std::thread::Builder::new().name("aal-shadow".into()).spawn(move || {
             let mut replay = Replay::default();
-            aal::TOKENIZER.get_or_init(tiktoken_rs::o200k_base_singleton);
+            // it takes memory, so only for those who joined
+            if beta { aal::TOKENIZER.get_or_init(tiktoken_rs::o200k_base_singleton); }
             for Job { agent, account, at, event } in rx {
                 // Tokenization and all file I/O stay outside the summary lock.
                 let sample = if let Event::Message(run, ref text) = event {
@@ -183,11 +189,17 @@ impl Shadow {
                     };
                     Some(t)
                 } else { None };
+                if let Event::Turned(on) = event {
+                    replay = Replay::default();
+                    if on { aal::TOKENIZER.get_or_init(tiktoken_rs::o200k_base_singleton); }
+                    continue
+                }
                 let bytes = {
                     let Ok(mut h) = state.lock() else { break };
                     match event {
-                        Event::Settings(on, live, direct, adaptive) => { h.adaptive = adaptive; h.direct = direct; h.paused = on; h.shadow_only = !live; replay = Replay::default(); }
+                        Event::Settings { paused, live, direct, adaptive } => { h.adaptive = adaptive; h.direct = direct; h.paused = paused; h.shadow_only = !live; replay = Replay::default(); }
                         Event::Limits(v) => if !h.profile(agent, account, at).limits(&v, at) { continue },
+                        Event::Turned(_) => continue,
                         Event::Message(..) => h.profile(agent, account, at).add(sample.unwrap()),
                     }
                     serde_json::to_vec(&*h)
@@ -196,7 +208,7 @@ impl Shadow {
                 if let Ok(mut h) = state.lock() { h.save_error = failed }
             }
         });
-        Self { tx, history, skipped, paused, live, direct, adaptive, learner: aal::Learner::default() }
+        Self { tx, history, skipped, beta, paused, live, direct, adaptive, learner: aal::Learner::default() }
     }
 
     fn submit(&self, s: &Session, event: Event) -> bool {
@@ -205,21 +217,31 @@ impl Shadow {
         false
     }
 
-    pub fn adaptive(&self)->bool { self.live && self.direct && self.adaptive && !self.paused }
+    /// The beta feature was turned on or off. Its other settings stay for the next time.
+    pub fn turned(&mut self, on: bool) {
+        if on == self.beta { return }
+        self.beta = on;
+        self.learner = aal::Learner::default();
+        let _ = self.tx.try_send(Job { agent: Agent::default(), account: None, at: now(), event: Event::Turned(on) });
+    }
+    fn on(&self) -> bool { self.beta && !self.paused }
+    pub fn joined(&self) -> bool { self.beta }
+
+    pub fn adaptive(&self)->bool { self.on() && self.live && self.direct && self.adaptive }
 
     pub fn prepare(&mut self, run: u64, text: &str) -> Option<String> {
-        if self.paused || !self.live { return None }
+        if !self.on() || !self.live { return None }
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.learner.compact(run, text))).unwrap_or_default()
     }
 
     pub fn message(&self, s: &Session, run: u64, text: &str) {
-        if !self.paused && text.starts_with("[Message from \"") && (text.contains(aal::FOOT) || aal::expand(text).is_some()) {
+        if self.on() && text.starts_with("[Message from \"") && (text.contains(aal::FOOT) || aal::expand(text).is_some()) {
             self.submit(s, Event::Message(run, text.to_owned()));
         }
     }
 
     pub fn limits(&self, s: &Session, value: &Value) {
-        if !self.paused { self.submit(s, Event::Limits(value.clone())); }
+        if self.on() { self.submit(s, Event::Limits(value.clone())); }
     }
 
     pub fn summary(&mut self, agent: Agent, account: Option<String>, pause: Option<bool>, mode: Option<bool>, direct: Option<bool>, adaptive: Option<bool>) -> Value {
@@ -228,7 +250,7 @@ impl Shadow {
             let direct = direct.unwrap_or(self.direct);
             let on = pause.unwrap_or(self.paused);
             let live = mode.unwrap_or(self.live);
-            if self.tx.try_send(Job { agent, account: None, at: now(), event: Event::Settings(on, live, direct, adaptive) }).is_err() { return Value::Null }
+            if self.tx.try_send(Job { agent, account: None, at: now(), event: Event::Settings { paused: on, live, direct, adaptive } }).is_err() { return Value::Null }
             self.paused = on;
             self.live = live;
             self.direct = direct;
@@ -247,7 +269,7 @@ impl Shadow {
             if w.end >= current.end { *current = w }
         }
         let windows: Vec<_> = windows.into_values().collect();
-        json!({"adaptive":self.adaptive,"direct":self.direct, "live":self.live, "paused":self.paused, "today":today, "windows":windows, "skipped":self.skipped.load(Ordering::Relaxed), "saveError":h.save_error})
+        json!({"beta":self.beta,"adaptive":self.adaptive,"direct":self.direct, "live":self.live, "paused":self.paused, "today":today, "windows":windows, "skipped":self.skipped.load(Ordering::Relaxed), "saveError":h.save_error})
     }
 }
 

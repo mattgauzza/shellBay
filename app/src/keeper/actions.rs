@@ -67,6 +67,14 @@ impl Keeper {
         }
         if let Some(a) = self.browser_act(peer, what, m) { return a }
         match what {
+            // the beta features; given one and on, turns it on or off first
+            "beta" => {
+                if let Some(on) = m["on"].as_bool() {
+                    if let Err(e) = super::beta::set(&self.home, text(m, "feature"), on) { return refuse(&e) }
+                    if text(m, "feature") == super::beta::AAL { self.shadow.turned(on) }
+                }
+                return Ok(super::beta::list(&self.home))
+            }
             "aal-shadow" => {
                 let Some(s) = self.session(&id) else { return refuse("There is no such session") };
                 let s = s.clone();

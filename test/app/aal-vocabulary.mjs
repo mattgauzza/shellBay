@@ -10,6 +10,7 @@ test('Empirical learns once per send and only taught senders can use a shortcut'
   try {
     const p=await app.page(), q=JSON.stringify
     await until('window', async () => /Start a session/.test(await p.text()))
+    await p.eval(`await bay.ask('beta',{feature:'aal',on:true})`)
     const make = async (title,cwd=home) => {
       const s=await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(cwd)}})`)
       await p.eval(`await bay.ask('rename',{id:${q(s.id)},title:${q(title)}})`)

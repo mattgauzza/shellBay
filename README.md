@@ -100,9 +100,15 @@ Choose which account a session uses when you start it.
 - When Codex or Copilot stops at a usage limit, shellBay tells it to continue once the limit resets. Claude does this by itself. You can turn it off for each one in Settings. Typing in the session cancels the wait.
 - Other agents on this PC get a button too: Antigravity, Gemini, OpenCode, Aider, Qwen, Cursor, Crush, Kimi, Droid and Auggie. They run like any other command, so shellBay doesn't know when one needs you.
 
-**Adaptive Agent Language (AAL)**
+**Beta program**
 
-Open a local Claude or Codex chat and choose **Usage**. Live mode is on by default. **Use shadow mode** keeps delivery verbatim while comparing formats. **Pause tracking** stops both comparison and compression. These controls apply to all chats.
+Features that are still being tried out are in **Settings**, under **Beta program**. Each is off until you turn it on, and it can change or go away.
+
+**Beta: Adaptive Agent Language (AAL)**
+
+Until you turn it on, nothing is counted, learned or shortened. Turning it off again stops it for all chats.
+
+With it on, open a local Claude or Codex chat and choose **Usage**. It starts in live mode. **Use shadow mode** keeps delivery verbatim while comparing formats. **Pause tracking** stops both comparison and compression. These controls apply to all chats.
 
 - In Usage, enable **Ask agents to write concise handoffs** for new agent sessions across all projects. This experimental option replaces the send_message tool description while live mode is active. The agent writes directly, without an extra model call. Check IDs and instructions before acting. Existing tool lists can remain cached after a setting changes.
 - Average group message body counts estimated tokens per recipient delivery, excluding routing instructions. It combines all writing styles for the day. It cannot tell how long a message would otherwise have been.

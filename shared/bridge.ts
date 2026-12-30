@@ -157,7 +157,7 @@ export type Event =
   | { t: 'drop'; x: number; y?: number; title: string; own?: string }
 
 /** What a window may ask the keeper to do. Quitting is only in the tray menu. */
-export const ASKS = ['aal-shadow', 'switch-project', 'create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit', 'browser-allow', 'browser-focus', 'browser-panel'] as const
+export const ASKS = ['beta', 'aal-shadow', 'switch-project', 'create', 'reopen', 'close', 'undo', 'rename', 'move', 'seen', 'leave', 'forget', 'attach', 'detach', 'save-tunnel', 'drop-tunnel', 'tunnel', 'tunnel-sign-in', 'resumes', 'screen', 'say', 'answer', 'set', 'stop', 'mode', 'showing', 'sleep-after', 'group-limit', 'browser-allow', 'browser-focus', 'browser-panel'] as const
 /** By the hour: when it began, milliseconds worked, then tokens that were sent, read again from the cache and written. */
 export type Worked = { ready: boolean; who: { agent: 'claude' | 'codex' | 'copilot'; account: string; hours: [at: number, ms: number, sent: number, again: number, written: number][] }[] }
 export type Ask = (typeof ASKS)[number]
@@ -326,4 +326,6 @@ export type BrowserTab = { id: number; title: string; url: string; icon: string;
 export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number | null; /** The showing tab is over its place, not out of sight. */ shown: boolean; download: { name: string; path: string } | null; /** A picture of the showing tab, while a menu lies over its place. */ still: string | null; popped: boolean; /** The shellBay window holding the tabs, by its label. */ window: string | null; /** The chat whose tabs show, by its id. */ looking: string | null; /** Where words that aren't an address are searched, ending where the words go. */ search: string }
 /** A group of shellBay's own tools: its key, title, what it lets an agent do, its tools, and whether chats are given it. */
 export type OwnTools = { key: string; title: string; what: string; tools: string[]; on: boolean }
+/** A feature in the beta program: its key, name, what it does, and whether the person turned it on. */
+export type BetaFeature = { key: string; title: string; what: string; on: boolean }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }

@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline'
-import { EXE, endKeeper, engines, launch, newHome, until } from './drive.mjs'
+import { EXE, endKeeper, engines, launch, newHome, sleep, until } from './drive.mjs'
 
 test('A Codex chat sends a Claude chat a message with shellBay\'s tools: it arrives, and the list joins the two', async () => {
   const home = newHome(), { claude, codex, log } = engines(home)
@@ -54,6 +54,7 @@ test('Chats that message each other form one group: one can send to all of it, l
   try {
     const p = await app.page(), q = JSON.stringify
     await until('the window', async () => /Start a session/.test(await p.text()))
+    await p.eval(`await bay.ask('beta',{feature:'aal',on:true})`)
     const told = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
     const make = async (title) => { const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`); await p.eval(`await bay.ask('rename',{id:${q(s.id)},title:${q(title)}})`); return s }
     const [a, b, c] = [await make('Alpha'), await make('Beta'), await make('Gamma')]
@@ -233,11 +234,68 @@ test('An agent reads and searches other chats, gives a recap that becomes the ch
 })
 
 
+test('AAL is off until the person turns it on in the beta program, and turning it off stops it', async () => {
+  const home = newHome(), { claude, log } = engines(home), app = await launch(home)
+  try {
+    const p = await app.page(), q = JSON.stringify
+    await until('the window', async () => /Start a session/.test(await p.text()))
+    const make = async (title) => { const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`); await p.eval(`await bay.ask('rename',{id:${q(s.id)},title:${q(title)}})`); return s }
+    const a = await make('Alpha'), b = await make('Beta')
+    const told = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
+    await until('both engines', () => told().split('--input-format').length > 2)
+    /** Sends a message and gives what the other chat was given. */
+    const send = async (message) => {
+      const tools = spawn(EXE, ['--tools'], { env: { ...process.env, SHELLBAY_HOME: home, SHELLBAY_SESSION: a.id }, stdio: ['pipe', 'pipe', 'inherit'] })
+      const r = await new Promise((done, fail) => {
+        readline.createInterface({ input: tools.stdout }).on('line', (l) => { tools.kill(); done(JSON.parse(l).result) }); tools.on('error', fail)
+        tools.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { to: b.id, message } } }) + '\n')
+      })
+      assert.equal(r.isError, false, r.content[0].text)
+      return JSON.parse((await until(message, () => told().split('\n').find((l) => l.startsWith('SAID ') && l.includes(message)))).slice(5))
+    }
+    const whole = /\[To answer, use shellBay's send_message tool with to: "Alpha"\.\]$/, short = /\[send_message to sender by name\]$/
+    const report = () => p.eval(`return await bay.ask('aal-shadow',{id:${q(b.id)}})`)
+    await p.eval("await bay.ask('group-limit',{limit:0})")
+    // words that look like an AAL code are only words
+    for (const m of ['Note one', 'Note two', 'See §A1 of the contract']) assert.match(await send(m), whole, m)
+    assert.equal((await report()).beta, false)
+    assert.equal((await report()).today, null, 'nothing is counted')
+    await p.eval(`document.querySelector('[data-session=${q(b.id)}]').click()`)
+    await until('the Usage tab', () => p.eval(`const u = [...document.querySelectorAll('aside.files .views button')].find((b) => b.innerText.trim() === 'Usage'); u?.click(); return !!u`))
+    await until('the usage', async () => /This session on this PC/.test(await p.text()))
+    await sleep(500)
+    assert.equal(await p.eval(`return !!document.querySelector('.aal-shadow')`), false, 'no AAL in Usage')
+    // joining
+    const box = `[...document.querySelectorAll('.settings:not([hidden]) .option')].find((o) => o.innerText.includes('Adaptive Agent Language'))?.querySelector('input')`
+    const settings = () => p.eval(`[...document.querySelectorAll('body button')].find(b=>!b.closest('[hidden]')&&(b.innerText.trim()==='Settings'||b.ariaLabel==='Settings')).click()`)
+    const on = () => { try { return fs.readFileSync(path.join(home, 'beta'), 'utf8').split('\n').includes('aal') } catch { return false } }
+    await settings()
+    await until('the switch, off', () => p.eval(`const i = ${box}; return !!i && !i.disabled && !i.checked`))
+    await p.eval(`${box}.closest('section').scrollIntoView({ block: 'center' })`)
+    await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'beta-program.png'))
+    await p.eval(`${box}.click()`)
+    await until('joined', async () => on() && await p.eval(`return ${box}.checked`))
+    // whole until what counts the tokens has loaded, and the first one always
+    let n = 0
+    await until('a shorter one', async () => { const got = await send(`Shorter ${++n}.`); assert.ok(whole.test(got) || short.test(got), got); return short.test(got) })
+    assert.ok(n > 1, 'the first one is whole')
+    await p.eval(`document.querySelector('[data-session=${q(b.id)}]').click()`)
+    await until('AAL in Usage', () => p.eval(`return !!document.querySelector('.aal-shadow')`))
+    // leaving
+    await settings()
+    await until('the switch, on', () => p.eval(`return !!${box}?.checked`))
+    await p.eval(`${box}.click()`)
+    await until('left', () => !on())
+    for (const m of ['Note six', 'Note seven']) assert.match(await send(m), whole, m)
+  } finally { app.killTree(); await endKeeper(home) }
+})
+
 test('AAL verifies shadow and live messages, learns labels, and never stores the text', async () => {
   const home = newHome(), { claude, codex, log } = engines(home), app = await launch(home)
   try {
     const p = await app.page(), q = JSON.stringify
     await until('the window', async () => /Start a session/.test(await p.text()))
+    await p.eval(`await bay.ask('beta',{feature:'aal',on:true})`)
     const make = async title => {
       const s = await p.eval(`return await bay.ask('create',{command:${q(claude)},cwd:${q(home)}})`)
       await p.eval(`await bay.ask('rename',{id:${q(s.id)},title:${q(title)}})`)

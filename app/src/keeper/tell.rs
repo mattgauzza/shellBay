@@ -124,7 +124,7 @@ impl Keeper {
         let Some(sender) = self.session(from).cloned() else { return refuse("Only a chat in shellBay can send a message") };
         let raw = text;
         let adaptive = self.shadow.adaptive() && sender.remote.is_none() && !sender.cwd.is_empty();
-        if !adaptive && raw.split("§A").skip(1).any(|s|s.starts_with(|c:char|c.is_ascii_digit())) {
+        if self.shadow.joined() && !adaptive && raw.split("§A").skip(1).any(|s|s.starts_with(|c:char|c.is_ascii_digit())) {
             return refuse("AAL vocabulary is inactive. Resend in full words.")
         }
         let resolved = if adaptive {

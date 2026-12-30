@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { Info } from '../shared/bridge.ts'
+import type { BetaFeature, Info } from '../shared/bridge.ts'
 import { ColorPicker } from './ColorPicker.tsx'
 import { AGENT_COLORS, agentColor, by, setAgentColor, useColors } from './colors.ts'
 import { agentName } from './store.ts'
@@ -103,6 +103,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
         </div>
       </section>
       <BrowserSetting />
+      <BetaProgram hidden={hidden} />
       <section>
         <h2>History</h2>
         <div className="options"><div className="option"><span><b>Storage</b><span>How long chats are kept, where they are and which projects are saved.</span></span><button onClick={onStorage}>Open</button></div></div>
@@ -116,6 +117,23 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
         </div>
       </section>
     </div>
+  )
+}
+
+/** Features that are still being tried out, as the keeper lists them. Each is off until the person turns it on. */
+function BetaProgram({ hidden }: { hidden: boolean }) {
+  // null until the keeper says; old when it is from before the program
+  const [list, setList] = useState<BetaFeature[] | 'old' | null>(null), [error, setError] = useState('')
+  useEffect(() => { if (!hidden) void bay.ask('beta', {}).then(setList, () => setList('old')) }, [hidden])
+  const turn = (feature: string, on: boolean) => { setError(''); void bay.ask('beta', { feature, on }).then(setList, (e: Error) => setError(e.message)) }
+  if (!list?.length) return null
+  return (
+    <section>
+      <h2>Beta program</h2>
+      <p className="note">{list === 'old' ? 'This needs the restart at the top of this page.' : 'Try features before they are finished. Each is off until you turn it on, and it can change or go away.'}</p>
+      {list !== 'old' && <div className="options">{list.map((f) => <Line key={f.key} name={f.title} why={f.what}><Switch on={f.on} set={(on) => turn(f.key, on)} /></Line>)}</div>}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
   )
 }
 

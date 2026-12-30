@@ -54,6 +54,7 @@ function ago(at: number) {
 const Bar = ({ part, label }: { part: number; label: string }) => <meter min={0} max={100} high={85} value={part} aria-label={label} />
 
 type ShadowReport = {
+  /** Turned on in Settings, under Beta program. */ beta?: boolean
   adaptive?: boolean; direct?: boolean; live?: boolean; paused: boolean; skipped: number; saveError: boolean
   vocabulary?: { available: boolean; terms: number; hints: number; uses: number; cost: number; avoided: number; skipped: number; error: boolean }
   today: null | { term_deliveries?: number; group_letters?: number; group_tokens?: number; delivered: number; saved: number; learned: number; count: number; shorter: number; failures: number; original: number; proposed: number; micros: number }
@@ -62,8 +63,9 @@ type ShadowReport = {
 
 function ShadowUsage({ session }: { session: Session }) {
   const [revision, refresh] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const { value: data, looked } = useWatched<ShadowReport>(() => bay.ask('aal-shadow', { id: session.id }), session.id + ':' + revision)
-  if (!data) return looked ? <section><h3>AAL shadow mode</h3><p>Tracking unavailable. The session keeper may need an update.</p></section> : null
+  const { value: data } = useWatched<ShadowReport>(() => bay.ask('aal-shadow', { id: session.id }), session.id + ':' + revision)
+  // only for those who turned it on
+  if (!data?.beta) return null
   const d = data.today, vocab = data.vocabulary
   const toggle = async (change: { adaptive?: boolean; direct?: boolean; live?: boolean; paused?: boolean }) => {
     setBusy(true)
@@ -72,7 +74,7 @@ function ShadowUsage({ session }: { session: Session }) {
     finally { setBusy(false) }
   }
   return <section className="aal-shadow">
-    <div className="row"><h3>Adaptive Agent Language</h3><b>{data.paused ? 'Paused' : data.live ? 'Live' : 'Shadow'}</b></div>
+    <div className="row"><h3>Adaptive Agent Language (beta)</h3><b>{data.paused ? 'Paused' : data.live ? 'Live' : 'Shadow'}</b></div>
     {data.live === undefined ? <p>Finish the update to enable live AAL.</p> : <div className="row">
       <button className="link" disabled={busy || data.paused} onClick={() => toggle({ live: !data.live })}>{data.live ? 'Use shadow mode' : 'Enable live AAL'}</button>
       <button className="link" disabled={busy} onClick={() => toggle({ paused: !data.paused })}>{data.paused ? 'Resume tracking' : 'Pause tracking'}</button>
