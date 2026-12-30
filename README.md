@@ -95,6 +95,7 @@ Choose which account a session uses when you start it.
 - A page such as `/usage` opens inside the chat, and its arrow keys work there.
 - Paste or drop pictures and files into the chat box. Each stands in your message where you put it, as `[image 1]`, `[csv 1]` or `[pdf 1]`. Pictures go to the agent as pictures and show above your message.
 - A message sent while Codex is busy says when it's waiting in line.
+- Claude and Codex chats have tools of shellBay's own. They can work web pages in the side panel, including lists, file fields and the page's errors. They can open a terminal, type in it, restart it and stop it, but only one they opened. They can also schedule a chat for later. Clicking, typing or uploading on a page and scheduling wait for your Allow, unless you let that chat work without asking. Turn any of them off in the "Tools" tab.
 - Fork starts a new session from any message in a Claude or Codex chat. The first one stays as it is.
 - In "Chat", each step opens to the command and what it printed. A message can be copied, read aloud with a Windows voice or pinned to the top of its chat. A side chat opens a copy of a Claude or Codex chat, so you can ask something and leave the first one as it was.
 - When Codex or Copilot stops at a usage limit, shellBay tells it to continue once the limit resets. Claude does this by itself. You can turn it off for each one in Settings. Typing in the session cancels the wait.

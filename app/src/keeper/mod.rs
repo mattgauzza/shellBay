@@ -151,6 +151,8 @@ fn log(home: &Path, text: &str) {
 }
 
 pub fn run() {
+    // a process that starts in a group of its own ignores Ctrl+C, and so does all it starts: in a terminal nothing could be stopped with it
+    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
     let home = home::home();
     let _ = fs::create_dir_all(&home);
     let dir = home.clone();

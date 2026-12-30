@@ -226,7 +226,7 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     await until('its tools', async () => /claude\.ai Slack\s*Needs sign-in[\s\S]*notes\s*Connected/.test(await p.eval(`return document.querySelector('.files .connected-tools')?.innerText??''`)))
     // shellBay's own tools, in groups that can each be turned off for chats started after
     const own = () => p.eval(`return [...document.querySelectorAll('.own-tools li')].map(l=>l.querySelector('b').innerText+(l.querySelector('[role=switch]').checked?' on':' off')).join(', ')`)
-    await until('its own tools', async () => (await own()) === 'Other chats on, To-do and wrap-up on, Terminals on, Browser on, Artifacts on')
+    await until('its own tools', async () => (await own()) === 'Other chats on, To-do and wrap-up on, Terminals on, Browser on, Schedule on, Artifacts on')
     const flip = (name) => until(`Turn ${name}`, () => p.eval(`const b=document.querySelector('.own-tools [aria-label="Turn ${name}"]');if(!b||b.disabled)return false;b.click();return true`), 10_000)
       .catch(async (e) => { e.message += ` with ${await own()} in ${await p.eval(`return document.querySelector('.files')?.innerText.slice(0,200)??'no panel'`)}`; throw e })
     await flip('Terminals off')
