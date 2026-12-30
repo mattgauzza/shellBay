@@ -110,13 +110,16 @@ impl Said {
 }
 
 /// Pictures shellBay attached to a message for a chat with no terminal go as their paths, which Claude reads with an @ before them.
-/// Each reads as a picture where it was put, as a picture pasted in a terminal does.
+/// Each reads as a picture where it was put, as a picture pasted in a terminal does. One dropped from its own folder keeps its place there,
+/// and its path has quotes only when it has a space. shellBay writes paths with / and from the drive, which tells them from most typed ones.
 fn attached_pictures(text: &str) -> (String, Vec<String>) {
     let (mut out, mut pictures, mut from) = (String::new(), vec![], 0);
-    for c in re!(r#"@?"([^"\n]*[\\/]attached[\\/][^"\n]+\.(?i:png|jpe?g|gif|webp|bmp))"\s*"#).captures_iter(text).flatten() {
-        let whole = c.get(0).unwrap();
+    // a command run with ! needs its paths as they are
+    if text.starts_with('!') { return (text.to_owned(), pictures) }
+    for c in re!(r#"(?:@?"((?:[A-Za-z]:|/)/[^"\n]+?\.(?i:png|jpe?g|gif|webp|bmp)|[^"\n]*[\\/]attached[\\/][^"\n]+\.(?i:png|jpe?g|gif|webp|bmp))"|(?:(?<!\S)|(?=@))@?((?:[A-Za-z]:|/)/[^\s"]+?\.(?i:png|jpe?g|gif|webp|bmp))(?!\.?[\w/\\-]))[^\S\n]*"#).captures_iter(text).flatten() {
+        let (whole, path) = (c.get(0).unwrap(), c.get(1).or_else(|| c.get(2)).unwrap());
         out.push_str(&text[from..whole.start()]);
-        pictures.push(c[1].to_owned());
+        pictures.push(path.as_str().to_owned());
         out.push_str(&format!("[Image #{}] ", pictures.len()));
         from = whole.end();
     }
@@ -202,6 +205,21 @@ fn copilot(m: &Value, o: &mut Said) {
         }
         _ => {}
     }
+}
+
+#[test]
+fn a_picture_from_any_folder_reads_as_a_picture() {
+    let of = |t: &str| { let (text, p) = attached_pictures(t); (text, p.join("|")) };
+    let is = |t: &str, text: &str, p: &str| assert_eq!(of(t), (text.to_owned(), p.to_owned()), "{t}");
+    // as Claude is told: no quotes without a space in the path
+    is("leave it \n\n\n@C:/Users/m/Downloads/file.png \ncan you look", "leave it \n\n\n[Image #1] \ncan you look", "C:/Users/m/Downloads/file.png");
+    is("@\"C:/Users/m/Pictures/Screenshots/Screenshot 2026-12-29 142716.png\"  still", "[Image #1] still", "C:/Users/m/Pictures/Screenshots/Screenshot 2026-12-29 142716.png");
+    // as Codex is told, and two side by side
+    is("C:/a/one.PNG and \"C:/b c/two.jpg\"", "[Image #1] and [Image #2]", "C:/a/one.PNG|C:/b c/two.jpg");
+    is("@C:/a/1.png@C:/a/2.png", "[Image #1] [Image #2]", "C:/a/1.png|C:/a/2.png");
+    is("see @//nas/x/1.png.", "see [Image #1] .", "//nas/x/1.png");
+    // these are words
+    for t in ["save it to C:\\out\\a.png", "https://x.com/a.png", "file:///C:/x/a.png", "look at ui/logo.png", "@C:/a/b.png.bak", "@C:/a/b.txt", "!copy C:/a.png D:/b.png"] { is(t, t, "") }
 }
 
 #[cfg(test)]

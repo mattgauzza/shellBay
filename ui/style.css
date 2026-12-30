@@ -1078,7 +1078,7 @@ aside .pinned { flex: none; width: 13px; height: 13px; fill: none; stroke: var(-
 .composer .typed textarea::selection { background: color-mix(in srgb, var(--blue) 40%, transparent) }
 .composer .marks { position: absolute; inset: 0; overflow: hidden; padding: 5px 2px; font: inherit; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; color: var(--text); pointer-events: none; user-select: none; scrollbar-gutter: stable; scrollbar-width: thin /* the same room as the box's, so both wrap at the same word */ }
 /* the brackets keep their room, which pads the block, and are not drawn */
-.composer .marks mark { padding: 2px 0; border-radius: 6px; background: color-mix(in srgb, var(--blue) 18%, var(--page)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 35%, transparent); color: var(--blue) }
+.composer .marks mark { padding: 2px 0; font-weight: inherit /* bolder is wider: the words after it, and where lines wrap, would leave the caret behind */; border-radius: 6px; background: color-mix(in srgb, var(--blue) 18%, var(--page)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 35%, transparent); color: var(--blue) }
 .composer .marks mark i { font-style: normal; color: transparent }
 .composer > div > em button { margin-left: 8px; font-size: 13px }
 /* where each match is, beside the scroll bar */
