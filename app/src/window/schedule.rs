@@ -231,6 +231,9 @@ fn asked_for(a: &Value, about: &Value, now: i64) -> Result<Task, String> {
     };
     if at <= now { return Err("That time has passed".into()) }
     let from = local(at as f64 / 86_400.0 + 25_569.0).ok_or("That is not a day and time")?;
+    // February 31 would be a day in March
+    let asked = words(&a["at"]);
+    if a["in_minutes"].is_null() && !asked.starts_with(&from[..10]) { return Err("There is no such day".into()) }
     let day = (at.div_euclid(86_400) + 4).rem_euclid(7) as u8;
     let (every, days) = match words(&a["repeat"]).as_str() {
         "" | "once" => (Every::Once, vec![]), "hourly" => (Every::Hour, vec![]), "daily" => (Every::Days, (0..7).collect()), "weekdays" => (Every::Days, (1..6).collect()), "weekly" => (Every::Days, vec![day]),
@@ -301,7 +304,7 @@ fn an_agent_can_ask_for_a_task() {
     let t = of(json!({ "at": "2027-01-01 09:05", "repeat": "weekly" })).unwrap();
     assert_eq!((t.from.as_str(), t.time.as_str(), t.days), ("2027-01-01", "09:05", vec![5]), "a Friday");
     assert_eq!(of(json!({ "at": "2027-01-01 09:05", "repeat": "weekdays" })).unwrap().days, [1, 2, 3, 4, 5]);
-    for a in [json!({}), json!({ "at": "2026-12-29 10:00" }), json!({ "at": "tomorrow" }), json!({ "at": "2027-13-01 09:00" }), json!({ "in_minutes": 0 }), json!({ "in_minutes": 5, "repeat": "often" })] { assert!(of(a.clone()).is_err(), "{a}") }
+    for a in [json!({}), json!({ "at": "2026-12-29 10:00" }), json!({ "at": "tomorrow" }), json!({ "at": "2027-13-01 09:00" }), json!({ "at": "2027-02-31 09:00" }), json!({ "in_minutes": 0 }), json!({ "in_minutes": 5, "repeat": "often" })] { assert!(of(a.clone()).is_err(), "{a}") }
     assert!(asked_for(&json!({ "in_minutes": 5, "title": "x" }), &about, now).is_err(), "with nothing to do");
 }
 #[test]

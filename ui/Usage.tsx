@@ -6,7 +6,7 @@ import { Skeleton } from './Skeleton.tsx'
 import { agentName, isAgent, useStore } from './store.ts'
 import { limitsNow, limitsOf, planOf, type Limit, type Plan } from './limits.ts'
 import { ContextFacts, LimitList } from './Limits.tsx'
-import { Switch } from './Settings.tsx'
+import { openBeta } from './Settings.tsx'
 
 const EVERY_MS = 3000
 /** Asks again every few seconds while the window is in view. A slow answer never piles up. */
@@ -63,7 +63,6 @@ function ago(at: number) {
 const tokens = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'token' : 'tokens'}`
 const share = (part: number, all: number) => `${all ? Math.round((100 * part) / all) : 0}%`
 
-type Change = { semantic?: boolean; inputMode?: boolean; adaptive?: boolean; agentTools?: boolean; direct?: boolean; live?: boolean; paused?: boolean }
 type ShadowReport = {
   /** Turned on in Settings, under Beta program. */ beta?: boolean
   adaptive?: boolean; agentTools?: boolean; direct?: boolean; live?: boolean; paused: boolean; skipped: number; saveError: boolean
@@ -72,21 +71,10 @@ type ShadowReport = {
   today: null | { term_deliveries?: number; group_letters?: number; group_tokens?: number; delivered: number; saved: number; learned: number; count: number; shorter: number; failures: number; original: number; proposed: number; micros: number }
 }
 
-/** What AAL knows, for those who turned it on in the beta program, and how to change it. */
+/** What AAL knows, for those who turned it on in the beta program. */
 function useShadow(s: Session, off: boolean) {
-  const [revision, refresh] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const { value } = useWatched<ShadowReport>(() => bay.ask('aal-shadow', { id: s.id }), `${s.id}:${revision}`, off)
-  // the last answer stays while it is asked again, so the page does not jump after a switch
-  const [last, setLast] = useState<ShadowReport | null>(null)
-  useEffect(() => { if (value) setLast(value) }, [value])
-  const change = async (c: Change) => {
-    setBusy(true)
-    try { await bay.ask('aal-shadow', { id: s.id, ...c }); setError(''); refresh((n) => n + 1) }
-    catch (e) { setError((e as Error).message) }
-    finally { setBusy(false) }
-  }
-  const data = off ? null : value ?? last
-  return { data: data?.beta ? data : null, busy, error, change }
+  const { value } = useWatched<ShadowReport>(() => bay.ask('aal-shadow', { id: s.id }), s.id, off)
+  return !off && value?.beta ? value : null
 }
 
 function AgentMessages({ s, data }: { s: Session; data: ShadowReport }) {
@@ -116,26 +104,15 @@ function AgentMessages({ s, data }: { s: Session; data: ShadowReport }) {
   </section>
 }
 
-function MessageSettings({ data, busy, error, change }: { data: ShadowReport; busy: boolean; error: string; change(c: Change): void }) {
-  const v = data.vocabulary, i = data.input, off = busy || data.paused, idle = off || !data.live
-  const line = (name: string, why: string, on: boolean, disabled: boolean, c: (on: boolean) => Change) => <label className="set"><b>{name}</b><p>{why}</p><Switch on={on} off={disabled} set={(x) => change(c(x))} /></label>
+/** Where the switches are, and what went wrong. They are for all agents, so they are in Settings and not in each chat. */
+function MessageNotes({ data }: { data: ShadowReport }) {
+  const v = data.vocabulary
   return <section className="aal-shadow">
-    <h3>Settings</h3>
-    {data.live === undefined ? <p>Finish the update to change these.</p> : <>
-      {line('Pause everything', 'Stops everything below, in all chats. Your choices are kept.', data.paused, busy, (paused) => ({ paused }))}
-      <div className={data.paused ? 'paused' : undefined}>
-        {line('Send shorter messages', 'Off: agents get the full message, and shellBay only measures what it could save.', !!data.live, off, (live) => ({ live }))}
-        {data.direct !== undefined && line('Ask agents to be brief', 'For new agent sessions, in all projects.', !!data.direct, idle, (direct) => ({ direct }))}
-        {v && line('Learn shortcuts', v.available ? 'Saves phrases your agents repeat on this PC, separately for each folder. Needs the two above.' : 'Needs the Empirical CLI with AAL, and Node.js. Restart shellBay’s background process after installing them.', !!data.adaptive, off || (!data.adaptive && (idle || !data.direct || !v.available)), (adaptive) => ({ adaptive }))}
-        {v && data.adaptive && line('Give agents shortcut tools', 'For new chats. About 143 tokens if all three tools load.', !!data.agentTools, off || (!data.agentTools && (idle || !data.direct || !v.available)), (agentTools) => ({ agentTools }))}
-        {i && line('Measure my prompts', 'This chat only. Turning it off clears the counts.', i.enabled, off, (inputMode) => ({ inputMode }))}
-        {i?.enabled && line('Find similar prompts', i.ready ? 'This chat only. Keeps up to 32 short prompts in memory until you turn it off. Avoid secrets.' : 'Needs the Empirical CLI with MiniLM. Run “empirical aal setup” to check it.', !!i.semantic, off || (!i.semantic && !i.ready), (semantic) => ({ semantic }))}
-      </div>
-    </>}
+    <p>{data.paused ? 'Paused. ' : ''}Change this for all your agents in <button className="link" onClick={openBeta}>Settings</button>.</p>
     {v?.error && <p role="alert">Learning failed. Agents use full words until it works again.</p>}
     {!!v?.skipped && <p>{v.skipped} {v.skipped === 1 ? 'message was' : 'messages were'} not learned from.</p>}
     {!!data.skipped && <p>{data.skipped} {data.skipped === 1 ? 'message was' : 'messages were'} not counted since shellBay’s background process started.</p>}
-    {(data.saveError || error) && <p role="alert">{error || 'Could not save the counts.'}</p>}
+    {data.saveError && <p role="alert">Could not save the counts.</p>}
   </section>
 }
 
@@ -148,7 +125,7 @@ const same = (p: KnownPlan, s: Session) => p.agent === s.agent && p.account === 
 export function Usage({ session: s, busy }: { session: Session; busy: Busy | null }) {
   const agent = isAgent(s), { value: u, looked } = useWatched<Used | null>(() => bay.used(s.id), `${s.id} ${s.chatId}`, !agent)
   const { plans } = useStore(), known = planOf(plans, s), own = useLimits(s, u, null)
-  const aal = useShadow(s, !agent || !!s.remote || s.agent === 'copilot'), d = aal.data
+  const d = useShadow(s, !agent || !!s.remote || s.agent === 'copilot')
   // this chat's account first
   const all = [...plans].sort((a, b) => Number(same(b, s)) - Number(same(a, s)))
   return (
@@ -177,7 +154,7 @@ export function Usage({ session: s, busy }: { session: Session; busy: Busy | nul
         </>}
         <p>Started {ago(s.createdAt)}.{s.endedAt !== null && ` ${s.status === 'asleep' ? 'It fell asleep' : 'It ended'} ${ago(s.endedAt)}.`}</p>
       </section>
-      {d && <MessageSettings data={d} busy={aal.busy} error={aal.error} change={aal.change} />}
+      {d && <MessageNotes data={d} />}
     </div>
   )
 }

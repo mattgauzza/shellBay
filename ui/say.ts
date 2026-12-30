@@ -72,6 +72,8 @@ export type Refused = 'asks' | 'typed' | 'stuck'
 /** In line behind what the agent does now. */
 export type Queued = 'queued'
 
+/** A box gone longer than this is gone for a page or a question. One that comes back sooner was being drawn. */
+const BLINK_MS = 600
 /** Sends a message. Nothing is pressed unless the agent's box is there, and Enter only follows once the text is in it. */
 export async function say(s: Session, text: string, files: Attached[] = [], ours: string[] = []): Promise<Refused | Queued | null> {
   // a session that is not on screen is read from the keeper while this goes on
@@ -82,6 +84,7 @@ export async function say(s: Session, text: string, files: Attached[] = [], ours
 }
 const flat = (t: string) => t.replace(/\s+/g, '')
 async function sayTo(s: Session, text: string, files: Attached[], ours: string[]): Promise<Refused | Queued | null> {
+  await until(() => look(s).box !== null, BLINK_MS)
   const before = look(s).box
   if (before === null) return 'asks'
   const term = () => termOf(s.id)
@@ -111,13 +114,15 @@ async function sayTo(s: Session, text: string, files: Attached[], ours: string[]
     await sleep(120) // a long text is drawn in more than one piece
   }
   const words = parts.map((p) => ('text' in p ? p.text : '')).join('')
+  // while the agent draws, its box can be gone for a moment, and that is not a question
+  await until(() => look(s).box !== null, BLINK_MS)
   const full = look(s).box
   if (full === null) return 'asks'
   // it went when the box can be read again and the words are not in it. While the agent draws, the box can be gone for a moment
   const squash = (t: string) => t.replace(/\s+/g, ''), tail = squash(words).slice(-24)
   // a box that stays away is gone for a page or a question. One that only blinks is being drawn
   let away = 0
-  const went = () => { const b = look(s).box; if (b !== null) { away = 0; return tail ? !squash(b).includes(tail) : b !== full } away ||= Date.now(); return Date.now() - away > 600 }
+  const went = () => { const b = look(s).box; if (b !== null) { away = 0; return tail ? !squash(b).includes(tail) : b !== full } away ||= Date.now(); return Date.now() - away > BLINK_MS }
   const settled = async () => { away = 0; await until(went, SETTLE_MS); await sleep(250); return went() }
   // Enter can be taken for choosing a command from a list, and then it is needed once more
   for (let n = 0; n < 2; n++) {

@@ -6,7 +6,7 @@ use super::windows::Box2;
 use crate::base::wire::{self, Heard, Peer};
 use commands::{Commands, Fut, TabId, TabInfo, Tabs};
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicU32, Ordering::Relaxed}}, time::{Duration, Instant}};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicU32, AtomicU64, Ordering::{Relaxed, SeqCst}}}, time::{Duration, Instant}};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, webview::{DownloadEvent, NewWindowResponse, PageLoadEvent}};
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
@@ -29,6 +29,9 @@ struct Browser {
     data: PathBuf,
     tabs: Mutex<Vec<Tab>>,
     showing: Mutex<Option<TabId>>,
+    /// Each report of the tabs has a number, taken before they are read, and the last one told.
+    reports: AtomicU64,
+    told: Mutex<u64>,
     /// The shellBay window that last showed the browser, and where in it, in real pixels.
     at: Mutex<(Option<String>, Option<Box2>)>,
     /// The shellBay window the browser popped out into, while it is out.
@@ -53,7 +56,7 @@ static BROWSER: OnceLock<Arc<Browser>> = OnceLock::new();
 /// Starts the browser in this window process: its pipe, and telling the keeper it is the browser, again each time the keeper comes back.
 /// tell sends a state to every window; names gives a chat's title.
 pub fn start(app: &AppHandle, home: &Path, tell: impl Fn(Value) + Send + Sync + 'static, names: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
-    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), at: Mutex::default(), looking: Mutex::default(), fronts: Mutex::default(), popped: Mutex::default(), panel: Mutex::default(), download: Mutex::default(), still: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
+    let b = Arc::new(Browser { app: app.clone(), data: home.join("browser"), tabs: Mutex::default(), showing: Mutex::default(), reports: AtomicU64::new(0), told: Mutex::new(0), at: Mutex::default(), looking: Mutex::default(), fronts: Mutex::default(), popped: Mutex::default(), panel: Mutex::default(), download: Mutex::default(), still: Mutex::default(), commands: Commands::new(), next: AtomicU32::new(1), tell: Box::new(tell), names: Box::new(names) });
     if BROWSER.set(b.clone()).is_err() { return }
     let home = home.to_owned();
     tauri::async_runtime::spawn(async move {
@@ -208,7 +211,13 @@ impl Browser {
         let showing = *self.showing.lock().unwrap();
         json!({ "t": "browser", "tabs": tabs, "showing": showing, "shown": showing.is_some() && self.at.lock().unwrap().1.is_some(), "download": download, "still": self.still.lock().unwrap().clone(), "popped": self.popped.lock().unwrap().is_some(), "search": search(), "window": self.holder(), "looking": self.looking.lock().unwrap().clone() })
     }
-    fn changed(&self) { (self.tell)(self.state()) }
+    /// Tells the windows how the tabs are now. From two threads, the older report could come last and stay on screen, so then it is left out.
+    fn changed(&self) {
+        let n = self.reports.fetch_add(1, SeqCst) + 1;
+        let state = self.state();
+        let mut told = self.told.lock().unwrap();
+        if n > *told { *told = n; (self.tell)(state) }
+    }
     fn tab(&self, id: TabId) -> Option<Tab> {
         let t = self.tabs.lock().unwrap().iter().find(|t| t.id == id).cloned()?;
         // Windows takes a child window away with the shellBay window that held it
@@ -295,11 +304,16 @@ impl Browser {
     }
     /// Shows the tab of the chat the person looks at, or none when that chat has none.
     fn look(&self) {
-        let looking = self.looking.lock().unwrap().clone();
-        let tabs: Vec<Tab> = self.tabs.lock().unwrap().clone();
-        let all: Vec<(TabId, Vec<String>)> = tabs.iter().map(|t| (t.id, self.chats_of(t))).collect();
-        let wanted = looking.as_deref().map_or([None, None], |c| [self.fronts.lock().unwrap().get(c).copied(), self.commands.tab_for(c)]);
-        *self.showing.lock().unwrap() = front(&all, wanted, looking.as_deref());
+        loop {
+            let looking = self.looking.lock().unwrap().clone();
+            let tabs: Vec<Tab> = self.tabs.lock().unwrap().clone();
+            let all: Vec<(TabId, Vec<String>)> = tabs.iter().map(|t| (t.id, self.chats_of(t))).collect();
+            let wanted = looking.as_deref().map_or([None, None], |c| [self.fronts.lock().unwrap().get(c).copied(), self.commands.tab_for(c)]);
+            let to = front(&all, wanted, looking.as_deref());
+            *self.showing.lock().unwrap() = to;
+            // a tab that closed meanwhile does not stay in front
+            if to.is_none_or(|id| self.tabs.lock().unwrap().iter().any(|t| t.id == id)) { break }
+        }
         self.lay();
     }
     fn focus(&self, chat: &str) {
@@ -316,7 +330,9 @@ impl Browser {
     /// The showing tab over its place; every other tab, and the showing one while the panel is hidden, off to the side where it keeps painting.
     /// The tabs belong to the main thread, and moving one from another thread waits for it; so no lock is held while they move,
     /// and the moves are posted rather than waited on, or the main thread waiting for a lock and this waiting for it would both stop.
-    fn lay(&self) {
+    /// Always on the window's own thread, with what holds by then: from two threads, an older place could come last and leave the page out of sight.
+    fn lay(&self) { let _ = self.app.run_on_main_thread(|| if let Some(b) = BROWSER.get() { b.lay_now() }); }
+    fn lay_now(&self) {
         let (at, showing) = (self.at.lock().unwrap().1, *self.showing.lock().unwrap());
         let size = at.unwrap_or(FIRST);
         let moves: Vec<(isize, bool, Box2)> = self.tabs.lock().unwrap().iter().map(|t| {

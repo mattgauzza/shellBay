@@ -25,7 +25,7 @@ fn run(program: &str, args: &[&str]) -> Option<String> {
     let o = Command::new("cmd").arg("/c").arg(program).args(args).stdin(Stdio::null()).creation_flags(NO_WINDOW).output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
 }
-fn on_path(program: &str) -> bool { Command::new("where.exe").arg(program).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW).status().is_ok_and(|s| s.success()) }
+fn on_path(program: &str) -> bool { !crate::base::on_path(&[program]).is_empty() }
 
 /// Each one: whether it is on this PC, and which of the agents have it.
 pub fn list() -> Value {

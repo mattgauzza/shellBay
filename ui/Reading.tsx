@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import gfm from 'remark-gfm'
 import type { Change, Said } from '../shared/bridge.ts'
@@ -114,11 +114,33 @@ function gathered(said: Said[]): (Said | Said[])[] {
   return out
 }
 
+/** How links, pictures and code in a message are shown. */
+function partsOf(onFile?: (f: string) => void): Components {
+  const link = (href: string | undefined, inside: ReactNode) => {
+    if (href && /^https?:/i.test(href)) return <span className="weblink"><a href={href} title={href} onClick={(e) => { e.preventDefault(); bay.openLink(href) }} onAuxClick={(e) => e.preventDefault()}>{inside}</a><CopyLink href={href} /></span>
+    // a file on this PC, also written as file:///M:/…
+    return href && onFile && (/^file:\/\/\//i.test(href) || !/^[a-z][a-z0-9+.-]+:|^#/i.test(href)) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
+  }
+  return { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => !className && onFile && typeof children === 'string' && !children.includes('\n') && wholeFile(children) ? <button className="link code-file" title={`Open ${children.trim()}`} onClick={() => onFile(children.trim())}><code>{children}</code></button> : !className && typeof children === 'string' && copyable(children) ? <span className="copyable"><code>{children}</code><CopyLink href={children} what="it" /></span> : <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
+}
+const PLUGINS = [gfm], asIs = (u: string) => u
+/** A message's words. Reading them is slow, so it is done again only when they change, not on every key typed below them. */
+const Written = memo(function Written({ text, parts }: { text: string; parts: Components }) {
+  return <Markdown remarkPlugins={PLUGINS} urlTransform={asIs} components={parts}>{linkFiles(text)}</Markdown>
+})
+/** The same function for as long as the page is open, which calls the newest one. Undefined while there is none. */
+function useSame<A extends unknown[], R>(f: ((...a: A) => R) | undefined): ((...a: A) => R) | undefined {
+  const now = useRef(f); now.current = f
+  const same = useCallback((...a: A) => now.current!(...a), [])
+  return f && same
+}
+
 /** A chat as a page to read. Nothing in it runs, and nothing is loaded from the internet. */
-export function Reading({ agent, chatId, helper, title, live, onFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide, onFork, onOffer, onQuote, onUndo, onRewind, tail, foot, pinPlan = false }: Props) {
+export function Reading({ agent, chatId, helper, title, live, onFile: openFile, children, soon = false, fresh = false, look: again = '', jump = 0, bare = false, onSaid, onSide: side, onFork: forkAt, onOffer: startOffer, onQuote, onUndo, onRewind, tail, foot, pinPlan = false }: Props) {
+  const onFile = useSame(openFile), onSide = useSame(side), onFork = useSame(forkAt), onOffer = useSame(startOffer)
   const { undone, add: addUndone } = useUndone(helper ? `${chatId} ${helper}` : chatId)
   const [last, setLast] = useState<Page | null>(null), [earlier, setEarlier] = useState<Page[]>([]), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [away, setAway] = useState(false)
-  const { pins, turn, has } = usePins(helper ? `${chatId} ${helper}` : chatId), { reading, read } = useVoice()
+  const { pins, turn: turnPin, has } = usePins(helper ? `${chatId} ${helper}` : chatId), { reading, read: readAloud } = useVoice(), turn = useSame(turnPin)!, read = useSame(readAloud)!
   const box = useRef<HTMLDivElement>(null), atEnd = useRef(true), tall = useRef(0), text = useRef('')
   const heard = useRef(onSaid); heard.current = onSaid
   useEffect(() => {
@@ -138,7 +160,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
     return () => { off = true; clearTimeout(timer) }
   }, [agent, chatId, helper, live, soon, again])
   // the part that is read again can move forward. What it left behind is read once more when asked for.
-  const before = earlier.length && last && earlier.at(-1)!.from < last.from ? earlier : []
+  const before = useMemo(() => (earlier.length && last && earlier.at(-1)!.from < last.from ? earlier : []), [earlier, last])
   const first = before[0]?.from ?? last?.from ?? 0
   const more = async () => {
     setBusy(true)
@@ -189,26 +211,41 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
   const toEndButton = <button className="to-end" aria-label="Go to the end" title="Go to the end" onClick={() => toEnd()}><svg viewBox="0 0 16 16" aria-hidden><path d="M8 3v9.500M4 8.500l4 4 4-4" /></svg></button>
   const toEnd = () => { const b = box.current; if (b) { atEnd.current = true; setAway(false); b.scrollTop = b.scrollHeight } }
   useEffect(() => { if (jump) toEnd() }, [jump])
-  const all = gathered([...before.flatMap((p) => p.said), ...(last?.said ?? [])]), none = !!last && !last.said.length && !before.length
+  const all = useMemo(() => gathered([...before.flatMap((p) => p.said), ...(last?.said ?? [])]), [before, last]), none = !!last && !last.said.length && !before.length
   // only the latest to-do list is shown, since each one replaces the one before
   const lastTodo = all.findLastIndex((x) => !Array.isArray(x) && x.who === 'todo')
   const plan = lastTodo < 0 ? null : (all[lastTodo] as Said), pinned = !!plan && pinPlan && (plan.items ?? []).some((t) => t.state !== 'completed')
   // a list made before your last message may not fit it anymore
   const stale = pinned && all.slice(lastTodo + 1).some((x) => !Array.isArray(x) && x.who === 'you')
-  const undo = onUndo && ((x: Said) => onUndo(x.text, x.change!).then((wrong) => { if (!wrong) addUndone([keyOf(x)]) }))
-  const rewind = onRewind && ((i: number) => {
+  const undo = useSame(onUndo && ((x: Said) => onUndo(x.text, x.change!).then((wrong) => { if (!wrong) addUndone([keyOf(x)]) })))
+  const rewind = useSame(onRewind && ((i: number) => {
     const flat = all.flatMap((x, n) => (Array.isArray(x) ? x : [x]).map((y) => [y, n] as const))
     const before = all.slice(0, i).findLast((x): x is Said => !Array.isArray(x) && x.who === 'agent' && x.at > 0)
     const changes = flat.filter(([y, n]) => n > i && canUndo(y.change) && !undone.has(keyOf(y))).map(([y]) => ({ file: y.text, change: y.change!, key: keyOf(y) }))
     onRewind({ text: (all[i] as Said).text, before: before?.at ?? null, changes })
-  })
-  const link = (href: string | undefined, inside: ReactNode) => {
-    if (href && /^https?:/i.test(href)) return <span className="weblink"><a href={href} title={href} onClick={(e) => { e.preventDefault(); bay.openLink(href) }} onAuxClick={(e) => e.preventDefault()}>{inside}</a><CopyLink href={href} /></span>
-    // a file on this PC, also written as file:///M:/…
-    return href && onFile && (/^file:\/\/\//i.test(href) || !/^[a-z][a-z0-9+.-]+:|^#/i.test(href)) ? <button className="link" title={`Open ${href}`} onClick={() => onFile(decodeURI(href))}>{inside}</button> : <>{inside}</>
-  }
-  const parts: Components = { a: ({ href, children }) => link(href, children), img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Picture'), code: ({ className, children }) => !className && onFile && typeof children === 'string' && !children.includes('\n') && wholeFile(children) ? <button className="link code-file" title={`Open ${children.trim()}`} onClick={() => onFile(children.trim())}><code>{children}</code></button> : !className && typeof children === 'string' && copyable(children) ? <span className="copyable"><code>{children}</code><CopyLink href={children} what="it" /></span> : <code className={className}>{/language-(?:bash|sh|shell|console|powershell|pwsh|ps1?)\b/.test(className ?? '') && typeof children === 'string' ? <Command text={children} /> : children}</code> }
-  const written = (t: string) => <Markdown remarkPlugins={[gfm]} urlTransform={(u) => u} components={parts}>{linkFiles(t)}</Markdown>
+  }))
+  const parts = useMemo(() => partsOf(onFile), [onFile]), written = useCallback((t: string) => <Written text={t} parts={parts} />, [parts])
+  // kept while nothing in it changed: what is typed below draws this page again on every key
+  const messages = useMemo(() => all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} onFile={onFile} onAll={(id) => bay.history('printed', { agent, chatId, helper, id })} /> : x.change ? <ChangeCard key={i} said={x} undone={undone.has(keyOf(x))} onUndo={undo && (() => undo(x))} onFile={onFile} />
+    : x.who === 'qa' ? <Answered key={i} said={x} /> : x.who === 'recap' ? <p key={i} className="recap">{x.text}</p> : x.who === 'offer' ? <Offer key={i} said={x} onStart={onOffer} /> : x.who === 'error' ? <p key={i} className="failed"><b>Error from {agentName({ agent })}</b>{x.text}</p> : x.who === 'cmd' ? <div key={i} className="went">{x.text}{x.printed && <pre>{x.printed}</pre>}</div> : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo && !pinned ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
+    <details key={i} className="from"><summary>Message from <b>{x.from || 'another agent'}</b></summary>{written(x.text)}</details>
+  ) : (
+    <article key={i} className={x.who} aria-label={x.who === 'you' ? (helper ? 'Its task' : 'You') : x.who === 'plan' ? 'Plan' : agentName({ agent })}>
+      {helper && x.who === 'you' && <h3>Its task</h3>}
+      {x.who === 'plan' && <h3>Plan</h3>}
+      {/* its pictures together at the top. Where each was put, its tag stays in the words */}
+      {!!x.pictures?.length && <div className="sent-pictures">{x.pictures.map((f, n) => <Picture key={n} file={f} onFile={onFile} />)}</div>}
+      {x.who === 'you' && x.printed !== undefined && x.text.startsWith('!') ? <ShellRun command={x.text.slice(1)} out={x.printed} />
+        : <>{x.who === 'you' ? x.text && <Yours text={x.text} pictures={x.pictures} onFile={onFile} /> : written(x.text)}
+          {x.who === 'you' && x.printed && <pre className="ran-here">{x.printed}</pre>}</>}
+      <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
+        {rewind && x.who === 'you' && x.at > 0 && <button aria-label="Rewind" title="Go back to before this message: undo the file changes made after it, and start again from here in a new session. This one stays as it is" onClick={() => rewind(i)}>{REWIND}</button>}
+        {onFork && x.who === 'agent' && x.at > 0 && <button aria-label="Fork" title="Start a new session from this point. This one stays as it is" onClick={() => onFork(x.at)}>{FORK}</button>}
+        {x.who === 'agent' && <button aria-label={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} title={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} onClick={() => read(`${x.at} ${i}`, x.text)}>{reading === `${x.at} ${i}` ? STOP : VOICE}</button>}
+        <button className={has(x) ? 'on' : ''} aria-pressed={has(x)} aria-label="Pin" title={has(x) ? 'Unpin' : 'Pin to the top of this chat'} onClick={() => turn(x)}>{PIN}</button>
+        {onSide && i === all.length - 1 && <button aria-label="Side chat" title="Ask in a side chat. It opens a copy of this chat, and this one stays as it is" onClick={onSide}>{SIDE}</button>}{x.at > 0 && <time>{stamp.format(x.at)}</time>}</footer>
+    </article>
+  )), [all, before, undone, pins, reading, agent, chatId, helper, lastTodo, pinned, parts, written, onFile, onSide, onFork, onOffer, undo, rewind, turn, read])
   return (
     <div className="reading-view" ref={view} onKeyDownCapture={(e) => { if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); e.stopPropagation(); if (!finding) fromHere.current = document.activeElement as HTMLElement | null; setFinding((n) => n + 1) } }}>
       {picked && onQuote && <div className={`quote-it ${picked.under ? 'under' : ''}`} style={{ left: picked.x, top: picked.y }} onMouseDown={(e) => e.preventDefault()}>
@@ -228,26 +265,7 @@ export function Reading({ agent, chatId, helper, title, live, onFile, children, 
           {!last && !wrong && !fresh && <p className="opening"><i className="spin" />Opening the chat</p>}
           {first > 0 && <button disabled={busy} onClick={() => void more()}>{busy ? 'Reading' : 'Show earlier'}</button>}
           {(none || (fresh && !last)) && !tail && <p>Nothing was said yet.</p>}
-          {all.map((x, i) => Array.isArray(x) ? <Steps key={i} steps={x} onFile={onFile} onAll={(id) => bay.history('printed', { agent, chatId, helper, id })} /> : x.change ? <ChangeCard key={i} said={x} undone={undone.has(keyOf(x))} onUndo={undo && (() => undo(x))} onFile={onFile} />
-            : x.who === 'qa' ? <Answered key={i} said={x} /> : x.who === 'recap' ? <p key={i} className="recap">{x.text}</p> : x.who === 'offer' ? <Offer key={i} said={x} onStart={onOffer} /> : x.who === 'error' ? <p key={i} className="failed"><b>Error from {agentName({ agent })}</b>{x.text}</p> : x.who === 'cmd' ? <div key={i} className="went">{x.text}{x.printed && <pre>{x.printed}</pre>}</div> : x.who === 'mark' ? <Summarized key={i} said={x} written={written} /> : x.who === 'todo' ? (i === lastTodo && !pinned ? <Todo key={i} said={x} /> : null) : x.who === 'other' ? (
-            <details key={i} className="from"><summary>Message from <b>{x.from || 'another agent'}</b></summary>{written(x.text)}</details>
-          ) : (
-            <article key={i} className={x.who} aria-label={x.who === 'you' ? (helper ? 'Its task' : 'You') : x.who === 'plan' ? 'Plan' : agentName({ agent })}>
-              {helper && x.who === 'you' && <h3>Its task</h3>}
-              {x.who === 'plan' && <h3>Plan</h3>}
-              {/* its pictures together at the top. Where each was put, its tag stays in the words */}
-              {!!x.pictures?.length && <div className="sent-pictures">{x.pictures.map((f, n) => <Picture key={n} file={f} onFile={onFile} />)}</div>}
-              {x.who === 'you' && x.printed !== undefined && x.text.startsWith('!') ? <ShellRun command={x.text.slice(1)} out={x.printed} />
-                : <>{x.who === 'you' ? x.text && <Yours text={x.text} pictures={x.pictures} onFile={onFile} /> : written(x.text)}
-                  {x.who === 'you' && x.printed && <pre className="ran-here">{x.printed}</pre>}</>}
-              <footer className={i === all.length - 1 ? 'stays' : ''}><button aria-label="Copy" title="Copy" onClick={() => bay.copy(x.text)}>{COPY}</button>
-                {rewind && x.who === 'you' && x.at > 0 && <button aria-label="Rewind" title="Go back to before this message: undo the file changes made after it, and start again from here in a new session. This one stays as it is" onClick={() => rewind(i)}>{REWIND}</button>}
-                {onFork && x.who === 'agent' && x.at > 0 && <button aria-label="Fork" title="Start a new session from this point. This one stays as it is" onClick={() => onFork(x.at)}>{FORK}</button>}
-                {x.who === 'agent' && <button aria-label={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} title={reading === `${x.at} ${i}` ? 'Stop reading aloud' : 'Read aloud'} onClick={() => read(`${x.at} ${i}`, x.text)}>{reading === `${x.at} ${i}` ? STOP : VOICE}</button>}
-                <button className={has(x) ? 'on' : ''} aria-pressed={has(x)} aria-label="Pin" title={has(x) ? 'Unpin' : 'Pin to the top of this chat'} onClick={() => turn(x)}>{PIN}</button>
-                {onSide && i === all.length - 1 && <button aria-label="Side chat" title="Ask in a side chat. It opens a copy of this chat, and this one stays as it is" onClick={onSide}>{SIDE}</button>}{x.at > 0 && <time>{stamp.format(x.at)}</time>}</footer>
-            </article>
-          ))}
+          {messages}
           {typeof tail === 'function' ? tail(pinned ? <Todo said={plan!} stale={stale} /> : null) : <>{pinned && <Todo said={plan!} stale={stale} />}{tail}</>}
         </div>
       </div>

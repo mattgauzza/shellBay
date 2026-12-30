@@ -1,3 +1,4 @@
+import { sizeBy } from './size.ts'
 import { useIdeaQueue } from './ideas.ts'
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Hit, Info, RecentChat, CutChat, Helper, Program } from '../shared/bridge.ts'
@@ -32,7 +33,7 @@ import { agentName, answered, closedOnes, grouped, isAgent, projectKey, useStore
 import { TextMenu } from './TextMenu.tsx'
 import { Menu } from './Menu.tsx'
 import { noteOf, toldOf, toldOfPast, type Told } from './note.ts'
-import { restores, Settings } from './Settings.tsx'
+import { restores, Settings, TO_BETA } from './Settings.tsx'
 import { Storage } from './Storage.tsx'
 import { Tabs } from './Tabs.tsx'
 import { useActions, type Toast } from './useActions.ts'
@@ -70,6 +71,7 @@ export function App({ info }: { info: Info }) {
   /** What changed since the last commit, in a tab of its own. */
   const showChanges = (of: string, name: string, from: Page | null) => { setChanges({ of, name, from }); showPage('changes') }
   const showPage = (p: Page) => { setPages((l) => (l.includes(p) ? l : [...l, p])); setPage(p) }, closePage = (p: Page) => { setPages((l) => l.filter((x) => x !== p)); setPage((n) => (n === p ? null : n)) }
+  useEffect(() => { const open = () => showPage('settings'); addEventListener(TO_BETA, open); return () => removeEventListener(TO_BETA, open) }, [])
   const setPicked = (id: string) => { setPickedOnly(id); setPage(null) }
   /** Goes up when a tab is clicked, so that the list moves to what it shows. */
   const [seek, setSeek] = useState(0)
@@ -77,7 +79,7 @@ export function App({ info }: { info: Info }) {
   const [files, setFiles] = useState(() => (alone ? localStorage.getItem(filesKey) === '1' : localStorage.getItem(filesKey) !== '0'))
   useEffect(() => { localStorage.setItem(filesKey, files ? '1' : '0') }, [files])
   const [narrow, setNarrow] = useState(() => localStorage.getItem('narrow') === '1')
-  const [width, setWidth] = useState(() => width0(Number(localStorage.getItem('width')) || 290)), [fontSize, setFontSize] = useState(() => font0(Number(localStorage.getItem('font')) || 14))
+  const [width, setWidth] = useState(() => width0(Number(localStorage.getItem('width')) || 310)), [fontSize, setFontSize] = useState(() => font0(Number(localStorage.getItem('font')) || 14))
   const { recent, outside, refresh } = useRecent(everything, project, !!alone), { places, putAway, reading: finding } = useProjects({ sessions, outside, recent, project, apart: projects, shells: info.shells, off: !!alone })
   const roots = useMemo(() => places.map((g) => g.root).filter((r) => r && !r.startsWith('ssh://')), [places]), { programs, lookAgain } = usePrograms(roots)
   const list = useMemo(() => (alone ? grouped(sessions).flatMap((g) => g.sessions) : places.flatMap((g) => g.sessions)), [sessions, places])
@@ -107,6 +109,8 @@ export function App({ info }: { info: Info }) {
   useEffect(() => { localStorage.setItem('narrow', narrow ? '1' : '0') }, [narrow])
   useEffect(() => { localStorage.setItem('width', String(width)) }, [width])
   useEffect(() => { localStorage.setItem('font', String(fontSize)) }, [fontSize])
+  // in a terminal its own text, and everything anywhere else
+  const textBy = (by: number) => { if (document.activeElement?.closest('.xterm')) setFontSize((n) => font0(n + by)); else sizeBy(by) }
   useEffect(() => whenShown(setPicked), [])
   useEffect(() => {
     if (!toast) return
@@ -248,8 +252,8 @@ export function App({ info }: { info: Info }) {
       case 'paste': pasteText(); break
       case 'new-line': if (!now || (!isAgent(now) && !now.remote?.chat)) return false; bay.write(now.id, '\x1b\r'); break
       case 'top': case 'bottom': scrollTo(name); break
-      case 'bigger': setFontSize((n) => font0(n + 1)); break
-      case 'smaller': setFontSize((n) => font0(n - 1)); break
+      case 'bigger': textBy(1); break
+      case 'smaller': textBy(-1); break
       default: return false
     }
     return true

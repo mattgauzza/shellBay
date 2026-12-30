@@ -66,11 +66,15 @@ test('Pictures and files that are pasted or dropped stand as tags, and go to the
     await until('only the saved message', () => p.eval(`return [...document.querySelectorAll('article.you')].filter((a)=>/compare them/.test(a.innerText)).length===1`), 15000)
     assert.equal(await p.eval(`return window.sawWait`), false, 'it never said it waits while it was being sent')
     // a message that is only a picture shows once, not once while sent and again once saved
+    // once it is answered, the saved message has taken the place of the one that was sent
+    await until('its answer', () => p.eval(`return /Done with/.test(document.querySelector('.reading-view').innerText)&&document.querySelectorAll('article.you').length===2`), 15000)
     const before = await p.eval(`return document.querySelectorAll('article.you').length`)
     await give('paste', [['only.png', 'image/png', 'only picture']])
     await until('its tag', async () => /\[image 1\]/.test(await field()), 9000)
+    // Enter sends once the message before it is through, as the Send button shows
+    await until('the send button', () => p.eval(`return !!document.querySelector('.composer [aria-label=Send]:enabled')`))
     await p.key('Enter')
-    await until('it to go', () => /only picture|\[picture /.test(fs.readFileSync(told, 'utf8').split('compare them').at(-1)), 15000)
+    await until('it to go', () => /only picture|\[picture /.test(fs.readFileSync(told, 'utf8').split('compare them').at(-1)), 15000).catch(async (e) => { throw new Error(`${e.message} | box: ${await field()} | page: ${(await p.eval(`return document.querySelector('.reading-view')?.innerText??''`)).slice(-500)} | sessions: ${await p.eval(`return JSON.stringify((await bay.ask('list')).map?.((s)=>[s.status,s.endedAt])??null).slice(0,300)`).catch((x) => x.message)}`) })
     await until('one message with the picture', () => p.eval(`return document.querySelectorAll('article.you').length===${before}+1&&!document.querySelector('article.you footer')?.classList.contains('stays')`), 15000).catch(async (e) => { throw new Error(e.message + ' ' + await p.eval(`return document.querySelectorAll('article.you').length+' was '+${before}`)) })
     await sleep(1500)
     assert.equal(await p.eval(`return document.querySelectorAll('article.you').length`), before + 1, 'still once: ' + await p.eval(`return JSON.stringify([...document.querySelectorAll('article.you')].slice(-3).map((a)=>[a.innerText.slice(0,80),a.querySelector('footer')?.className??'',a.querySelectorAll('.picture').length]))`) + ' told: ' + fs.readFileSync(told, 'utf8').split('compare them').at(-1))

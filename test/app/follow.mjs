@@ -27,9 +27,8 @@ test('a tab is shown whole, the list moves to its project, and a project opens b
     const room = await p.eval(`const a=document.querySelector('.bar .add').getBoundingClientRect(),b=document.querySelector('.title-tools').getBoundingClientRect(),g=document.querySelector('.grip').getBoundingClientRect(),over=[...document.querySelectorAll('.bar *')].filter(e=>{const r=e.getBoundingClientRect();return getComputedStyle(e).webkitAppRegion==='no-drag'&&r.right>a.right+1&&r.left<b.left-1&&r.width>0});return {wide:g.width,over:over.map(e=>e.tagName+'.'+e.className+' '+e.innerText)}`)
     assert.ok(room.wide >= 70 && !room.over.length, JSON.stringify(room))
     // the one on screen, after the person scrolled both away
-    await p.eval(`document.querySelector('.tabs').scrollLeft=9999;document.querySelector('aside nav').scrollTop=9999`)
-    await sleep(300)
-    assert.deepEqual([await whole(), await inList()], [false, false])
+    // a project that moves in the list meanwhile brings it back in sight, as it should, and then it is scrolled away again
+    await until('both out of sight', async () => { await p.eval(`document.querySelector('.tabs').scrollLeft=9999;document.querySelector('aside nav').scrollTop=9999`); await sleep(300); return !(await whole()) && !(await inList()) })
     await p.eval(`document.querySelector('.tab.on [role=tab]').click()`)
     await until('both back', async () => (await whole()) && (await inList()))
     await p.shot(path.join(shots, 'follow.png'))

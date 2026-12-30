@@ -46,7 +46,7 @@ function Part({ name, rows, open: first = true, row }: { name: string; rows: Fil
   )
 }
 
-const NARROW = 220, USUAL = 290, WIDTH = 'files width'
+const NARROW = 220, USUAL = 320, WIDTH = 'files width'
 /** Chrome will not be narrower than about 515 pixels, so the panel, with its edges, is at least this wide while it shows. */
 /** Narrower than this, most sites switch to their phone layout. */
 const BROWSER_LEAST = 560

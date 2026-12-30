@@ -113,13 +113,13 @@ fn usual_tools() -> Value {
         { "name": "search_chats", "group": "chats", "description": "Searches every past chat on this PC, Claude's and Codex's, open or closed, by their words. Use it to find where something was decided or done before, such as \"where did we set up the release script\". Gives each chat's name, folder, when, and the words around what matched.",
           "inputSchema": { "type": "object", "properties": { "query": { "type": "string", "description": "Words to look for" } }, "required": ["query"] } },
         { "name": "leave_group", "group": "chats", "description": "Takes this chat out of its group of chats, so it no longer gets what the group sends. Chats that message each other are a group. Use it when the person you work for tells you to leave.", "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "open_terminal", "group": "terminals", "description": "Opens a terminal in shellBay that runs a command, such as a dev server or a watcher, in this chat's folder unless you name another. The person sees it in their list, marked as opened by this chat, and can watch it, type in it or close it. Use it for programs that keep running, instead of starting them in your own shell. Read what it printed with read_terminal.",
+        { "name": "open_terminal", "group": "terminals", "description": "Opens a terminal in shellBay that runs a command, such as a dev server or a watcher, in this chat's folder unless you name another. The person sees it in their list, marked as opened by this chat, and can watch it, type in it or close it. Use it for programs that keep running, instead of starting them in your own shell. Read what it printed with read_terminal. The person may be asked to allow it first.",
           "inputSchema": { "type": "object", "properties": { "command": { "type": "string", "description": "What it runs, as typed in PowerShell" }, "name": { "type": "string", "description": "A short name for it in the list, such as \"Dev server\"" }, "folder": { "type": "string", "description": "Where it runs, when not this chat's folder" } }, "required": ["command"] } },
         { "name": "read_terminal", "group": "terminals", "description": "Reads the last lines a terminal in shellBay printed, found by its name as list_chats or open_terminal gives it. Use it to see whether a server started or why a build failed.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The terminal's name" }, "lines": { "type": "number", "description": "How many of its last lines, 60 unless you say" } }, "required": ["name"] } },
-        { "name": "type_in_terminal", "group": "terminals", "description": "Types a line in a terminal this chat opened and presses Enter, or presses one key, such as Ctrl+C to stop what runs in it. Then see what it did with read_terminal.",
+        { "name": "type_in_terminal", "group": "terminals", "description": "Types a line in a terminal this chat opened and presses Enter, or presses one key, such as Ctrl+C to stop what runs in it. Then see what it did with read_terminal. The person may be asked to allow it first.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The terminal's name" }, "text": { "type": "string", "description": "What to type" }, "enter": { "type": "boolean", "description": "false to not press Enter after" }, "key": { "type": "string", "description": "A key instead: Enter, Ctrl+C, Ctrl+D, Escape, Tab, Backspace, Space, Up, Down, Left or Right" } }, "required": ["name"] } },
-        { "name": "restart_terminal", "group": "terminals", "description": "Ends what a terminal this chat opened is running and starts its command again, such as a server that must read its settings anew.", "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The terminal's name" } }, "required": ["name"] } },
+        { "name": "restart_terminal", "group": "terminals", "description": "Ends what a terminal this chat opened is running and starts its command again, such as a server that must read its settings anew. The person may be asked to allow it first.", "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The terminal's name" } }, "required": ["name"] } },
         { "name": "stop_terminal", "group": "terminals", "description": "Ends a terminal this chat opened and closes it, when it is not needed anymore.", "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "description": "The terminal's name" } }, "required": ["name"] } },
         { "name": "schedule_task", "group": "schedule", "description": "Starts a new chat with a request later, once or repeating, in this folder and with this chat's agent and permissions, such as checking a deploy in 20 minutes. The new chat does not see this one. The person may be asked to allow it first, and sees it in shellBay's Schedule. Use it only when they asked for something later or repeating.",
           "inputSchema": { "type": "object", "properties": { "title": { "type": "string", "description": "A few words naming it" }, "prompt": { "type": "string", "description": "What to do then, with everything it needs to know" }, "in_minutes": { "type": "number", "description": "How long from now" }, "at": { "type": "string", "description": "Or when, on this PC's clock, as 2026-12-31 09:00" }, "repeat": { "type": "string", "enum": ["once", "hourly", "daily", "weekdays", "weekly"], "description": "once unless you say" } }, "required": ["title", "prompt"] } },
@@ -185,6 +185,8 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
             Ok(if r["held"] == true { format!("Held for {to}: your group has sent {} messages without the person you work for. It goes when they write to one of you.", r["limit"]) } else { format!("Sent to {to}. An answer arrives in this chat as a message.{}", r["missed"].as_str().filter(|m| !m.is_empty()).map(|m| format!(" {m} could not take it now.")).unwrap_or_default()) + r["hint"].as_str().unwrap_or("") })
         }
         "open_terminal" => {
+            let (command, folder) = (a["command"].as_str().unwrap_or("").trim(), a["folder"].as_str().unwrap_or("").trim());
+            if !command.is_empty() { may_run(from, &format!("Open a terminal{} that runs: {command}", if folder.is_empty() { String::new() } else { format!(" in {folder}") })).await? }
             let r = ask("open-terminal", json!({ "from": from, "command": a["command"], "name": a["name"], "folder": a["folder"] })).await?;
             Ok(format!("Opened \"{}\" in {}. Read what it prints with read_terminal.", r["name"].as_str().unwrap_or(""), r["folder"].as_str().unwrap_or("")))
         }
@@ -194,15 +196,18 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
             Ok(format!("\"{}\", {}:\n{}", r["name"].as_str().unwrap_or(""), r["status"].as_str().unwrap_or(""), if text.trim().is_empty() { "It has printed nothing yet." } else { text }))
         }
         "type_in_terminal" => {
+            let (words, key) = (a["text"].as_str().unwrap_or(""), a["key"].as_str().unwrap_or("").trim());
+            let what = match (words.is_empty(), key.is_empty()) { (true, _) => format!("Press {key}"), (_, true) => format!("Type: {words}"), _ => format!("Press {key} after typing: {words}") };
+            may_run(from, &format!("In the terminal \"{}\"? {what}", a["name"].as_str().unwrap_or(""))).await?;
             let r = ask("type-in-terminal", json!({ "from": from, "name": a["name"], "text": a["text"], "enter": a["enter"], "key": a["key"] })).await?;
             Ok(format!("Typed in \"{}\". read_terminal shows what it did.", r["name"].as_str().unwrap_or("")))
         }
-        "restart_terminal" => { let r = ask("restart-terminal", json!({ "from": from, "name": a["name"] })).await?; Ok(format!("\"{}\" is starting again. read_terminal shows what it prints.", r["name"].as_str().unwrap_or(""))) }
+        "restart_terminal" => { may_run(from, &format!("Start what the terminal \"{}\" runs again?", a["name"].as_str().unwrap_or(""))).await?; let r = ask("restart-terminal", json!({ "from": from, "name": a["name"] })).await?; Ok(format!("\"{}\" is starting again. read_terminal shows what it prints.", r["name"].as_str().unwrap_or(""))) }
         "stop_terminal" => { let r = ask("stop-terminal", json!({ "from": from, "name": a["name"] })).await?; Ok(format!("Ended \"{}\" and closed it.", r["name"].as_str().unwrap_or(""))) }
         "schedule_task" => {
             let about = ask("chat-folder", json!({ "from": from })).await?;
             let (task, when) = schedule::ask_for(a, &about)?;
-            allowed(from, &format!("Schedule \"{}\" {when}? It starts a chat in {} that is asked: {}", task["title"].as_str().unwrap_or(""), task["cwd"].as_str().unwrap_or(""), task["prompt"].as_str().unwrap_or(""))).await?;
+            allowed(from, &schedule_card(&task, &when)).await?;
             schedule::save(&task)?;
             Ok(format!("Scheduled \"{}\" {when}. The person sees it in shellBay's Schedule.", task["title"].as_str().unwrap_or("")))
         }
@@ -259,6 +264,12 @@ async fn call(from: &str, name: &str, a: &Value) -> Result<String, String> {
 /// A screenshot from the browser, as MCP gives a picture.
 fn shot_content(r: &Value) -> Value { json!([{ "type": "image", "data": r["data"], "mimeType": r["mime"].as_str().unwrap_or("image/jpeg") }]) }
 
+/// What the person allows when a chat schedules something: all of what it will be asked, and whether it then runs without asking.
+fn schedule_card(task: &Value, when: &str) -> String {
+    let s = |k: &str| task[k].as_str().unwrap_or("");
+    let free = if super::launch::skips_permissions(s("command")) { " It runs commands and changes files without asking you." } else { "" };
+    format!("Schedule \"{}\" {when}? It starts a chat in {}.{free} It is asked: {}", s("title"), s("cwd"), s("prompt"))
+}
 /// Waits until the person answers a card. Fine when they allow it.
 async fn answered(from: &str, key: &str, id: &str) -> Result<(), String> {
     loop {
@@ -273,6 +284,13 @@ async fn answered(from: &str, key: &str, id: &str) -> Result<(), String> {
 async fn allowed(from: &str, summary: &str) -> Result<(), String> {
     let key = std::env::var("SHELLBAY_BROWSER_KEY").unwrap_or_default();
     let r = ask("tool-ask", json!({ "from": from, "key": key, "summary": summary })).await?;
+    answered(from, &key, r["ask"].as_str().unwrap_or("")).await
+}
+/// Goes on with something that runs in a terminal, once the person allows it if this chat asks before it runs commands.
+async fn may_run(from: &str, summary: &str) -> Result<(), String> {
+    let key = std::env::var("SHELLBAY_BROWSER_KEY").unwrap_or_default();
+    let r = ask("tool-ask", json!({ "from": from, "key": key, "summary": summary, "runs": true })).await?;
+    if r["free"] == true { return Ok(()) }
     answered(from, &key, r["ask"].as_str().unwrap_or("")).await
 }
 /// A file of the chat's folder, made whole, wherever a link in it leads.
@@ -503,6 +521,13 @@ fn it_says_what_it_offers_and_refuses_what_it_does_not_know() {
     assert_eq!(answer(&rt, "", &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_chats" } }), &[]).unwrap()["result"]["isError"], true);
 }
 
+#[test]
+fn a_task_for_later_is_shown_whole_before_it_is_allowed() {
+    let task = |command: &str| json!({ "title": "Check", "cwd": "C:/shop", "command": command, "prompt": format!("{}THE END", "word ".repeat(1198)) });
+    let shown = |c: &str| crate::base::text::clean_line(&schedule_card(&task(c), "every day at 09:00"), super::browser::MOST_ASKED);
+    assert!(shown("claude").ends_with("THE END") && !shown("claude").contains("without asking"));
+    assert!(shown("claude --dangerously-skip-permissions").contains("without asking you"));
+}
 #[test]
 fn it_says_what_it_is_for_by_the_groups_that_are_on() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

@@ -32,10 +32,10 @@ mod with;
 mod with_windows;
 pub mod explorer;
 
-use crate::base::{logs::log_of, text::is_chat_id, project::project_of, home::{self, NO_WINDOW}, start::{copy_place, ensure_keeper, older, own_copy, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
+use crate::base::{logs::log_of, text::is_chat_id, project::project_of, home, start::{copy_place, ensure_keeper, older, own_copy, stop_keeper}, types::{Agent, Session, Status}, win, wire::{self, Fault, Heard}};
 use link::Link;
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::Relaxed}}, time::Duration};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, async_runtime as work};
 use tokio::{sync::Notify, time::{sleep, timeout}};
 use windows::{Page, Windows, project_key};
@@ -346,7 +346,8 @@ fn tell(window: WebviewWindow, app: AppHandle, name: String, args: Vec<Value>) {
         // ends the sessions and the older keeper. A new one starts, and the chats go on by themselves.
         // the window has asked first, and named the sessions that stop
         "renewKeeper" => s.keeper.send(&json!({ "t": "quit" })),
-        // where the showing tab goes, in the page's own pixels; the tabs are child windows, placed in real pixels
+        // where the showing tab goes, in the page's own pixels at its usual size; the tabs are child windows, placed in real pixels
+        "zoom" => if let Some(by) = a.and_then(Value::as_f64) { let _ = window.set_zoom(by.clamp(0.5, 3.)); },
         "browserPlace" => {
             let n = |i: usize| (args.get(i).and_then(Value::as_f64).unwrap_or(0.) * scale).round() as i32;
             browse::place(&window, Some(windows::Box2 { x: n(0), y: n(1), width: n(2), height: n(3) }).filter(|_| args.get(4) == Some(&Value::Bool(true))));
@@ -400,9 +401,7 @@ async fn ask(window: WebviewWindow, app: AppHandle, name: String, mut args: Vec<
     match name.as_str() {
         "info" => slow(move || json!({ "label": label, "browser": s.windows.holds(&label, "browser").is_some(), "home": s.home, "folder": s.last_folder(), "build": win::build(), "version": env!("CARGO_PKG_VERSION"), "shells": outside::shown(), "keys": s.keys(), "popped": s.windows.holds(&label, "session="), "project": s.windows.holds(&label, "project=") })).await,
         "installed" => slow(|| {
-            let found = Command::new("where.exe").args(AGENTS).stderr(Stdio::null()).creation_flags(NO_WINDOW).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default();
-            let there: std::collections::HashSet<&str> = found.lines().filter_map(|l| std::path::Path::new(l.trim()).file_stem()?.to_str()).collect();
-            json!(AGENTS.iter().map(|a| (*a, there.contains(a))).collect::<HashMap<_, _>>())
+            json!(AGENTS.map(|a| (a, !crate::base::on_path(&[a]).is_empty())).into_iter().collect::<HashMap<_, _>>())
         }).await,
         "agentUpdates" => slow(move || if args[0] == true { let l = upgrade::look(&AGENTS); s.windows.all(&json!({ "t": "agents", "list": l })); l } else { upgrade::known() }).await,
         "updateAgent" => said(slow(move || { let r = upgrade::update(&id); s.windows.all(&json!({ "t": "agents", "list": upgrade::known() })); r }).await),

@@ -53,6 +53,7 @@ const bay: Bay = {
   ownTools: () => ask('ownTools'),
   ownToolSet: (key, on) => ask('ownToolSet', key, on),
   browserState: () => ask('browserState'),
+  zoom: (by) => tell('zoom', by),
   browserPlace: (x, y, width, height, show) => tell('browserPlace', x, y, width, height, show),
   browserPopOut: () => ask('browserPopOut'),
   browserBack: () => ask('browserBack'),

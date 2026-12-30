@@ -7,7 +7,7 @@ use std::path::Path;
 pub const AAL: &str = "aal";
 /// Each feature's key, its name, and what it does, as Settings says it. A key stays the same for as long as the feature is here.
 const FEATURES: [(&str, &str, &str); 1] = [
-    (AAL, "Adaptive Agent Language", "Sends messages between your agents in a shorter form when the original can be rebuilt exactly. What you write is never changed. Its counts and settings are in a chat's Usage tab."),
+    (AAL, "Adaptive Agent Language", "Sends messages between your agents in a shorter form when the original can be rebuilt exactly. What you write is never changed. For all your agents and chats. Its counts are in a chat's Usage tab."),
 ];
 /// Where the features turned on are written, one key a line.
 const FILE: &str = "beta";

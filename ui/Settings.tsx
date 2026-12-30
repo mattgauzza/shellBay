@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import type { BetaFeature, Info } from '../shared/bridge.ts'
 import { ColorPicker } from './ColorPicker.tsx'
 import { AGENT_COLORS, agentColor, by, setAgentColor, useColors } from './colors.ts'
@@ -6,6 +6,7 @@ import { agentName } from './store.ts'
 import { allAsChat } from './useAsChat.ts'
 import { nameOf, newer } from './agentUpdates.ts'
 import { setBrowserOn, useStore } from './store.ts'
+import { sizeBy, useSize } from './size.ts'
 
 const RESTORE = 'restore'
 /** Whether chats and shells that were open come back when shellBay starts. */
@@ -47,6 +48,10 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
           <button className="main" onClick={onRenew}>Restart it and continue the chats</button>
         </section>
       )}
+      <section>
+        <h2>Look</h2>
+        <div className="options"><TextSize /></div>
+      </section>
       <section>
         <h2>When it starts</h2>
         <div className="options">
@@ -99,7 +104,7 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
       <section>
         <h2>Terminal and keyboard</h2>
         <div className="options">
-          <div className="option"><span><b>Text size</b></span><span className="size"><button aria-label="Smaller text" onClick={() => onFont(-1)}>−</button><output>{fontSize}</output><button aria-label="Larger text" onClick={() => onFont(1)}>+</button></span></div>
+          <div className="option"><span><b>Terminal text size</b><span>Only the text in terminals.</span></span><span className="size"><button aria-label="Smaller terminal text" onClick={() => onFont(-1)}>−</button><output>{fontSize}</output><button aria-label="Larger terminal text" onClick={() => onFont(1)}>+</button></span></div>
           <div className="option"><span><b>Shortcuts</b><span>They are in a file that opens in your editor.</span></span><button onClick={() => bay.openKeys()}>Change</button></div>
         </div>
       </section>
@@ -120,19 +125,31 @@ export function Settings({ hidden, info, fontSize, onFont, update, onStorage, on
   )
 }
 
+/** How large everything is, in every window. */
+function TextSize() {
+  const now = useSize()
+  return <div className="option"><span><b>Text size</b><span>Makes everything larger or smaller, in all windows. Ctrl and + or - do it too.</span></span><span className="size"><button aria-label="Smaller text" disabled={now <= 90} onClick={() => sizeBy(-1)}>−</button><output>{now}%</output><button aria-label="Larger text" disabled={now >= 150} onClick={() => sizeBy(1)}>+</button></span></div>
+}
+/** Opens this page at the beta program. */
+export const TO_BETA = 'shellbay-beta'
+let toBeta = false
+export const openBeta = () => { toBeta = true; dispatchEvent(new Event(TO_BETA)) }
 /** Features that are still being tried out, as the keeper lists them. Each is off until the person turns it on. */
 function BetaProgram({ hidden }: { hidden: boolean }) {
   // null until the keeper says; old when it is from before the program
   const [list, setList] = useState<BetaFeature[] | 'old' | null>(null), [error, setError] = useState(''), { epoch } = useStore()
   // asked again when the keeper comes back, as after an update, which can happen while this page is open
   useEffect(() => { if (!hidden) void bay.ask('beta', {}).then(setList, () => setList('old')) }, [hidden, epoch])
-  const turn = (feature: string, on: boolean) => { setError(''); void bay.ask('beta', { feature, on }).then(setList, (e: Error) => setError(e.message)) }
+  // it is in sight once it is there, as the keeper answers a moment later
+  useEffect(() => { if (toBeta && list && !hidden) { toBeta = false; document.getElementById('beta-program')?.scrollIntoView({ block: 'start' }) } }, [list, hidden])
+  const turn = (feature: string, on: boolean, option?: string) => { setError(''); void bay.ask('beta', { feature, on, option }).then(setList, (e: Error) => setError(e.message)) }
   if (!list?.length) return null
   return (
-    <section>
+    <section id="beta-program">
       <h2>Beta program</h2>
       <p className="note">{list === 'old' ? 'This needs the restart at the top of this page.' : 'Try features before they are finished. Each is off until you turn it on, and it can change or go away.'}</p>
-      {list !== 'old' && <div className="options">{list.map((f) => <Line key={f.key} name={f.title} why={f.what}><Switch on={f.on} set={(on) => turn(f.key, on)} /></Line>)}</div>}
+      {list !== 'old' && <div className="options">{list.map((f) => <Fragment key={f.key}><Line name={f.title} why={f.what}><Switch on={f.on} set={(on) => turn(f.key, on)} /></Line>
+        {!!f.options?.length && <div className="suboptions">{f.options.map((o) => <Line key={o.key} name={o.title} why={o.what}><Switch on={o.on} off={!o.can} set={(on) => turn(f.key, on, o.key)} /></Line>)}</div>}</Fragment>)}</div>}
       {error && <p className="error" role="alert">{error}</p>}
     </section>
   )

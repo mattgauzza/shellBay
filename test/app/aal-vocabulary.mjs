@@ -32,10 +32,8 @@ test('Empirical learns once per send and only taught senders can use a shortcut'
     assert.deepEqual(list(),[])
     assert.equal(tool(sender,'aal_lookup',{code:'help'}).isError,true)
     await report(sender,{direct:true,live:true})
-    await p.eval(`document.querySelector('[data-session=${q(sender)}]').click()`)
-    await until('Usage tab',()=>p.eval("return [...document.querySelectorAll('aside.files .views button')].some(b=>b.innerText.trim()==='Usage')"))
-    await p.eval("[...document.querySelectorAll('aside.files .views button')].find(b=>b.innerText.trim()==='Usage').click()")
-    const vocabularyBox = "[...document.querySelectorAll('.aal-shadow label')].find(l=>l.innerText.includes('Learn shortcuts'))?.querySelector('input:enabled')"
+    await p.eval("[...document.querySelectorAll('body button')].find(b=>b.ariaLabel==='Settings').click()")
+    const vocabularyBox = "[...document.querySelectorAll('.settings:not([hidden]) .suboptions label')].find(l=>l.innerText.includes('Learn shortcuts'))?.querySelector('input:enabled')"
     await until('opt-in',()=>p.eval(`return !!${vocabularyBox}`))
     await p.eval(`${vocabularyBox}.click()`)
     await until('active',async()=> (await report()).adaptive)
@@ -44,7 +42,7 @@ test('Empirical learns once per send and only taught senders can use a shortcut'
     const phrase='double-resolution oil canvas texture regression verification against previous baseline'
     assert.deepEqual(list(),[])
     assert.equal(tool(sender,'aal_lookup',{code:'help'}).isError,true)
-    const toolsBox = "[...document.querySelectorAll('.aal-shadow label')].find(l=>l.innerText.includes('Give agents shortcut tools'))?.querySelector('input:enabled')"
+    const toolsBox = "[...document.querySelectorAll('.settings:not([hidden]) .suboptions label')].find(l=>l.innerText.includes('Give agents shortcut tools'))?.querySelector('input:enabled')"
     await until('agent tools opt-in',()=>p.eval(`return !!${toolsBox}`))
     await p.eval(`${toolsBox}.click()`)
     await until('tools listed',()=>list().length===3)

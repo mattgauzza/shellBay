@@ -143,7 +143,7 @@ test('Chats that message each other form one group: one can send to all of it, l
   } finally { app.killTree(); await endKeeper(home) }
 })
 
-test('An agent opens a terminal in shellBay without asking, and reads what it printed', async () => {
+test('An agent that runs commands without asking opens a terminal in shellBay without asking too, and reads what it printed', async () => {
   const home = newHome(), { claude, log } = engines(home)
   const app = await launch(home)
   try {
@@ -159,6 +159,9 @@ test('An agent opens a terminal in shellBay without asking, and reads what it pr
       tools.on('error', fail)
       tools.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n')
     })
+    await p.eval(`await bay.ask('set',{id:${q(a.id)},mode:'auto'})`)
+    await until('the mode', async () => { const r = await use('open_terminal', { command: '' }); return /Say what the terminal runs/.test(r.content[0].text) })
+    await sleep(500)
     const opened = await use('open_terminal', { command: `node -e "console.log('server on 4173');setInterval(()=>{},1000)"`, name: 'Preview' })
     assert.equal(opened.isError, false, opened.content[0].text)
     const saved = () => JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')).sessions.find((s) => s.title === 'Preview')
@@ -337,14 +340,16 @@ test('AAL verifies shadow and live messages, learns labels, and never stores the
     await until('the Usage tab', () => p.eval(`return [...document.querySelectorAll('aside.files .views button')].some(b=>b.innerText.trim()==='Usage')`))
     await p.eval(`[...document.querySelectorAll('aside.files .views button')].find(b=>b.innerText.trim()==='Usage').click()`)
     const panel = () => p.eval("return document.querySelector('.aal-messages')?.innerText || ''")
-    const box = name => `[...document.querySelectorAll('.aal-shadow label')].find(l=>l.innerText.includes(${q(name)}))?.querySelector('input:enabled')`
-    const flip = async (name, on) => { await until(`${name}, ${on ? 'off' : 'on'}`, () => p.eval(`return ${box(name)}?.checked===${!on}`)); await p.eval(`${box(name)}.click()`); await until(`${name} changed`, () => p.eval(`return ${box(name)}?.checked===${on}`)) }
+    const box = name => `[...document.querySelectorAll('.settings:not([hidden]) .suboptions label')].find(l=>l.innerText.includes(${q(name)}))?.querySelector('input:enabled')`
+    // the switches are in Settings, for all chats, and Usage leads there
+    const flip = async (name, on) => { await p.eval(`document.querySelector('.aal-shadow button').click()`); await until(`${name}, ${on ? 'off' : 'on'}`, () => p.eval(`return ${box(name)}?.checked===${!on}`)); await p.eval(`${box(name)}.click()`); await until(`${name} changed`, () => p.eval(`return ${box(name)}?.checked===${on}`)); below = await p.eval(`return document.querySelectorAll('.suboptions input:enabled').length`); await p.eval(`document.querySelector('[data-session=${q(receiver.id)}]').click()`) }
+    let below = 0
     await until('what it could save', async () => /Could save \d+ tokens[\s\S]*90% of them \(9 of 10\) could be shorter/.test(await panel()))
     await p.eval("document.querySelector('.aal-shadow').scrollIntoView({block:'start'})")
     await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'aal-usage-preview.png'))
     await flip('Pause everything', true)
     await until('paused', async () => (await report()).paused)
-    assert.equal(await p.eval(`return document.querySelectorAll('.aal-shadow .paused input:enabled').length`), 0, 'nothing below it can be changed')
+    assert.equal(below, 1, 'nothing below it can be changed')
     await send('Private body three')
     await flip('Pause everything', false)
     await until('resumed', async () => !(await report()).paused)
@@ -408,7 +413,7 @@ test('AAL verifies shadow and live messages, learns labels, and never stores the
   } finally { app.killTree(); await endKeeper(home) }
 })
 
-test('AAL prompt trial is scoped to one chat, previews locally and never edits on send', async () => {
+test('AAL prompt trial is turned on once for every chat, counts each apart, previews locally and never edits on send', async () => {
   const home = newHome(), { claude, log } = engines(home), app = await launch(home)
   try {
     const p = await app.page(), q = JSON.stringify
@@ -423,16 +428,26 @@ test('AAL prompt trial is scoped to one chat, previews locally and never edits o
     const click = name => p.eval(`[...document.querySelectorAll('.input-trial button')].find(b=>b.innerText.trim()===${q(name)}).click()`)
     const msg = 'I would like you to go ahead and review PrivateR139. Do not publish until both approve.'
     assert.equal((await report(a,{inputMode:true,preview:msg})).input,null)
+    assert.match(await p.eval(`return await bay.ask('beta',{feature:'aal',option:'inputMode',on:true}).then(()=>'taken',(e)=>e.message)`), /Turn this beta feature on first/)
     await beta(true)
     assert.equal((await report(a)).input.enabled,false)
     await until('engine ready',()=>fs.existsSync(log) && fs.readFileSync(log,'utf8').split('--input-format').length>2)
     await p.eval(`document.querySelector('[data-session=${q(a.id)}]').click()`)
     await until('Usage tab',()=>p.eval("return [...document.querySelectorAll('aside.files .views button')].some(b=>b.innerText.trim()==='Usage')"))
     await p.eval("[...document.querySelectorAll('aside.files .views button')].find(b=>b.innerText.trim()==='Usage').click()")
-    const measure = "[...document.querySelectorAll('.aal-shadow label')].find(l=>l.innerText.includes('Measure my prompts'))?.querySelector('input:enabled')"
-    await until('trial',()=>p.eval(`return !!${measure}`))
-    await p.eval(`${measure}.click()`)
+    // the switches are in Settings, and a chat's Usage says where
+    await until('the way to Settings',()=>p.eval("return !!document.querySelector('.aal-shadow button')"))
+    assert.equal(await p.eval("return document.querySelectorAll('.usage input').length"),0)
+    await p.eval("document.querySelector('.aal-shadow button').click()")
+    const option = (name,more='') => `[...document.querySelectorAll('.settings:not([hidden]) .suboptions label')].find(l=>l.innerText.includes(${q(name)}))?.querySelector('input${more}')`
+    await until('the switches',()=>p.eval(`return !!${option('Measure my prompts',':enabled')}`))
+    assert.equal(await p.eval(`return ${option('Find similar prompts')}.disabled`),true,'it needs the other first')
+    assert.match(await p.eval(`return await bay.ask('beta',{feature:'aal',option:'semantic',on:true}).then(()=>'taken',(e)=>e.message)`), /needs another switch/)
+    await p.eval(`${option('Measure my prompts')}.click()`)
     await until('enabled',async()=> (await report(a)).input.enabled)
+    assert.equal((await report(b)).input.enabled,true,'in the other chat too')
+    await p.shot(path.join(process.env.SHOTS ?? path.join(import.meta.dirname, '../../out/shots'), 'beta-switches.png'))
+    await p.eval(`document.querySelector('[data-session=${q(a.id)}]').click()`)
     await until('tokenizer ready',async()=>!!(await report(a,{preview:msg})).input?.preview)
     await put(msg)
     await until('draft check',()=>p.eval("return !!document.querySelector('.input-trial button')"))
@@ -452,7 +467,7 @@ test('AAL prompt trial is scoped to one chat, previews locally and never edits o
     await say(b,msg)
     await until('verbatim',()=>fs.readFileSync(log,'utf8').includes('SAID '+q(msg)))
     await until('counted',async()=> (await report(a)).input.stats.n===1)
-    assert.equal((await report(b)).input.enabled,false)
+    await until('counted in the other chat',async()=> (await report(b)).input.stats.n===1)
     assert.ok((await report(a)).input.stats.edits>0)
     await report(a,{paused:true})
     await say(a,'paused')
@@ -493,7 +508,9 @@ test('AAL prompt trial is scoped to one chat, previews locally and never edits o
     }
     await beta(false)
     await beta(true)
-    assert.equal((await report(a)).input.enabled,false)
+    assert.equal((await report(a)).input.stats.n,0,'the switch is kept, the counts are not')
+    await report(a,{inputMode:false})
+    assert.equal((await report(b)).input.enabled,false,'off for every chat')
     assert.doesNotMatch(fs.readFileSync(path.join(home,'aal-shadow.json'),'utf8'),/PrivateR139|inputMode/)
   } finally { app.killTree(); await endKeeper(home) }
 })

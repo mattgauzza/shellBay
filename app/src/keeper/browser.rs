@@ -1,7 +1,7 @@
 //! What the keeper knows about the browser built into shellBay's window: the window's pipe, each chat's key, and what waits for Matt to allow.
 //! It only keeps track; the tools talk to the window's own pipe, so the keeper never waits on a page.
 use super::{Answer, Keeper, refuse};
-use crate::base::{now, types::BrowserAsk};
+use crate::base::{now, types::{Agent, BrowserAsk}};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
 
@@ -11,6 +11,8 @@ pub fn on(home: &Path) -> bool { !home.join("browser-off").exists() }
 /// What a browser tool says while no shellBay window is there to hold the browser.
 pub const CLOSED: &str = "shellBay's window is closed, so the browser isn't there. Ask the person to open shellBay.";
 
+/// The most of an ask that a card shows. A task for later can be long, and all of it is shown, so nothing is allowed unseen.
+pub const MOST_ASKED: usize = 8000;
 /// How long an ask waits for Matt before it counts as not allowed.
 pub const ASK_WAIT: i64 = 5 * 60 * 1000;
 
@@ -101,6 +103,14 @@ fn runs_without_asking(command: &str, mode: Option<&str>) -> bool {
     match mode { Some(m) => matches!(m, "bypassPermissions" | ":danger-full-access"), None => super::launch::skips_permissions(command) }
 }
 
+/// Whether a Claude chat asks the person before it runs a command, so that a terminal is no way around that. In auto it decides itself, and in
+/// bypass it never asks. mode is what Claude says it is in, and until it says so its command tells.
+fn asks_for_commands(command: &str, mode: Option<&str>) -> bool {
+    let w: Vec<&str> = command.split(|c: char| c.is_whitespace() || c == '=').collect();
+    let mode = mode.or_else(|| w.iter().position(|x| *x == "--permission-mode").and_then(|i| w.get(i + 1)).copied());
+    match mode { Some(m) => !matches!(m.trim_matches(['"', '\'']), "auto" | "bypassPermissions"), None => !super::launch::skips_permissions(command) }
+}
+
 impl Keeper {
     /// The browser's requests. None for anything else.
     pub(super) fn browser_act(&mut self, peer: u64, what: &str, m: &Value) -> Option<Answer> {
@@ -131,12 +141,17 @@ impl Keeper {
             // something a tool does only when the person allows it, unless they let this chat do anything
             "tool-ask" => {
                 let Some(s) = self.session(&from) else { return Some(refuse("Only a chat that shellBay runs can use these tools")) };
-                let command = s.command.clone();
+                let (command, agent) = (s.command.clone(), s.agent);
+                // a command for a terminal: only a Claude chat that asks before it runs one. Codex asks by itself
+                if m["runs"] == true && (agent != Agent::Claude || !asks_for_commands(&command, self.engine_mode(&from).as_deref())) { return Some(Ok(json!({ "free": true }))) }
+                // the card shows all of what would run, or it does not run: a line that is cut, or has marks that are not shown, could hide some
+                let whole = text("summary");
+                if m["runs"] == true && (whole.chars().count() > MOST_ASKED || whole.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))) { return Some(refuse("That can't be shown whole to the person. Put it in a script in the project and run that")) }
                 match self.browser.ask_about(now(), &from, &key) {
                     Err(e) => refuse(&e),
-                    Ok(id) if runs_without_asking(&command, self.engine_mode(&from).as_deref()) => { self.browser.allow(&id, true); Ok(json!({ "ask": id })) }
+                    Ok(id) if m["runs"] != true && runs_without_asking(&command, self.engine_mode(&from).as_deref()) => { self.browser.allow(&id, true); Ok(json!({ "ask": id })) }
                     Ok(id) => {
-                        let card = BrowserAsk { id: id.clone(), text: crate::base::text::clean_line(&text("summary"), 400) };
+                        let card = BrowserAsk { id: id.clone(), text: crate::base::text::clean_line(&text("summary"), MOST_ASKED) };
                         self.change(&from, true, |s| s.browser_ask = Some(card));
                         Ok(json!({ "ask": id }))
                     }
@@ -195,6 +210,14 @@ mod tests {
         assert!(b.check(0, true, "a", "nope", "read", false, true).is_err());
         let k = b.key_for("b");
         assert!(b.check(0, true, "a", &k, "read", false, true).is_err(), "another chat's key");
+    }
+
+    #[test]
+    fn a_terminal_is_no_way_around_a_chat_that_asks() {
+        for m in ["manual", "default", "acceptEdits", "plan", "dontAsk"] { assert!(asks_for_commands("claude --dangerously-skip-permissions", Some(m)), "{m}: what it is in now counts, not how it started") }
+        for m in ["auto", "bypassPermissions"] { assert!(!asks_for_commands("claude", Some(m)), "{m}") }
+        for c in ["claude", "claude --permission-mode plan", "claude --permission-mode=acceptEdits"] { assert!(asks_for_commands(c, None), "{c}") }
+        for c in ["claude --dangerously-skip-permissions", "claude --permission-mode auto", "claude --permission-mode=bypassPermissions"] { assert!(!asks_for_commands(c, None), "{c}") }
     }
 
     #[test]

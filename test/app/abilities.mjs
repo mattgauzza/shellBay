@@ -87,7 +87,24 @@ test('An agent types in, restarts and stops only the terminals it opened', async
   const t = await start()
   try {
     const a = await t.chat(), b = await t.chat()
-    good(await a.call('open_terminal', { name: 'Box', command: 'cmd /q /k echo started-%random%' }))
+    const mode = async (m) => { for (const x of [a, b]) await t.p.eval(`await bay.ask('set',{id:${q(x.id)},mode:${q(m)}})`); await sleep(500) }
+    const none = () => t.p.eval(`return !document.querySelector('.browser-ask')`)
+    // a chat that asks before it runs commands asks here too, and nothing runs until it is allowed
+    await t.pick(a.id)
+    let r = a.call('open_terminal', { name: 'Box', command: 'cmd /q /k echo started-%random%' })
+    await t.card('that runs: cmd /q /k echo started-%random%', "Don't allow"); assert.match((await r).said, /didn't allow/)
+    assert.ok(!(await a.call('read_terminal', { name: 'Box' })).ok, 'it was not opened')
+    // one that the card can't show whole is not asked about
+    for (const command of [`echo hi${' '.repeat(9000)}& del x`, 'echo hi \u001b]& del x\u0007']) { const no = await a.call('open_terminal', { name: 'Long', command }); assert.ok(!no.ok); assert.match(no.said, /can't be shown whole/) }
+    r = a.call('open_terminal', { name: 'Box', command: 'cmd /q /k echo started-%random%' }); await t.card('Open a terminal', 'Allow'); good(await r)
+    r = a.call('type_in_terminal', { name: 'Box', text: 'echo asked-%PROCESSOR_LEVEL%-end' }); await t.card('Type: echo asked-', 'Allow'); good(await r)
+    r = a.call('type_in_terminal', { name: 'Box', key: 'Ctrl+C' }); await t.card('Press Ctrl+C', "Don't allow"); assert.ok(!(await r).ok)
+    r = a.call('restart_terminal', { name: 'Box' }); await t.card('Start what the terminal "Box" runs again', "Don't allow"); assert.ok(!(await r).ok)
+    // editing files without asking is not running commands without asking
+    await mode('acceptEdits'); r = a.call('type_in_terminal', { name: 'Box', text: 'echo x' }); await t.card('Type: echo x', "Don't allow"); assert.ok(!(await r).ok)
+    // the others go ahead
+    await mode('bypassPermissions'); good(await a.call('type_in_terminal', { name: 'Box', text: 'echo free' })); assert.ok(await none())
+    await mode('auto')
     const seen = async (re, who = a) => until(String(re), async () => re.exec((await who.call('read_terminal', { name: 'Box' })).said), 15_000)
     const [first] = await seen(/started-\d+/)
     good(await a.call('type_in_terminal', { name: 'Box', text: 'echo sum-%PROCESSOR_LEVEL%-end' })); await seen(/sum-\d+-end/)

@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App.tsx'
 import { BrowserWindow } from './Browser.tsx'
 import { startColors } from './colors.ts'
+import { startSize } from './size.ts'
 import './style.css'
 
 /** A fault in the window must not leave it empty. The sessions are not affected, because the keeper has them. */
@@ -24,6 +25,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Tab' && !(e.target as Elemen
 addEventListener('pointerdown', () => { delete document.documentElement.dataset.keys }, true)
 
 startColors()
+startSize()
 // a file let go anywhere else is not opened in the window
 addEventListener('dragover', (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none' } })
 addEventListener('drop', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() })

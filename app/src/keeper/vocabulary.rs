@@ -153,6 +153,10 @@ impl Vocabulary {
         }
     }
 
+    pub fn available(&self) -> bool {
+        self.available
+    }
+
     pub fn forget_chat(&mut self, id: &str) {
         // A chat can have received definitions in several working folders.
         for state in self.scopes.values_mut() {

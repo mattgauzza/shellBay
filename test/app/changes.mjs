@@ -70,7 +70,10 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     // the step it runs says how long it has been running
     await until('how long the step runs', async () => /Running a command:\s*npm test -- cart\s*\d+ s/.test(await work())).catch(async (e) => { throw new Error(`${e.message} | it says: ${await work()}`) })
     // while it works, its to-do list stays in sight just above what it is doing, and says it was made before your last message
-    assert.deepEqual(await p.eval(`const t=document.querySelector('.reading-view .todo'),w=document.querySelector('.at-work'),you=[...document.querySelectorAll('.reading-view article.you')].at(-1);return [!!t&&!!(t.compareDocumentPosition(w)&Node.DOCUMENT_POSITION_FOLLOWING),!!t&&!!(you.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING),t?.querySelector('h3')?.innerText.replace(/\\s+/g,' ').trim()]`), [true, true, 'To-do list from before your last message 1 of 2 done'])
+    const list = () => p.eval(`const t=document.querySelector('.reading-view .todo'),w=document.querySelector('.at-work'),you=[...document.querySelectorAll('.reading-view article.you')].at(-1);return [!!t&&!!(t.compareDocumentPosition(w)&Node.DOCUMENT_POSITION_FOLLOWING),!!t&&!!(you.compareDocumentPosition(t)&Node.DOCUMENT_POSITION_FOLLOWING),t?.querySelector('h3')?.innerText.replace(/\\s+/g,' ').trim()]`)
+    // what it does can show a moment before your message is in its chat
+    await until('the list to say it is from before', async () => /from before your last message/.test((await list())[2])).catch(() => {})
+    assert.deepEqual(await list(), [true, true, 'To-do list from before your last message 1 of 2 done'])
     // a long command is cut short, and what it does stays on one line beside it
     assert.ok(await p.eval(`const s=document.querySelector('.at-work .doing-step'),c=s.querySelector('code');c.textContent='empirical memory query --match "a long search that goes on and on" '.repeat(6);const h=[...s.childNodes].find((n)=>n.nodeType===1&&n.tagName!=='CODE'&&n.tagName!=='I')??null;await new Promise((r)=>setTimeout(r,30));const r=document.createRange();r.setStart(s,1);r.setEnd(s,1);const lines=h?h.getClientRects().length:new Set([...s.childNodes].filter((n)=>n.nodeType===3).flatMap((n)=>{const q=document.createRange();q.selectNodeContents(n);return [...q.getClientRects()].map((x)=>Math.round(x.top))})).size;return lines===1&&c.scrollWidth>c.clientWidth`), 'what it does stays on one line')
     // the crab keeps its track beside a long command, not squeezed
@@ -184,6 +187,12 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     // right-clicking the message box leaves it to the browser's own menu, which has the spelling suggestions
     assert.equal(await p.eval(`const el=document.querySelector('.composer textarea'),r=el.getBoundingClientRect(),e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.left+5,clientY:r.top+5});el.dispatchEvent(e);await new Promise((r)=>setTimeout(r,50));return [e.defaultPrevented,document.querySelectorAll('.file-menu').length].join()`), 'false,0')
 
+    // its box is gone for a moment while it draws, which is not a question: the message still goes
+    await send('blink once')
+    await until('it sent all the same', () => got().includes('"blink once"'))
+    assert.doesNotMatch(await page(), /is asking something/)
+    await until('that answered', async () => /Done with blink once/.test(await page()))
+
     // a long output shows its beginning, and all of it when asked
     await send('long out')
     await until('its answer', async () => /All of them ran\./.test(await page()))
@@ -225,7 +234,7 @@ test('What the agent changed shows in the chat and can be undone, and a message 
     await click('Tools', '.files .views')
     await until('its tools', async () => /claude\.ai Slack\s*Needs sign-in[\s\S]*notes\s*Connected/.test(await p.eval(`return document.querySelector('.files .connected-tools')?.innerText??''`)))
     // shellBay's own tools, in groups that can each be turned off for chats started after
-    const own = () => p.eval(`return [...document.querySelectorAll('.own-tools li')].map(l=>l.querySelector('b').innerText+(l.querySelector('[role=switch]').checked?' on':' off')).join(', ')`)
+    const own = () => p.eval(`return [...document.querySelectorAll('.own-tools li')].map(l=>l.querySelector('b').innerText+' '+(l.querySelector('[role=switch]').disabled?'saving':l.className)).join(', ')`)
     await until('its own tools', async () => (await own()) === 'Other chats on, To-do and wrap-up on, Terminals on, Browser on, Schedule on, Artifacts on')
     const flip = (name) => until(`Turn ${name}`, () => p.eval(`const b=document.querySelector('.own-tools [aria-label="Turn ${name}"]');if(!b||b.disabled)return false;b.click();return true`), 10_000)
       .catch(async (e) => { e.message += ` with ${await own()} in ${await p.eval(`return document.querySelector('.files')?.innerText.slice(0,200)??'no panel'`)}`; throw e })

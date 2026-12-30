@@ -72,13 +72,21 @@ impl Keeper {
         }
         if let Some(a) = self.browser_act(peer, what, m) { return a }
         match what {
-            // the beta features; given one and on, turns it on or off first
+            // the beta features, with the switches of those that are on; given one and on, turns it, or one of its switches, on or off first
             "beta" => {
-                if let Some(on) = m["on"].as_bool() {
+                let option = text(m, "option");
+                if let Some(on) = m["on"].as_bool() && !option.is_empty() {
+                    if !self.shadow.joined() || text(m, "feature") != super::beta::AAL { return refuse("Turn this beta feature on first") }
+                    let known = self.shadow.options(self.vocabulary.available()).as_array().into_iter().flatten().any(|o| o["key"] == option && (o["can"] == true || !on));
+                    if !known { return refuse("This needs another switch first") }
+                    if !self.shadow.choose(&json!({ option: on })) { return refuse("It is busy. Try again in a moment.") }
+                } else if let Some(on) = m["on"].as_bool() {
                     if let Err(e) = super::beta::set(&self.home, text(m, "feature"), on) { return refuse(&e) }
                     if text(m, "feature") == super::beta::AAL { self.shadow.turned(on) }
                 }
-                return Ok(super::beta::list(&self.home))
+                let mut list = super::beta::list(&self.home);
+                for f in list.as_array_mut().into_iter().flatten() { if f["on"] == true && f["key"] == super::beta::AAL { f["options"] = self.shadow.options(self.vocabulary.available()) } }
+                return Ok(list)
             }
             // a Codex chat in its terminal writes its limits in its log, which the window reads
             "heard-limits" => {
@@ -95,7 +103,6 @@ impl Keeper {
                 let s = s.clone();
                 let mut report = self.shadow.summary(s.agent, s.account.clone(), m);
                 if !report.is_null() && s.engine && s.remote.is_none() { report["input"] = self.shadow.input_report(&id,&s.cwd,m); }
-                if report["input"]["full"] == true { return refuse("Prompt measurement is already on in 64 chats. Switch it off in another chat first.") }
                 if !report.is_null() { report["vocabulary"] = self.vocabulary.report(&s, self.shadow.adaptive()); }
                 return if report.is_null() { refuse("Shadow tracking is unavailable") } else { Ok(report) }
             }

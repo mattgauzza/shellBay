@@ -106,7 +106,7 @@ process.stdin.on('data', (d) => {
       reading = { t: setTimeout(() => { reading = null; fs.appendFileSync(told, `[picture ${f}]\n`); pictures.push(f); box = box.slice(0, from) + `[Image #${(box.match(/\[Image #/g) ?? []).length + 1}]`; draw() }, 400) }
       continue
     }
-    if (p) { if (!asks) box += p[1].replace(/\r\n?/g, '\n'); left = left.slice(p[0].length); draw(); continue }
+    if (p) { if (!asks) box += p[1].replace(/\r\n?/g, '\n'); left = left.slice(p[0].length); if (/blink/.test(p[1])) { out('\x1b[2J\x1b[H'); setTimeout(draw, 350) } else draw(); continue }
     if (left.startsWith('\x1b[200~')) return // the rest comes
     if (left.startsWith('\x1b[Z')) { mode = (mode + 1) % 3; left = left.slice(3); draw(); continue }
     const side = /^\x1b(?:\[|O)([CD])/.exec(left)

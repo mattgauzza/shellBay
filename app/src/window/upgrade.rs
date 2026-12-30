@@ -42,10 +42,9 @@ fn hidden(program: &str) -> Command { let mut c = Command::new("cmd"); c.args(["
 
 /// The agents installed with npm, and what version each is.
 fn installed(agents: &[&str]) -> Vec<Found> {
-    let Ok(o) = Command::new("where.exe").args(agents).stderr(Stdio::null()).creation_flags(NO_WINDOW).output() else { return vec![] };
     let mut out: Vec<Found> = vec![];
-    for line in String::from_utf8_lossy(&o.stdout).lines().map(str::trim) {
-        if let Some(f) = found_at(Path::new(line)) && !out.iter().any(|o| o.agent == f.agent) { out.push(f) }
+    for file in crate::base::on_path(agents) {
+        if let Some(f) = found_at(&file) && !out.iter().any(|o| o.agent == f.agent) { out.push(f) }
     }
     out
 }

@@ -106,7 +106,7 @@ export function PromptSavings({ id, input, paused }: { id: string; input: InputR
     </>}
     <p>Estimated on this PC. Nothing you type is changed.</p>
     {!!s.skipped && <p>{s.skipped} not measured, as {s.skipped === 1 ? 'it was' : 'they were'} too long or came too fast.</p>}
-    {input.semantic && <p>{input.samples ?? 0} earlier prompts to compare with.</p>}
+    {input.semantic && <p>{input.samples ?? 0} earlier prompts of this chat to compare with.</p>}
     {!paused && <DraftCheck id={id} semantic={input.semantic} />}
   </section>
 }

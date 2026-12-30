@@ -37,6 +37,12 @@ struct History {
     adaptive: bool,
     #[serde(default)]
     agent_tools: bool,
+    /// Counts what the person's prompts could save, in every chat.
+    #[serde(default)]
+    measure: bool,
+    /// Remembers recent short prompts in memory, to find similar ones.
+    #[serde(default)]
+    similar: bool,
     paused: bool, profiles: Vec<Profile>,
     #[serde(skip)]
     save_error: bool,
@@ -138,12 +144,15 @@ enum Event {
     Input(input::Meter, String),
     Limits(Value),
     Message(u64, String),
-    Settings { paused: bool, live: bool, direct: bool, adaptive: bool, agent_tools: bool },
+    Settings { paused: bool, live: bool, direct: bool, adaptive: bool, agent_tools: bool, measure: bool, similar: bool },
     /// The beta feature was turned on or off.
     Turned(bool),
 }
 
 struct Job { agent: Agent, account: Option<String>, at: i64, event: Event }
+
+/// Prompts are measured in this many chats at once.
+const MOST_CHATS: usize = 256;
 
 pub(super) struct Shadow {
     inputs: std::collections::HashMap<String,input::Trial>,
@@ -154,6 +163,8 @@ pub(super) struct Shadow {
     direct: bool,
     adaptive: bool,
     agent_tools: bool,
+    measure: bool,
+    similar: bool,
     tx: SyncSender<Job>,
     history: Arc<Mutex<History>>,
     skipped: Arc<AtomicU64>,
@@ -177,6 +188,7 @@ impl Shadow {
         let direct = h.direct;
         let adaptive = h.adaptive;
         let agent_tools = h.agent_tools;
+        let (measure, similar) = (h.measure, h.similar);
         let live = !h.shadow_only;
         let history = Arc::new(Mutex::new(h));
         let state = history.clone();
@@ -209,7 +221,7 @@ impl Shadow {
                 let bytes = {
                     let Ok(mut h) = state.lock() else { break };
                     match event {
-                        Event::Settings { paused, live, direct, adaptive, agent_tools } => { h.agent_tools = agent_tools; h.adaptive = adaptive; h.direct = direct; h.paused = paused; h.shadow_only = !live; replay = Replay::default(); }
+                        Event::Settings { paused, live, direct, adaptive, agent_tools, measure, similar } => { h.measure = measure; h.similar = similar; h.agent_tools = agent_tools; h.adaptive = adaptive; h.direct = direct; h.paused = paused; h.shadow_only = !live; replay = Replay::default(); }
                         Event::Limits(v) => if !h.profile(agent, account, at).limits(&v, at) { continue },
                         Event::Turned(_) | Event::Input(..) => continue,
                         Event::Message(..) => h.profile(agent, account, at).add(sample.unwrap()),
@@ -220,7 +232,7 @@ impl Shadow {
                 if let Ok(mut h) = state.lock() { h.save_error = failed }
             }
         });
-        Self { inputs: Default::default(), tx, history, skipped, beta, paused, live, direct, adaptive, agent_tools, learner: aal::Learner::default() }
+        Self { inputs: Default::default(), tx, history, skipped, beta, paused, live, direct, adaptive, agent_tools, measure, similar, learner: aal::Learner::default() }
     }
 
     fn submit(&self, s: &Session, event: Event) -> bool {
@@ -243,9 +255,11 @@ impl Shadow {
     pub fn forget_input(&mut self,id:&str){ self.inputs.remove(id); }
 
     pub fn input(&mut self, id:&str, cwd:&str, text:&str) {
-        if !self.on() {return}
-        let Some(trial)=self.inputs.get_mut(id) else {return};
-        trial.record(cwd,text);
+        if !self.on() || !self.measure {return}
+        // each keeps a few short prompts at most, but not without end
+        if self.inputs.len()>=MOST_CHATS && !self.inputs.contains_key(id) {return}
+        let trial=self.inputs.entry(id.to_owned()).or_default();
+        trial.record(cwd,text,self.similar);
         let meter=&trial.meter;
         if text.len()>input::MAX || self.tx.try_send(Job {agent:Agent::default(), account:None, at:now(), event:Event::Input(meter.clone(),text.to_owned())}).is_err() {
             input::skip(meter);
@@ -254,16 +268,9 @@ impl Shadow {
 
     pub fn input_report(&mut self,id:&str,cwd:&str,m:&Value)->Value {
         if !self.beta {return Value::Null}
-        if let Some(on)=m["inputMode"].as_bool(){
-            if !on {self.inputs.remove(id);}
-            else if self.on() {
-                if self.inputs.len()>=64 && !self.inputs.contains_key(id) {return json!({"full":true})}
-                self.inputs.entry(id.to_owned()).or_default();
-            }
-        }
-        let active=self.on();
-        let Some(trial)=self.inputs.get_mut(id) else {return json!({"enabled":false})};
-        let mut report=trial.report(cwd,m,active);
+        if !self.measure || (self.inputs.len()>=MOST_CHATS && !self.inputs.contains_key(id)) {return json!({"enabled":false})}
+        let (active,similar)=(self.on(),self.similar);
+        let mut report=self.inputs.entry(id.to_owned()).or_default().report(cwd,m,active,similar);
         if self.on() && let Some(draft)=m["preview"].as_str().filter(|d|!d.is_empty() && d.len()<=input::MAX)
             && aal::TOKENIZER.get().is_some() && let Ok(p)=std::panic::catch_unwind(||input::analyze(draft)){
             report["preview"]=json!(p);
@@ -289,23 +296,54 @@ impl Shadow {
         if self.on() { self.submit(s, Event::Limits(value.clone())); }
     }
 
-    pub fn summary(&mut self, agent: Agent, account: Option<String>, settings: &Value) -> Value {
+    /// Changes what the person chose, for every agent and chat. False when it could not be written down.
+    pub fn choose(&mut self, settings: &Value) -> bool {
+        if !self.beta { return true }
+        let (measure, similar) = (settings["inputMode"].as_bool(), settings["semantic"].as_bool());
         let (pause,mode,direct,adaptive,agent_tools) = (settings["paused"].as_bool(),settings["live"].as_bool(),
             settings["direct"].as_bool(),settings["adaptive"].as_bool(),settings["agentTools"].as_bool());
-        if pause.is_some() || mode.is_some() || direct.is_some() || adaptive.is_some() || agent_tools.is_some() {
+        if pause.is_some() || mode.is_some() || direct.is_some() || adaptive.is_some() || agent_tools.is_some() || measure.is_some() || similar.is_some() {
+            let measure = measure.unwrap_or(self.measure);
+            let similar = similar.unwrap_or(self.similar);
             let agent_tools = agent_tools.unwrap_or(self.agent_tools);
             let adaptive = adaptive.unwrap_or(self.adaptive);
             let direct = direct.unwrap_or(self.direct);
             let on = pause.unwrap_or(self.paused);
             let live = mode.unwrap_or(self.live);
-            if self.tx.try_send(Job { agent, account: None, at: now(), event: Event::Settings { paused: on, live, direct, adaptive, agent_tools } }).is_err() { return Value::Null }
+            if self.tx.try_send(Job { agent: Agent::default(), account: None, at: now(), event: Event::Settings { paused: on, live, direct, adaptive, agent_tools, measure, similar } }).is_err() { return false }
             self.paused = on;
             self.live = live;
             self.direct = direct;
             self.adaptive = adaptive;
             self.agent_tools = agent_tools;
+            self.measure = measure;
+            self.similar = similar;
+            // what was counted or remembered goes with its switch
+            if !measure { self.inputs.clear() }
+            if !similar { for t in self.inputs.values_mut() { t.compare = None } }
             self.learner = aal::Learner::default();
         }
+        true
+    }
+
+    /// The switches of this feature, as Settings shows them under it. One that needs another can only be turned off until that one is on.
+    pub fn options(&self, learns: bool) -> Value {
+        let (go, sends) = (!self.paused, !self.paused && self.live);
+        let similar = input::ready();
+        let all = [
+            ("paused", "Pause everything", "Stops everything below. Your choices are kept.", self.paused, true),
+            ("live", "Send shorter messages", "Off: agents get the full message, and shellBay only measures what it could save.", self.live, go),
+            ("direct", "Ask agents to be brief", "For new agent sessions.", self.direct, sends),
+            ("adaptive", "Learn shortcuts", if learns { "Saves phrases your agents repeat on this PC, separately for each folder. Needs the two above." } else { "Needs the Empirical CLI with AAL, and Node.js. Restart shellBay’s background process after installing them." }, self.adaptive, sends && self.direct && learns),
+            ("agentTools", "Give agents shortcut tools", "For new chats. Needs Learn shortcuts. About 143 tokens if all three tools load.", self.agent_tools, sends && self.direct && self.adaptive && learns),
+            ("inputMode", "Measure my prompts", "Counts what shorter prompts could save. What you type is not changed. Turning it off clears the counts.", self.measure, go),
+            ("semantic", "Find similar prompts", if similar { "Needs Measure my prompts. Keeps up to 32 short prompts of each chat in memory until you turn it off. Avoid secrets." } else { "Needs the Empirical CLI with MiniLM. Run “empirical aal setup” to check it." }, self.similar, go && self.measure && similar),
+        ];
+        all.iter().map(|(key, title, what, on, can)| json!({ "key": key, "title": title, "what": what, "on": on, "can": *can || (*on && go) })).collect()
+    }
+
+    pub fn summary(&mut self, agent: Agent, account: Option<String>, settings: &Value) -> Value {
+        if !self.choose(settings) { return Value::Null }
         let Ok(h) = self.history.lock() else { return Value::Null };
         let p = h.profiles.iter().find(|p| p.agent == agent && p.account == account);
         let day = now() / DAY;

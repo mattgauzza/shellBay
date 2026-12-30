@@ -1,3 +1,4 @@
+import { size } from './size.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { BrowserTab } from '../shared/bridge.ts'
 import type { Session } from '../shared/types.ts'
@@ -47,10 +48,11 @@ export function Browser({ session, alone = false }: { session: Session | null; /
     const put = () => {
       const r = el.getBoundingClientRect(), hidden = document.body.dataset.over || !(r.width > 0 && r.height > 0)
       const now = !hidden && [...el.querySelectorAll('*'), el].includes(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) as Element)
-      const key = JSON.stringify([r.left, r.top, r.width, r.height, now])
+      const key = JSON.stringify([r.left, r.top, r.width, r.height, now, size()])
       if (key === was) return
       was = key
-      bay.browserPlace(r.left, r.top, r.width, r.height, now)
+      const by = size() / 100 // the page's pixels grow with it, and the tab is placed on the window
+      bay.browserPlace(r.left * by, r.top * by, r.width * by, r.height * by, now)
       if (free && !now) { setCovered(true); bay.browserAct('still') }
       if (now) setCovered(false)
       free = now
@@ -124,7 +126,7 @@ export function BrowserAsk({ ask, name }: { ask: { id: string; text: string }; n
   const [sent, setSent] = useState(false)
   const answer = (allow: boolean) => { setSent(true); void bay.ask('browser-allow', { ask: ask.id, allow }).catch(() => setSent(false)) }
   return (
-    <section className="asks-you browser-ask" aria-label={`${name} asks to use the browser`}>
+    <section className="asks-you browser-ask" aria-label={`${name} asks you`}>
       <p>{ask.text}</p>
       <div><button className="main" disabled={sent} onClick={() => answer(true)}>Allow</button><button disabled={sent} onClick={() => answer(false)}>Don't allow</button></div>
     </section>

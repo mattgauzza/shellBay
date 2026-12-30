@@ -221,6 +221,11 @@ fn load_paths() -> Option<(PathBuf, PathBuf)> {
     .then_some((python, script))
 }
 
+/// Whether what compares prompts is on this PC.
+pub fn ready() -> bool {
+    paths().is_some()
+}
+
 fn eligible(text: &str) -> bool {
     text.len() <= 512
         && (4..=64).contains(&text.split_whitespace().count())
@@ -308,10 +313,21 @@ fn similarity(draft: &str, history: &[String], result: &Arc<Mutex<Value>>) -> Op
 }
 
 impl Trial {
-    pub fn record(&mut self, cwd: &str, text: &str) {
-        if self.compare.as_ref().is_some_and(|c| c.cwd != cwd) {
-            self.compare = None;
+    /// Remembers this chat's prompts from now on, or forgets them. Those of another folder are forgotten.
+    fn remember(&mut self, cwd: &str, on: bool) {
+        if !on || self.compare.as_ref().is_some_and(|c| c.cwd != cwd) {
+            self.compare = None
         }
+        if on && self.compare.is_none() && ready() {
+            self.compare = Some(Comparison {
+                cwd: cwd.to_owned(),
+                ..Default::default()
+            });
+        }
+    }
+
+    pub fn record(&mut self, cwd: &str, text: &str, similar: bool) {
+        self.remember(cwd, similar);
         if let Some(c) = &mut self.compare
             && eligible(text)
         {
@@ -323,18 +339,10 @@ impl Trial {
         }
     }
 
-    pub fn report(&mut self, cwd: &str, m: &Value, active: bool) -> Value {
-        if self.compare.as_ref().is_some_and(|c| c.cwd != cwd) || m["semantic"] == false {
-            self.compare = None
-        }
-        if m["semantic"] == true && active && self.compare.is_none() && paths().is_some() {
-            self.compare = Some(Comparison {
-                cwd: cwd.to_owned(),
-                ..Default::default()
-            });
-        }
+    pub fn report(&mut self, cwd: &str, m: &Value, active: bool, similar: bool) -> Value {
+        self.remember(cwd, similar);
         let stats = self.meter.lock().ok().map(|c| c.clone());
-        let mut report = json!({"enabled":true,"stats":stats,"semantic":self.compare.is_some(),"ready":paths().is_some()});
+        let mut report = json!({"enabled":true,"stats":stats,"semantic":self.compare.is_some(),"ready":ready()});
         if let Some(c) = &mut self.compare {
             report["samples"] = json!(c.history.len());
             if !active {
@@ -421,7 +429,7 @@ mod tests {
     #[test]
     fn private_history_is_opt_in_bounded_and_cleared() {
         let mut t = Trial::default();
-        t.record("a", "Compare all four paintings blind");
+        t.record("a", "Compare all four paintings blind", false);
         assert!(t.compare.is_none());
         t.compare = Some(Comparison {
             cwd: "a".into(),
@@ -433,22 +441,23 @@ mod tests {
             "look at my secret.",
             "look in C:/data please",
         ] {
-            t.record("a", text);
+            t.record("a", text, true);
         }
         assert!(t.compare.as_ref().unwrap().history.is_empty());
         for i in 0..40 {
-            t.record("a", &format!("Review these private paintings {i}"));
+            t.record("a", &format!("Review these private paintings {i}"), true);
         }
-        let r = t.report("a", &json!({}), true);
+        let r = t.report("a", &json!({}), true, true);
         assert_eq!(r["samples"], 32);
         assert!(!r.to_string().contains("paintings"));
-        t.record("b", "Review the new project");
-        assert!(t.compare.is_none());
+        t.record("b", "Review the new project", true);
+        // what was said in the other folder is gone. Without MiniLM on this PC nothing is kept at all
+        assert!(t.compare.as_ref().is_none_or(|c| c.cwd == "b" && c.history == ["Review the new project"]));
         t.compare = Some(Comparison {
             cwd: "b".into(),
             ..Default::default()
         });
-        t.report("b", &json!({"semantic":false}), true);
+        t.report("b", &json!({}), true, false);
         assert!(t.compare.is_none());
     }
 }

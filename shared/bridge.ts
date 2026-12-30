@@ -199,6 +199,8 @@ export type Bay = {
   ownToolSet(key: string, on: boolean): Promise<OwnTools[] | { error: string }>
   browserState(): Promise<BrowserState>
   /** Where the showing tab goes, in CSS pixels in this window, and whether it shows there. Tabs held by another window move here. */
+  /** Draws this window that many times its usual size. */
+  zoom(by: number): void
   browserPlace(x: number, y: number, width: number, height: number, show: boolean): void
   browserPopOut(): Promise<BrowserState>
   browserBack(): Promise<BrowserState>
@@ -330,5 +332,5 @@ export type BrowserState = { t: 'browser'; tabs: BrowserTab[]; showing: number |
 /** A group of shellBay's own tools: its key, title, what it lets an agent do, its tools, and whether chats are given it. */
 export type OwnTools = { key: string; title: string; what: string; tools: string[]; on: boolean }
 /** A feature in the beta program: its key, name, what it does, and whether the person turned it on. */
-export type BetaFeature = { key: string; title: string; what: string; on: boolean }
+export type BetaFeature = { key: string; title: string; what: string; on: boolean; /** Its own switches, while it is on. One that needs another first can't be turned on. */ options?: { key: string; title: string; what: string; on: boolean; can: boolean }[] }
 export type Addon = { id: 'empirical' | 'gauzzadocs'; /** Its command line is on this PC. */ there: boolean; /** The agents that have it: claude, codex. */ agents: string[] }
