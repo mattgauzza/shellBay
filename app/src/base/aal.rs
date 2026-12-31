@@ -46,6 +46,11 @@ pub fn sender(text: &str) -> Option<&str> {
 }
 
 const TERM: &str = "[AAL term ";
+/// Counterfactual delivery with the same short reply instructions but no vocabulary.
+pub fn without_vocabulary(full:&str)->Option<String>{
+    let (front,rest,suffix,short)=split(full)?;
+    Some(format!("{front}]\n\n{}{short}",rest.strip_suffix(&suffix)?))
+}
 pub fn has_term(text:&str)->bool { text.contains(&format!("]\n\n{TERM}")) }
 pub fn valid_term(code:&str, phrase:&str)->bool {
     code.strip_prefix("§A").is_some_and(|s|s.len()==6 && s.bytes().all(|b|b.is_ascii_digit()))
@@ -66,7 +71,9 @@ pub fn encode_term(full:&str, code:&str, phrase:&str)->Option<String> {
     let tokenizer=TOKENIZER.get()?;
     if tokenizer.count_ordinary(&encoded)>=tokenizer.count_ordinary(body){return None}
     let wire=format!("{front}]\n\n{encoded}{short}");
-    (tokenizer.count_ordinary(&wire)<tokenizer.count_ordinary(full) && expand(&wire).as_deref()==Some(full)).then_some(wire)
+    let cost=tokenizer.count_ordinary(&wire);
+    (cost<tokenizer.count_ordinary(full) && cost<tokenizer.count_ordinary(&without_vocabulary(full)?)
+        && expand(&wire).as_deref()==Some(full)).then_some(wire)
 }
 
 pub fn expand(text: &str) -> Option<String> {

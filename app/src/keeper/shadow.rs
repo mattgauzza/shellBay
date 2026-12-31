@@ -10,7 +10,7 @@ const DAY: i64 = 86_400_000;
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Totals {
-    term_deliveries: u64,
+    term_deliveries: u64, term_saved: u64,
     group_letters: u64, group_tokens: u64,
     delivered: u64, learned: u64, saved: u64,
     day: i64, count: u64, shorter: u64, failures: u64,
@@ -90,6 +90,7 @@ impl Profile {
             self.days.push(sample);
         } else if let Some(d) = self.days.last_mut() {
             d.term_deliveries += sample.term_deliveries;
+            d.term_saved += sample.term_saved;
             d.group_letters += sample.group_letters;
             d.group_tokens += sample.group_tokens;
             d.delivered += sample.delivered;
@@ -132,6 +133,10 @@ impl Replay {
                     out.term_deliveries = aal::has_term(short) as u64;
                     out.learned = aal::has_key(short) as u64;
                     out.saved = original.saturating_sub(out.proposed);
+                    if out.term_deliveries > 0 && let Some(plain) = aal::without_vocabulary(source) {
+                        let baseline = tokenizer.count_ordinary(&plain) as u64;
+                        out.term_saved = original.min(baseline).saturating_sub(out.proposed);
+                    }
                 }
             } else { out.failures = 1 }
         } else if !source.contains(aal::FOOT) { self.learner.forget(run); out.failures = 1 }
@@ -334,8 +339,8 @@ impl Shadow {
             ("paused", "Pause everything", "Stops everything below. Your choices are kept.", self.paused, true),
             ("live", "Send shorter messages", "Off: agents get the full message, and shellBay only measures what it could save.", self.live, go),
             ("direct", "Ask agents to be brief", "For new agent sessions.", self.direct, sends),
-            ("adaptive", "Learn shortcuts", if learns { "Saves phrases your agents repeat on this PC, separately for each folder. Needs the two above." } else { "Needs the Empirical CLI with AAL, and Node.js. Restart shellBay’s background process after installing them." }, self.adaptive, sends && self.direct && learns),
-            ("agentTools", "Give agents shortcut tools", "For new chats. Needs Learn shortcuts. About 143 tokens if all three tools load.", self.agent_tools, sends && self.direct && self.adaptive && learns),
+            ("adaptive", "Learn shortcuts", if learns { "Saves phrases your agents repeat on this PC, separately for each folder. Needs the two above." } else { "Requires Empirical Starter or higher. Basic compression works without an account." }, self.adaptive, sends && self.direct && learns),
+            ("agentTools", "Give agents shortcut tools", "For new chats. Needs Learn shortcuts. About 147 tokens if all three tools load.", self.agent_tools, sends && self.direct && self.adaptive && learns),
             ("inputMode", "Measure my prompts", "Counts what shorter prompts could save. What you type is not changed. Turning it off clears the counts.", self.measure, go),
             ("semantic", "Find similar prompts", if similar { "Needs Measure my prompts. Keeps up to 32 short prompts of each chat in memory until you turn it off. Avoid secrets." } else { "Needs the Empirical CLI with MiniLM. Run “empirical aal setup” to check it." }, self.similar, go && self.measure && similar),
         ];

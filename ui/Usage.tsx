@@ -67,8 +67,8 @@ type ShadowReport = {
   /** Turned on in Settings, under Beta program. */ beta?: boolean
   adaptive?: boolean; agentTools?: boolean; direct?: boolean; live?: boolean; paused: boolean; skipped: number; saveError: boolean
   input?: InputReport
-  vocabulary?: { available: boolean; terms: number; hints: number; uses: number; cost: number; avoided: number; skipped: number; error: boolean }
-  today: null | { term_deliveries?: number; group_letters?: number; group_tokens?: number; delivered: number; saved: number; learned: number; count: number; shorter: number; failures: number; original: number; proposed: number; micros: number }
+  vocabulary?: { available: boolean; terms: number; temporary?: number; hints: number; uses: number; cost: number; avoided: number; skipped: number; error: boolean }
+  today: null | { term_deliveries?: number; term_saved?: number; group_letters?: number; group_tokens?: number; delivered: number; saved: number; learned: number; count: number; shorter: number; failures: number; original: number; proposed: number; micros: number }
 }
 
 /** What AAL knows, for those who turned it on in the beta program. */
@@ -91,15 +91,17 @@ function AgentMessages({ s, data }: { s: Session; data: ShadowReport }) {
     <details><summary>More about these messages</summary>
       {!could && missed > 0 && <div className="row"><span>Could have saved while sending was off</span><b>{tokens(missed)}</b></div>}
       <div className="row"><span>Used a shortcut</span><b>{d.term_deliveries ?? 0}</b></div>
+      <div className="row"><span>Saved on delivery from vocabulary alone</span><b>{tokens(d.term_saved ?? 0)}</b></div>
       <div className="row"><span>Used shortened labels</span><b>{d.learned ?? 0}</b></div>
       {!!d.group_letters && <div className="row"><span>Average message to a group</span><b>{tokens(Math.round((d.group_tokens ?? 0) / d.group_letters))}</b></div>}
       <div className="row"><span>Time added per message</span><b>{(d.micros / d.count / 1000).toFixed(2)} ms</b></div>
       {data.adaptive && v && <>
         <div className="row"><span>Shortcuts learned in this folder</span><b>{v.terms}</b></div>
-        <div className="row"><span>Shortcuts offered, then used</span><b>{v.hints}, then {v.uses}</b></div>
-        <div className="row"><span>Shortcuts, net result</span><b>{net < 0 ? `${tokens(-net)} lost` : `${tokens(net)} saved`}</b></div>
+        <div className="row"><span>Temporary shortcuts in this folder</span><b>{v.temporary ?? 0}</b></div>
+        <div className="row"><span>Hints offered / shortcut uses</span><b>{v.hints}, then {v.uses}</b></div>
+        <div className="row"><span>Sender savings after hints</span><b>{net < 0 ? `${tokens(-net)} lost` : `${tokens(net)} saved`}</b></div>
       </>}
-      <p>The effect on your plan is not known.{data.adaptive && ' Shortcuts are counted since shellBay’s background process started.'}</p>
+      <p>The effect on your plan is not known.{data.adaptive && ' Sender estimates start when shellBay’s background process starts and exclude tool calls and descriptions.'}</p>
     </details>
   </section>
 }

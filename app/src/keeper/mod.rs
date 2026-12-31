@@ -17,6 +17,7 @@ mod shadow;
 mod input;
 mod plans;
 mod vocabulary;
+mod empirical;
 mod screen;
 mod sleep;
 mod tell;

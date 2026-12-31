@@ -1,8 +1,11 @@
 [package]
 name = "shellbay"
-version = "0.2.46"
+version = "0.2.47"
 edition = "2024"
 description = "Run all your command line tools & agents in one window"
+
+[features]
+aal-fixture = []
 
 [profile.release]
 lto = true
@@ -17,6 +20,8 @@ fancy-regex = "0.21.0"
 getrandom = "0.4.4"
 hmac = "0.13.0"
 regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider", "form"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 rfd = { version = "0.18.0", features = ["common-controls-v6"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }

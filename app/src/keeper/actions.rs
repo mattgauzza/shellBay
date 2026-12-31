@@ -75,6 +75,21 @@ impl Keeper {
             // the beta features, with the switches of those that are on; given one and on, turns it, or one of its switches, on or off first
             "beta" => {
                 let option = text(m, "option");
+                if let Some(action) = m["empirical"].as_str() {
+                    if text(m,"feature") != super::beta::AAL || !self.shadow.joined() {
+                        return refuse("Turn on Adaptive Agent Language first")
+                    }
+                    match action {
+                        "connect" => self.vocabulary.setup.start(&self.home,true),
+                        "cancel" => self.vocabulary.setup.stop(),
+                        "pricing" => super::empirical::pricing(),
+                        "disconnect" => {
+                            if let Err(e)=self.vocabulary.setup.disconnect(&self.home){return refuse(e)}
+                            self.shadow.choose(&json!({"adaptive":false,"agentTools":false}));
+                        }
+                        _ => return refuse("Unknown setup action")
+                    }
+                }
                 if let Some(on) = m["on"].as_bool() && !option.is_empty() {
                     if !self.shadow.joined() || text(m, "feature") != super::beta::AAL { return refuse("Turn this beta feature on first") }
                     let known = self.shadow.options(self.vocabulary.available()).as_array().into_iter().flatten().any(|o| o["key"] == option && (o["can"] == true || !on));
@@ -82,10 +97,10 @@ impl Keeper {
                     if !self.shadow.choose(&json!({ option: on })) { return refuse("It is busy. Try again in a moment.") }
                 } else if let Some(on) = m["on"].as_bool() {
                     if let Err(e) = super::beta::set(&self.home, text(m, "feature"), on) { return refuse(&e) }
-                    if text(m, "feature") == super::beta::AAL { self.shadow.turned(on) }
+                    if text(m, "feature") == super::beta::AAL { self.shadow.turned(on); if !on { self.vocabulary.setup.stop() } }
                 }
                 let mut list = super::beta::list(&self.home);
-                for f in list.as_array_mut().into_iter().flatten() { if f["on"] == true && f["key"] == super::beta::AAL { f["options"] = self.shadow.options(self.vocabulary.available()) } }
+                for f in list.as_array_mut().into_iter().flatten() { if f["on"] == true && f["key"] == super::beta::AAL { f["empirical"] = self.vocabulary.setup_status(&self.home); f["options"] = self.shadow.options(self.vocabulary.available()) } }
                 return Ok(list)
             }
             // a Codex chat in its terminal writes its limits in its log, which the window reads
@@ -101,6 +116,12 @@ impl Keeper {
             "aal-shadow" => {
                 let Some(s) = self.session(&id) else { return refuse("There is no such session") };
                 let s = s.clone();
+                if self.shadow.joined() {
+                    self.vocabulary.setup.start(&self.home,false);
+                    if (m["adaptive"]==true || m["agentTools"]==true) && !self.vocabulary.available() {
+                        return refuse("Empirical Starter access is required for vocabulary.")
+                    }
+                }
                 let mut report = self.shadow.summary(s.agent, s.account.clone(), m);
                 if !report.is_null() && s.engine && s.remote.is_none() { report["input"] = self.shadow.input_report(&id,&s.cwd,m); }
                 if !report.is_null() { report["vocabulary"] = self.vocabulary.report(&s, self.shadow.adaptive()); }
@@ -142,6 +163,7 @@ impl Keeper {
             }
             "aal-tool" => {
                 let Some(s) = self.session(text(m,"from")).cloned() else { return refuse("Unknown chat") };
+                if self.shadow.agent_tools() {self.vocabulary.setup.start(&self.home,false)}
                 if !self.shadow.agent_tools() || !s.engine || !s.open || s.remote.is_some() || s.cwd.is_empty()
                     || super::tools::turned_off(&self.home).iter().any(|g| g == "chats")
                 { return refuse("AAL shortcuts are inactive") }

@@ -140,6 +140,20 @@ function BetaProgram({ hidden }: { hidden: boolean }) {
   const [list, setList] = useState<BetaFeature[] | 'old' | null>(null), [error, setError] = useState(''), { epoch } = useStore()
   // asked again when the keeper comes back, as after an update, which can happen while this page is open
   useEffect(() => { if (!hidden) void bay.ask('beta', {}).then(setList, () => setList('old')) }, [hidden, epoch])
+  const installing = Array.isArray(list) && list.some(f => f.empirical?.busy)
+  useEffect(() => {
+    if (hidden || !installing) return
+    let active = true
+    const timer = setTimeout(() => void bay.ask('beta', {}).then(
+      value => { if (active) setList(value) },
+      () => { if (active) setList('old') }
+    ), 800)
+    return () => { active = false; clearTimeout(timer) }
+  }, [hidden, installing, list])
+  const connect = (empirical: 'connect' | 'cancel' | 'pricing' | 'disconnect') => {
+    setError('')
+    void bay.ask('beta', { feature: 'aal', empirical }).then(setList, (e: Error) => setError(e.message))
+  }
   // it is in sight once it is there, as the keeper answers a moment later
   useEffect(() => { if (toBeta && list && !hidden) { toBeta = false; document.getElementById('beta-program')?.scrollIntoView({ block: 'start' }) } }, [list, hidden])
   const turn = (feature: string, on: boolean, option?: string) => { setError(''); void bay.ask('beta', { feature, on, option }).then(setList, (e: Error) => setError(e.message)) }
@@ -149,7 +163,16 @@ function BetaProgram({ hidden }: { hidden: boolean }) {
       <h2>Beta program</h2>
       <p className="note">{list === 'old' ? 'This needs the restart at the top of this page.' : 'Try features before they are finished. Each is off until you turn it on, and it can change or go away.'}</p>
       {list !== 'old' && <div className="options">{list.map((f) => <Fragment key={f.key}><Line name={f.title} why={f.what}><Switch on={f.on} set={(on) => turn(f.key, on)} /></Line>
-        {!!f.options?.length && <div className="suboptions">{f.options.map((o) => <Line key={o.key} name={o.title} why={o.what}><Switch on={o.on} off={!o.can} set={(on) => turn(f.key, on, o.key)} /></Line>)}</div>}</Fragment>)}</div>}
+        {!!f.options?.length && <div className="suboptions">
+          {f.empirical && <div className="option">
+            <span><b>Empirical vocabulary</b><span role={f.empirical.failed ? 'alert' : 'status'}>{f.empirical.busy || f.empirical.failed || f.empirical.upgrade
+              ? f.empirical.message : f.empirical.ready ? 'Plan verified. Learning is controlled below.'
+              : 'Sign in or create an account. Vocabulary requires Starter or higher. shellBay uses read access to verify your plan and stores a device key on this PC. Basic compression is free.'}</span></span>
+            {f.empirical.upgrade && !f.empirical.busy && <button className="link" onClick={() => connect('pricing')}>View plans</button>}
+            <button className="link" onClick={() => connect(f.empirical?.busy ? 'cancel' : 'connect')}>{f.empirical.busy ? 'Cancel' : f.empirical.linked ? 'Check plan' : 'Connect Empirical'}</button>
+            {f.empirical.linked && !f.empirical.busy && <button className="link" onClick={() => connect('disconnect')}>Disconnect</button>}
+          </div>}
+          {f.options.map((o) => <Line key={o.key} name={o.title} why={o.what}><Switch on={o.on} off={!o.can} set={(on) => turn(f.key, on, o.key)} /></Line>)}</div>}</Fragment>)}</div>}
       {error && <p className="error" role="alert">{error}</p>}
     </section>
   )

@@ -160,7 +160,7 @@ async fn ask_for(pipe: &str, t: &str, mut args: Value, wait: Duration) -> Result
 fn aal_tools() -> Value {
     Value::Array([
         ("aal_lookup", "code", "Resolve a folder shortcut or request 'help' for handoff rules."),
-        ("aal_define", "phrase", "Prioritize a recurring nonsecret phrase (5-10 words)."),
+        ("aal_define", "phrase", "Get a send_message code for a frequent nonsecret label (5-10 words)."),
         ("aal_feedback", "code", "Mute an ambiguous shortcut in this folder until restart."),
     ].into_iter().map(|(name,key,description)| json!({
         "name":name,"description":description,

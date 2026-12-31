@@ -8,7 +8,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::Write,
     os::windows::process::CommandExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     sync::mpsc::{self, Receiver, SyncSender},
 };
@@ -25,15 +25,8 @@ fn scope(s: &Session) -> String {
     ))
 }
 
-fn worker_paths() -> Option<(PathBuf, PathBuf)> {
-    let node = PathBuf::from(std::env::var_os("ProgramFiles")?).join("nodejs/node.exe");
-    let script = PathBuf::from(std::env::var_os("APPDATA")?)
-        .join("npm/node_modules/@empirical-gauzza/cli/lib/aal.js");
-    (node.is_file() && script.is_file()).then_some((node, script))
-}
-
 fn observe(dir: &Path, job: Value) -> Option<Vec<Term>> {
-    let (node, script) = worker_paths()?;
+    let (node, script) = super::empirical::paths(dir.parent()?)?;
     let mut child = Command::new(node)
         .arg(script)
         .arg(dir)
@@ -59,7 +52,7 @@ fn observe(dir: &Path, job: Value) -> Option<Vec<Term>> {
 #[derive(Default)]
 struct Stats {
     terms: Vec<Term>,
-    preferred: HashSet<String>,
+    temporary: Vec<Term>,
     muted: HashSet<String>,
     hints: u64,
     uses: u64,
@@ -83,7 +76,43 @@ fn eligible(phrase: &str) -> bool {
         && !RISK.is_match(phrase)
 }
 
+// Match Empirical's first 48 digest bits so promotion keeps the same code.
+fn term_code(folder: &str, phrase: &str) -> String {
+    let hash = Sha256::digest(format!("{folder}:{phrase}").as_bytes());
+    let prefix = hash[..6].iter().fold(0u64, |n, b| (n << 8) | u64::from(*b));
+    format!("§A{:06}", prefix % 1_000_000)
+}
+
 impl Stats {
+    fn all(&self) -> impl Iterator<Item = &Term> {
+        self.terms.iter().chain(&self.temporary)
+    }
+    fn define(&mut self, s: &Session, phrase: &str) -> Result<Value, &'static str> {
+        let code = term_code(&scope(s), phrase);
+        if self.muted.contains(&code)
+            || self.all().any(|t| t.code == code && t.phrase != phrase)
+            || self
+                .issued
+                .iter()
+                .any(|((_, c), p)| c == &code && p != phrase)
+        {
+            return Err("Muted or conflicting code. Use full words.");
+        }
+        let known = self.all().any(|t| t.code == code);
+        if !known && self.temporary.len() >= 32 {
+            return Err("Temporary shortcut limit reached");
+        }
+        let term = Term {
+            code: code.clone(),
+            phrase: phrase.to_owned(),
+        };
+        self.issue(s, &term)?;
+        if !known {
+            self.temporary.push(term);
+        }
+        Ok(json!(code))
+    }
+
     fn update(&mut self, terms: Option<Vec<Term>>) {
         let mut seen = HashSet::new();
         let valid = terms.filter(|ts| {
@@ -96,6 +125,11 @@ impl Stats {
             })
         });
         self.error = valid.is_none();
+        // Never let a pending shortcut shadow a different persisted definition.
+        if let Some(ts) = &valid {
+            self.temporary
+                .retain(|t| !ts.iter().any(|p| p.code == t.code));
+        }
         self.terms = valid
             .unwrap_or_default()
             .into_iter()
@@ -118,7 +152,8 @@ pub struct Vocabulary {
     rx: Receiver<(String, Option<Vec<Term>>)>,
     scopes: HashMap<String, Stats>,
     skipped: u64,
-    available: bool,
+
+    pub setup: super::empirical::Setup,
 }
 
 impl Vocabulary {
@@ -134,12 +169,17 @@ impl Vocabulary {
                 }
             }
         });
+        let mut setup = super::empirical::Setup::default();
+        if super::beta::on(home, super::beta::AAL) {
+            setup.start(home, false)
+        }
         Self {
             tx,
             rx,
             scopes: HashMap::new(),
             skipped: 0,
-            available: worker_paths().is_some(),
+
+            setup,
         }
     }
 
@@ -153,14 +193,22 @@ impl Vocabulary {
         }
     }
 
+    pub fn setup_status(&mut self, home: &Path) -> Value {
+        self.setup.start(home, false);
+        self.setup.status(home)
+    }
+
     pub fn available(&self) -> bool {
-        self.available
+        self.setup.ready()
     }
 
     pub fn forget_chat(&mut self, id: &str) {
         // A chat can have received definitions in several working folders.
         for state in self.scopes.values_mut() {
             state.issued.retain(|(chat, _), _| chat != id);
+            state
+                .temporary
+                .retain(|t| state.issued.keys().any(|(_, code)| code == &t.code));
         }
     }
 
@@ -168,7 +216,7 @@ impl Vocabulary {
         self.refresh();
         let key = scope(s);
         if enabled
-            && self.available
+            && self.available()
             && !self.scopes.contains_key(&key)
             && s.remote.is_none()
             && !s.cwd.is_empty()
@@ -179,13 +227,13 @@ impl Vocabulary {
         }
         let empty = Stats::default();
         let st = self.scopes.get(&scope(s)).unwrap_or(&empty);
-        json!({"available":self.available,"terms":st.terms.len(),"hints":st.hints,"uses":st.uses,
+        json!({"available":self.available(),"terms":st.terms.len(),"temporary":st.temporary.len(),"hints":st.hints,"uses":st.uses,
                "cost":st.cost,"avoided":st.avoided,"skipped":self.skipped,"error":st.error})
     }
 
     pub fn tool(&mut self, s: &Session, name: &str, args: &Value) -> Result<Value, &'static str> {
-        if !self.available {
-            return Err("Empirical worker unavailable");
+        if !self.available() {
+            return Err("Check Empirical access in Settings. Use full words.");
         }
         if name == "list" {
             self.report(s, true);
@@ -220,19 +268,11 @@ impl Vocabulary {
                         "Use a neutral phrase of 5-10 words, 28-96 letters, spaces or hyphens",
                     );
                 }
-                if st.terms.iter().any(|t| t.phrase == v) {
-                    return Ok(json!("Already learned"));
-                }
-                if st.preferred.len() >= 32 {
-                    return Err("Preference limit reached");
-                }
-                st.preferred.insert(hex(&Sha256::digest(v.as_bytes())));
-                Ok(json!("Prioritized for hints if learned from real sends."))
+                st.define(s, v)
             }
             _ => {
                 let t = st
-                    .terms
-                    .iter()
+                    .all()
                     .find(|t| t.code == v)
                     .cloned()
                     .ok_or("Unknown shortcut. Use full words.")?;
@@ -242,6 +282,7 @@ impl Vocabulary {
                     }
                     st.muted.insert(t.code);
                     st.terms.retain(|t| t.code != v);
+                    st.temporary.retain(|t| t.code != v);
                     Ok(json!("Muted until keeper restart. Use full words."))
                 } else {
                     st.issue(s, &t)?;
@@ -267,7 +308,10 @@ impl Vocabulary {
             return None;
         }
         let mut body = raw.to_owned();
-        for t in &st.terms {
+        if st.error {
+            return None;
+        }
+        for t in st.all() {
             if st.issued.get(&(s.id.clone(), t.code.clone())) == Some(&t.phrase) {
                 if !Self::standalone(&body, &t.code) {
                     return None;
@@ -282,14 +326,22 @@ impl Vocabulary {
     }
 
     pub fn wire(&self, s: &Session, full: &str) -> Option<String> {
-        let terms = &self.scopes.get(&scope(s))?.terms;
-        terms
+        let st = self.scopes.get(&scope(s))?;
+        if st.error {
+            return None;
+        }
+        st.terms
             .iter()
+            .chain(
+                st.temporary
+                    .iter()
+                    .filter(|t| st.issued.contains_key(&(s.id.clone(), t.code.clone()))),
+            )
             .find_map(|t| aal::encode_term(full, &t.code, &t.phrase))
     }
 
     pub fn record(&mut self, s: &Session, raw: &str, body: &str) -> String {
-        if !self.available || s.remote.is_some() || s.cwd.is_empty() || body.len() > 16000 {
+        if !self.available() || s.remote.is_some() || s.cwd.is_empty() || body.len() > 16000 {
             return String::new();
         }
         let key = scope(s);
@@ -299,7 +351,7 @@ impl Vocabulary {
             && let Some(enc) = aal::TOKENIZER.get()
         {
             let count = |v: &str| enc.count_ordinary(v);
-            for t in &st.terms {
+            for t in st.terms.iter().chain(&st.temporary) {
                 if raw.contains(&t.code) {
                     used.push(t.code.clone());
                     st.uses += raw.matches(&t.code).count() as u64;
@@ -316,13 +368,7 @@ impl Vocabulary {
                         body.contains(&t.phrase)
                             && !st.issued.contains_key(&(s.id.clone(), t.code.clone()))
                     })
-                    .max_by_key(|t| {
-                        (
-                            st.preferred
-                                .contains(&hex(&Sha256::digest(t.phrase.as_bytes()))),
-                            count(&t.phrase).saturating_sub(count(&t.code)),
-                        )
-                    });
+                    .max_by_key(|t| count(&t.phrase).saturating_sub(count(&t.code)));
                 if let Some(t) = choice {
                     let offer =
                         format!("\nReuse {} for “{}” in future messages.", t.code, t.phrase);
@@ -374,6 +420,33 @@ mod tests {
         st.muted.insert(term.code.clone());
         st.update(Some(vec![term]));
         assert!(!st.error && st.terms.is_empty());
+    }
+
+    #[test]
+    fn temporary_codes_are_stable_and_never_overwrite_learned_terms() {
+        let mut st = Stats::default();
+        let s = Session::default();
+        let phrase =
+            "independent watercolor landscape composition consistency verification baseline";
+        let code = term_code(&scope(&s), phrase);
+        let conflicting = Term {
+            code: code.clone(),
+            phrase: "alternative canvas texture regression verification".into(),
+        };
+        st.update(Some(vec![conflicting.clone()]));
+        assert!(st.define(&s, phrase).is_err());
+        st.update(Some(vec![]));
+        assert_eq!(st.define(&s, phrase).unwrap(), code);
+        assert_eq!(st.define(&s, phrase).unwrap(), code);
+        assert_eq!(st.temporary.len(), 1);
+        st.update(Some(vec![conflicting]));
+        assert!(st.error && st.terms.is_empty());
+        st.update(Some(vec![Term {
+            code: code.clone(),
+            phrase: phrase.into(),
+        }]));
+        assert!(!st.error && st.temporary.is_empty());
+        assert_eq!(st.issued.get(&(s.id, code)).unwrap(), phrase);
     }
 
     #[test]
